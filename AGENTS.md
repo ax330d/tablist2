@@ -22,7 +22,16 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
   | Unused code | knip |
 
 - Any other dev dependency needs a one-line justification in the commit message. Check the latest version with npm; do not rely on memory.
-- **No remote code.** Everything the extension runs is in the package (Chrome Web Store policy for MV3).
+- **Stay current.** Every dev tool is on its latest stable major version. Run `npm outdated` at the start of each milestone; a tool held back gets a one-line reason with a link (e.g. a documented incompatibility) under "Decided" in `PLAN.md`.
+- **No remote code or remote resources.** Everything the extension loads (scripts, CSS, fonts, images) is in the package (Chrome Web Store policy for MV3; also privacy: no request leaves the browser when a new tab opens).
+
+## Modern practice (owner's directive, 2026-12-03)
+
+"Make sure we follow modern web practices, best Chrome extension practices, have latest updates and proper structure/setup." Concretely, and checkable:
+
+- **Extension:** follow the official MV3 docs and Chrome Web Store policies (link the page when a rule comes from them). Least privilege: only permissions and `web_accessible_resources` the code uses. `minimum_chrome_version` is set and covers the newest API and CSS feature used (doc link for each). The default extension CSP is never loosened. New code uses the promise form of `chrome.*` APIs, not callbacks.
+- **Web platform:** ES modules; markup in `<template>`; text with `textContent`; event delegation, with `AbortController` signals for listeners that must be removed; `<dialog>` for modals; CSS custom properties for theming; honour `prefers-reduced-motion` and `prefers-color-scheme`; native elements before ARIA, and every action reachable by keyboard.
+- **Repository setup:** `package.json` has `"private": true` and `engines`; the Node version is pinned in `.nvmrc`; formatter and linter configs are committed and run in `npm run check`; GitHub Actions runs `npm run check` on every push and pull request.
 
 ## Structure
 
@@ -47,7 +56,7 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 
 - **Hot paths:** rendering the tab list; reacting to `chrome.tabs` / `chrome.tabGroups` events (`onUpdated` fires many times per page load); drag and drop (per `dragover` / `mousemove`).
 - **Design for 1,000 tabs from the start:** no per-event full re-render, no DOM reads after writes in a loop, no `await` inside a loop over tabs unless the calls depend on each other.
-- **Budget:** `<to be set in M2 from measured numbers with 500 tabs; not set by feel>`.
+- **Budget:** `<to be set in the performance milestone (M5 in PLAN.md) from measured numbers with 500 tabs; not set by feel>`.
 - **Measure:** a hot-path change reports render time and event-handling time with the same tab count before and after. A regression over 10 % needs a justification.
 
 ## Style and comments
@@ -59,6 +68,7 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 
 ## Working rules for agents
 
+- **Refer to a milestone by number and name** (e.g. "M5 Performance"), so a renumbered plan cannot silently point elsewhere.
 - **Plan first, ask when unsure.** Before a milestone, and before any non-trivial change outside the agreed plan, post a short plan: modules, data flow, key decisions, tests. Wait for sign-off.
 - **Honest fixes only, no hacks or downgrades.** Fix the type or invariant, not the symptom. If the right fix needs a bigger change, say so and scope it.
 - **No slop, no duplication, no dead code.** Shared behaviour lives in one place. Add nothing without a caller.

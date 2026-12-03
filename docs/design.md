@@ -1,13 +1,13 @@
 # TabList: contract (spec)
 
-**Status: DRAFT, not approved.** Written 2026-12-03 by the coordinator from the code at commit `515ac77`. Nothing here is binding until the owner approves its wording. Agents propose changes; they don't edit this file.
+**Status: approved 2026-12-03 by the owner.** Written by the coordinator from the code at commit `515ac77`. Agents propose changes; they don't edit this file.
 
 This file records what is hard to change once users have it: what is stored on their machines, what permissions they granted, and the behaviour they learned. Implementation details live in the code and `DEVELOPMENT.md`.
 
 ## 1. Goals
 
 - Show every open tab and tab group of the current window as a list on the new tab page, and let the user act on them (switch, close, discard, reload, pin, mute, group, move) by mouse or keyboard.
-- Stay fast with hundreds of tabs (target: 1,000 tabs in one window). Numeric budgets are set in M2 from measurements.
+- Stay fast with hundreds of tabs (target: 1,000 tabs in one window). Numeric budgets are set in M5 Performance from measurements.
 - Never lose or corrupt the user's tabs, groups or settings.
 
 ## 2. Non-goals (for now)
@@ -39,14 +39,14 @@ Synced across the user's Chrome profiles; written by the options page and the th
 | `dark_to_color` | string `#rrggbb` | `#665C5C` | options UI, dark background |
 | `selected_style` | `'square_style'` \| `'round_style'` | `'square_style'` | options UI, page style |
 | `theme_switch` | `'follow_os'` \| `'dark_mode'` \| `'light_mode'` | `'light_mode'` | options UI, theme button |
-| `show_group_tab_count` | boolean | `false` | options page code only (open question 1) |
-| `discard_old_tabs` | number (days; 0 = off) | `0` | tab list (open question 1) |
-| `compact_view` | boolean | `false` | UI (open question 1) |
-| `invert_favicons` | boolean | `false` | tab list (open question 1) |
-| `focus_color` | string `#rrggbb` | `#ee1fbe` | not used anywhere (open question 1) |
-| `timestamp_format` | string | `'dd/mm/yyy'` | not used anywhere (open question 1) |
+| `show_group_tab_count` | boolean | `false` | options page code only (reserved, owner 2026-12-03) |
+| `discard_old_tabs` | number (days; 0 = off) | `0` | tab list (reserved, owner 2026-12-03) |
+| `compact_view` | boolean | `false` | UI (reserved, owner 2026-12-03) |
+| `invert_favicons` | boolean | `false` | tab list (reserved, owner 2026-12-03) |
+| `focus_color` | string `#rrggbb` | `#ee1fbe` | not used anywhere (reserved, owner 2026-12-03) |
+| `timestamp_format` | string | `'dd/mm/yyy'` | not used anywhere (reserved, owner 2026-12-03) |
 
-21 keys. The sync storage write quotas (per minute and per hour, see https://developer.chrome.com/docs/extensions/reference/api/storage) apply; settings are written on `change`, not on every keystroke.
+21 keys. Reserved keys keep their names and types for the features in `TODO.md`; a reserved name is never reused with a different meaning. The sync storage write quotas (per minute and per hour, see https://developer.chrome.com/docs/extensions/reference/api/storage) apply; settings are written on `change`, not on every keystroke.
 
 ### 3.2 Theme mirror: `localStorage['theme_switch']`
 
@@ -61,8 +61,8 @@ Map from tab group id to `true`/`false` (collapsed in the TabList view). Lost wh
 - `permissions`: `tabs`, `tabGroups`, `storage`, `favicon`. **Rule:** adding a permission needs the owner's approval: Chrome disables an updated extension until the user accepts new permission warnings.
 - `incognito: "split"`: incognito windows get their own instance and see only incognito tabs.
 - `chrome_url_overrides.newtab`: `newtab.html`; `options_page`: `options.html`.
-- `web_accessible_resources`: `_favicon/*` for `<all_urls>` (open question 2).
-- Minimum Chrome version: not set in the manifest (open question 3).
+- `web_accessible_resources`: `_favicon/*` for `<all_urls>`: removed in M2 Modern setup if the list's favicons still load without it (owner, 2026-12-03; it was meant for loading site favicons in the list).
+- `minimum_chrome_version`: set in M2 Modern setup to cover the newest API and CSS feature used, with a doc link for each (owner, 2026-12-03). The code needs at least Chrome 102 (`chrome.storage.session`).
 
 ## 5. Keyboard shortcuts (user-facing behaviour)
 
@@ -73,7 +73,7 @@ As documented in `README.md` and the in-app shortcuts page (`src/html/newtab-a11
 | Move between tabs | `Shift`+`↑`/`↓`, or `Tab` | tab list |
 | Switch to tab | `←` then `Enter` | tab line |
 | Open tab options | `→` | tab line |
-| Close tab | `x` (open question 4) | tab line |
+| Close tab | `x` (broken since the first commit: the handler expects `c`; fixed in M3 Correctness) | tab line |
 | Discard tab | `m` | tab line |
 | Reload tab | `r` | tab line |
 | Pin / unpin tab | `p` | tab line |
@@ -87,9 +87,9 @@ As documented in `README.md` and the in-app shortcuts page (`src/html/newtab-a11
 
 Chrome stable is primary. Edge and Brave are best effort: no API is used that their docs say differs, but they are not tested before each release.
 
-## 7. Open questions (owner decides)
+## 7. Decisions (owner, 2026-12-03)
 
-1. Six settings keys are stored and have defaults but have no control on the options page, or no reader at all (`focus_color`, `timestamp_format`). Keep them reserved for planned features (`TODO.md`), or stop writing them? Removing a key from `DEFAULT_OPTIONS` is safe for users; reusing a name later with a different meaning is not.
-2. `_favicon/*` is exposed to every website, which the favicon docs say is only needed for content scripts (TabList has none). Remove it in a release? This narrows exposure and causes no permission warning.
-3. Set `minimum_chrome_version`? The code needs at least Chrome 102 (`chrome.storage.session`) according to the docs; the CSS may need a later version (unverified, checked in M2).
-4. `x` to close a tab is documented but does not work (handler expects `c`). Keep `x` (fix the code), or switch to `c` (fix the docs)? Recommended: keep `x`, since it is what users were told.
+1. The six settings keys without options UI or without a reader stay reserved for planned features (`TODO.md`). Removing a key from `DEFAULT_OPTIONS` would be safe for users; reusing a name later with a different meaning is not.
+2. Remove the `_favicon/*` web-accessible entry if nothing breaks. The favicon docs say it is only needed for content scripts (TabList has none); removing it narrows exposure and causes no permission warning.
+3. Set `minimum_chrome_version` (M2 Modern setup). The CSS may need a version later than 102 (unverified; checked in M2 Modern setup).
+4. Keep `x` as the close shortcut, since it is what users were told; fix the code (M3 Correctness).

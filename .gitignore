@@ -20,3 +20,5 @@ COPYRIGHT_HEADER.txt
 coverage
 notes
 *.code-workspace
+HANDOFF.md
+docs/release-checklist.md

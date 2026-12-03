@@ -6,26 +6,26 @@ Environment: one Mac, project in `/Users/arthur/Projects/TabList2_ts`, shell zsh
 
 ## Where we are (2026-12-03)
 
-- Live on the Chrome Web Store: **2.0.1** (owner, 2026-12-03). `main` is at 2.0.3 (unreleased), last commit `515ac77`, 3 commits ahead of `origin/main` (not pushed).
-- Agent setup written 2026-12-03 (`AGENTS.md`, `CLAUDE.md`, `docs/`, this file); waiting for the owner's sign-off and commit.
-- Baseline 2026-12-03: tests 56 passed / 0 failed; type check 0 errors; build passes; lint crashes on config (45 problems when forced: 42 errors, 3 warnings); knip 12 findings; line coverage 5.3 %.
-- Analysis of performance and API compatibility done: `notes/2026-12-03-analysis-performance-api.md` (private, git-ignored). It feeds M2 and M4.
+- Live on the Chrome Web Store: **2.0.1** (owner, 2026-12-03). `main` is at 2.0.3 (unreleased), last commit `e5a21fa`, 5 commits ahead of `origin/main` (not pushed).
+- Agent setup committed 2026-12-03 (`e89f3fb`, `e5a21fa`); plan, M1 Gates and `docs/design.md` approved by the owner 2026-12-03.
+- Baseline 2026-12-03: tests 56 passed / 0 failed; type check 0 errors; build passes; lint crashes on config (45 problems when forced: 42 errors, 3 warnings); knip 12 findings; line coverage 5.3 %; `npm outdated`: 13 of 15 dev packages behind, 8 by a major version (TypeScript 5.8 → 7.0, ESLint 9 → 10, Jest 29 → 30, knip 5 → 6, `@types/chrome` 0.0.306 → 0.3.9).
+- Analysis of performance and API compatibility done: `notes/2026-12-03-analysis-performance-api.md` (private, git-ignored). It feeds M3 Correctness and M5 Performance.
 
 ## Milestones
 
 | # | Goal | Exit criteria (checkable) | Size (estimate) | Depends on | Review | Status |
 |---|---|---|---|---|---|---|
-| M1 | Gates green and repeatable: one `npm run check` | See `docs/milestones/M1.md`: check exits 0 on the tree and on a clean export; 0 lint errors and warnings with no rule weakened; 0 knip findings; `DEBUG = true` makes the check fail; owner's smoke test in Chrome passes | M: 1 coder session, about 150 to 300 changed lines | none | Coordinator | draft, awaiting sign-off |
-| M2 | Correctness: tests around tab actions and events, fix confirmed bugs (`x` shortcut, inverted group cleanup, listener leaks, unescaped page text in dialogs, unhandled Chrome errors) | Each fix has a test that fails on the old code; tests for every tab action and every `chrome.tabs` / `tabGroups` handler, including "tab already gone"; no `innerHTML` with page text (grep); owner's smoke test passes | M to L: 1 to 2 coder sessions | M1; design.md question 4 | Coordinator, then Opus xhigh or Astra | not started |
-| M3 | Release 2.0.3: finish pin/mute and group header work, settle manifest questions, docs in step, owner uploads | `dist/manifest.json` version = `package.json` = tag; `DEBUG` false in the built bundle; README, help and shortcuts pages match the code; release review closed; owner's release checklist done | M | M2; design.md questions 1 to 3; scope of the group header popup | Opus xhigh or Astra (release review) | not started |
-| M4 | Performance with 500 to 1,000 tabs: measure, set budgets, fix what the numbers justify (candidates P1, P3, P4, P5, P6 local fonts, P7) | Baseline and after numbers with the same tab count and method; budgets written into `AGENTS.md` (owner approves); no regression in M2 tests | L | M2; a way to measure in a real browser (open question) | Opus xhigh or Astra | not started |
+| M1 Gates | Gates green and repeatable: one `npm run check` | See `docs/milestones/M1.md`: check exits 0 on the tree and on a clean export; 0 lint errors and warnings with no rule weakened; 0 knip findings; `DEBUG = true` makes the check fail; owner's smoke test in Chrome passes | M: 1 coder session, about 150 to 300 changed lines | none | Coordinator | approved 2026-12-03, not started |
+| M2 Modern setup | Latest tools and a current extension setup (owner's directive 2026-12-03): every dev tool on its latest stable major, one at a time under the gates; bundler-style `tsconfig`; Parcel's official web-extension build with `manifest.json` as entry instead of `cp`; manifest: remove `_favicon/*` exposure, set `minimum_chrome_version`; fonts bundled locally (no request to Google); `"private": true`, `engines`, `.nvmrc`; formatter (Prettier, one separate formatting commit) and Stylelint in the check; GitHub Actions CI; an audit against the official MV3 and Chrome Web Store guidance, with links, whose gaps go to M3 or M5 | `npm outdated` shows nothing behind except tools listed with a reason; `npm run check` green locally and in CI; built `dist/manifest.json` has no `_favicon` entry and has `minimum_chrome_version` with doc links in the report; no request to a remote host when a new tab opens (DevTools Network panel, owner); owner's smoke test passes | L: 2 coder sessions (estimate) | M1 | Opus xhigh or Astra (build and manifest change what ships) | not started |
+| M3 Correctness | Tests around tab actions and events; fix confirmed bugs (`x` shortcut, inverted group cleanup, listener leaks, unescaped page text in dialogs, unhandled Chrome errors); Chrome calls moved to the promise form | Each fix has a test that fails on the old code; tests for every tab action and every `chrome.tabs` / `tabGroups` handler, including "tab already gone"; no `innerHTML` with page text (grep); owner's smoke test passes | M to L: 1 to 2 coder sessions | M2 | Coordinator, then Opus xhigh or Astra | not started |
+| M4 Release 2.0.3 | Finish pin/mute and group header (without the popup), docs in step, owner uploads | `dist/manifest.json` version = `package.json` = tag; `DEBUG` false in the built bundle; README, help and shortcuts pages match the code; release review closed; owner's release checklist done | M | M3 | Opus xhigh or Astra (release review) | not started |
+| M5 Performance | 500 to 1,000 tabs: measure, set budgets, fix what the numbers justify (candidates P1, P3, P4, P5, P7 from the analysis) | Baseline and after numbers with the same tab count and method; budgets written into `AGENTS.md` (owner approves); no regression in M3 tests | L | M3; a way to measure in a real browser (open question) | Opus xhigh or Astra | not started |
 
 ## Next, in order
 
-1. **Sign off the setup and the plan**: Arthur, 2026-12-03, read `AGENTS.md`, `PLAN.md`, `docs/milestones/M1.md`; reply ok or corrections.
-2. **Commit the setup files**: Arthur, after step 1 (command in the coordinator's message).
-3. **M1 coder round**: next session, coordinator writes the coder prompt from `<KIT>/templates/prompt-coder.md`, Sonnet sub-agent plans first.
-4. **Answer `docs/design.md` open questions 1 to 4** and approve its wording: Arthur, before M2 starts (question 4) and before M3 (1 to 3).
+1. **Commit the approved spec, plan and handoff update**: Arthur, 2026-12-03; command in `HANDOFF.md`, "Next steps".
+2. (done 2026-12-03) `docs/design.md` wording approved and applied.
+3. **M1 Gates coder round**: next session. The coordinator writes the coder prompt from `<KIT>/templates/prompt-coder.md`; the Sonnet sub-agent posts a plan first; Arthur signs it off.
 
 ## Waiting or running in the background
 
@@ -36,8 +36,11 @@ Environment: one Mac, project in `/Users/arthur/Projects/TabList2_ts`, shell zsh
 ## Decided
 
 - Commit the work in progress first, as 3 commits, with `DEBUG = false`: Arthur, 2026-12-03 (done: 868abae, 4b07cd7, 515ac77).
-- Milestone order: gates, then correctness and tests, then release 2.0.3; plus a performance and API analysis by a sub-agent: Arthur, 2026-12-03. Performance fixes come after the release (M4) so users get the bug fixes sooner: coordinator default, 2026-12-03.
+- Milestone order: gates, then correctness and tests, then release 2.0.3; plus a performance and API analysis by a sub-agent: Arthur, 2026-12-03. Performance fixes come after the release (M5) so users get the bug fixes sooner: coordinator default, 2026-12-03.
+- Modern setup becomes M2, between M1 Gates and M3 Correctness: upgrading under green gates, and before many new tests are written on the old test stack: Arthur's directive and coordinator's placement, 2026-12-03.
+- `docs/design.md` answers, Arthur, 2026-12-03: (1) the 6 settings keys without UI stay reserved; (2) remove the `_favicon/*` web-accessible entry if nothing breaks (it was meant for loading site favicons in the list, which had issues); (3) set `minimum_chrome_version`; (4) keep `x` as the close shortcut and fix the code.
+- Group header options popup (`src/html/newtab-group-header-popup.html`, untracked): later, not in 2.0.3. "It was meant to be a tab group popup with controls, but [I] had difficulties implementing it nicely" (Arthur, 2026-12-03).
 - The old A–Z checklist moved unchanged to `docs/release-checklist.md`: Arthur, 2026-12-03.
-- `docs/design.md` exists as a draft; it binds only after Arthur approves the wording: Arthur, 2026-12-03.
+- `docs/design.md` wording approved; it binds from now on and changes only with Arthur's approval: Arthur, 2026-12-03.
 - The GitHub repository is public; `notes/` is git-ignored: Arthur, 2026-12-03.
 - Coding by a Sonnet sub-agent; major reviews by Opus at xhigh effort or Astra (GPT on Codex): Arthur, 2026-12-03.

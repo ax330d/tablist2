@@ -11,6 +11,7 @@ Lessons marked "(cds2)" come from another project of the owner's and apply here 
 - **A shortcut handler and the action it calls must agree on the key, and a test presses the documented key.** The README and in-app help document `x` to close a tab; the keydown handler passes `x` to `close()`, which accepts only `Enter` or `c`, so `x` has never worked (found 2026-12-03, `TabManager.ts`, present since the first commit).
 - **Never register a listener inside a function that runs on every render.** `renderTabs()` calls `setupKeyboardNavigation()`, which adds a container `keydown` and a document `focusin` listener each time; a "Duplicate event" workaround hid the symptom instead of fixing it (found 2026-12-03).
 - **A flag computed for a decision must be used by that decision.** `handleStorageChanged` computes `render` from `requiresRender` and then re-renders unconditionally (found 2026-12-03).
+- **Cross-references between documents are checked when written, and name the milestone as well as its number.** `AGENTS.md` and `docs/design.md` said performance budgets come "in M2" while the plan had performance as M4; inserting a milestone later would have broken them again (coordinator, found 2026-12-03).
 - **A build check never overwrites `dist/`.** `dist/` may be the folder the owner tests before a Store upload; check builds go to a scratch folder with their own `--cache-dir`.
 
 ## Order of work and scope

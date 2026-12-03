@@ -6,8 +6,8 @@ Environment: one Mac, project in `/Users/arthur/Projects/TabList2_ts`, shell zsh
 
 ## Where we are (2026-12-03)
 
-- Live on the Chrome Web Store: **2.0.1** (owner, 2026-12-03). `main` is at 2.0.3 (unreleased), last commit `e5a21fa`, 5 commits ahead of `origin/main` (not pushed).
-- Agent setup committed 2026-12-03 (`e89f3fb`, `e5a21fa`); plan, M1 Gates and `docs/design.md` approved by the owner 2026-12-03.
+- Live on the Chrome Web Store: **2.0.1** (owner, 2026-12-03). `main` is at 2.0.3 (unreleased), last commit `6dea7e2`, pushed to `origin/main` (2026-12-03).
+- Agent setup committed and pushed 2026-12-03 (`e89f3fb`, `6dea7e2`); plan, M1 Gates and `docs/design.md` approved by the owner 2026-12-03. `AGENTS.md` "Sub-agents" approved 2026-12-03, waiting for the owner's commit.
 - Baseline 2026-12-03: tests 56 passed / 0 failed; type check 0 errors; build passes; lint crashes on config (45 problems when forced: 42 errors, 3 warnings); knip 12 findings; line coverage 5.3 %; `npm outdated`: 13 of 15 dev packages behind, 8 by a major version (TypeScript 5.8 → 7.0, ESLint 9 → 10, Jest 29 → 30, knip 5 → 6, `@types/chrome` 0.0.306 → 0.3.9).
 - Analysis of performance and API compatibility done: `notes/2026-12-03-analysis-performance-api.md` (private, git-ignored). It feeds M3 Correctness and M5 Performance.
 
@@ -44,3 +44,4 @@ Environment: one Mac, project in `/Users/arthur/Projects/TabList2_ts`, shell zsh
 - `docs/design.md` wording approved; it binds from now on and changes only with Arthur's approval: Arthur, 2026-12-03.
 - The GitHub repository is public; `notes/` is git-ignored: Arthur, 2026-12-03.
 - Coding by a Sonnet sub-agent; major reviews by Opus at xhigh effort or Astra (GPT on Codex): Arthur, 2026-12-03.
+- Standing request: the coordinator starts sub-agents itself without asking (coding and fixes: Sonnet; code analysis: Sonnet; mechanical runs: Haiku) and reports what it delegated to which model; second-model reviews stay prompt files Arthur pastes: Arthur, 2026-12-03 (`AGENTS.md`, "Sub-agents").

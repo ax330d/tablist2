@@ -79,7 +79,22 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 - **Try to disprove your own findings and fixes before reporting them.** Report what was verified and what was not.
 - **Read `docs/agent-lessons.md` before planning, writing a review prompt or reviewing.** Add one line there when a review, a test or the owner finds a new kind of mistake.
 - **Don't commit, push, tag or upload.** The owner does. Don't edit `docs/design.md`, `PLAN.md`, `HANDOFF.md` or this file; propose changes.
-- **Roles:** coding and mechanical analysis by a Claude Sonnet sub-agent; major reviews (settings format, permissions, manifest, architecture, each release) by Claude Opus at xhigh effort in a fresh session or by GPT on Codex ("Astra"); never Sonnet as a reviewer.
+- **Roles:** Arthur decides, commits, pushes, tags and uploads; the coordinator plans, verifies and talks to Arthur; sub-agents code and analyse (see "Sub-agents"); major reviews by a second model (see "Sub-agents"). Never Sonnet or Haiku as a reviewer.
+
+## Sub-agents
+
+Arthur asks every coordinator session to use sub-agents. This is a standing, explicit request (2026-12-03; also in the owner profile, 2026-11-22), not something to ask about each time.
+
+- **Coding and fixes** for a signed-off plan go to a coder sub-agent on **Claude Sonnet**, with the whole coder prompt (from the kit's `templates/prompt-coder.md`) as its brief. Its first run returns only the plan; after Arthur's sign-off, continue the same agent (`SendMessage`) or start a new one with the approved plan in its prompt.
+- **Analysis and mechanical work** go to a sub-agent, read-only where the tool allows it: code analysis on **Claude Sonnet**; purely mechanical runs (searches, collecting numbers, long test runs, reproductions, deliberate breaks in a scratch copy) on **Claude Haiku**.
+- **The coordinator keeps:**
+  - the plan and the decisions;
+  - severity judgements;
+  - the final verification: it reruns the gates and the key reproductions itself, and never passes on a sub-agent's report unchecked;
+  - all messages to Arthur, including what was delegated, to which model, and what came back.
+- **Second-model reviews** of major changes (build or manifest, settings format, permissions, architecture, each release): a prompt file written by the coordinator from the kit's `templates/prompt-review.md`, saved in `notes/`, that **Arthur pastes into a new session** of Claude Opus at xhigh effort or of GPT on Codex ("Astra"). A sub-agent review replaces it only when Arthur says so for that change.
+- A sub-agent's prompt stands on its own: paths, decisions, scope, what to return. One agent edits files at a time unless each has its own worktree. Long runs go to the background; never guess a result before it arrives.
+- **Tool:** Claude Code's `Agent` tool, with `model` (`sonnet`, `haiku`), `run_in_background: true` for long runs, and `isolation: "worktree"` when two agents must edit at once; `SendMessage` continues a finished agent. A coordinator without such a tool writes prompt files for Arthur to paste.
 
 ## Tests
 

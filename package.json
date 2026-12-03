@@ -7,7 +7,13 @@
     "test:coverage": "jest --coverage",
     "start": "parcel watch src/newtab.html src/options.html --dist-dir dist_dev && cp src/manifest.json dist_dev/manifest.json",
     "build": "parcel build --no-content-hash --no-source-maps --no-scope-hoist src/newtab.html src/options.html  --dist-dir dist && cp src/manifest.json dist/manifest.json && mkdir -p dist/assets/icons/ && cp src/assets/icons/* dist/assets/icons/",
-    "knip": "knip"
+    "knip": "knip",
+    "typecheck": "tsc --noEmit -p .",
+    "lint": "eslint --max-warnings 0 src tests",
+    "check:debug": "grep -q '^export const DEBUG = false;$' src/js/lib/logging.ts || (echo 'DEBUG must be false in src/js/lib/logging.ts' >&2; exit 1)",
+    "check:version": "node -e 'const a=require(`./package.json`).version,b=require(`./src/manifest.json`).version;if(a!==b){console.error(`Version mismatch: package.json ${a}, src/manifest.json ${b}`);process.exit(1)}'",
+    "check:build": "rm -rf .check-build && parcel build --no-content-hash --no-source-maps --no-scope-hoist src/newtab.html src/options.html --dist-dir .check-build/dist --cache-dir .check-build/parcel-cache && cp src/manifest.json .check-build/dist/manifest.json && mkdir -p .check-build/dist/assets/icons && cp src/assets/icons/* .check-build/dist/assets/icons/",
+    "check": "npm run typecheck && npm run lint && npm run knip && npm test && npm run check:debug && npm run check:version && npm run check:build"
   },
   "keywords": [
     "extension",
@@ -30,8 +36,6 @@
     "jest-webextension-mock": "^3.8.9",
     "knip": "^5.46.2",
     "parcel": "^2.13.3",
-    "parcel-plugin-static-files-copy": "^1.2.4",
-    "posthtml": "^0.16.6",
     "posthtml-doctype": "^1.1.1",
     "posthtml-include": "^2.0.1",
     "ts-jest": "^29.1.1",

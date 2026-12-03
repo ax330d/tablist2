@@ -102,4 +102,4 @@ async function main() {
   await page.initRendering();
 }
 
-main();
+main().catch((err) => logError('main', 'The new tab page failed to start', err));

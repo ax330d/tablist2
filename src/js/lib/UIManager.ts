@@ -82,7 +82,9 @@ export class UIManager {
       .forEach(radio => radio.addEventListener('change', () => {
         if (!radio.checked) return;
         // the onChanged handler will pick this up and re-apply styles/UI
-        chrome.storage.sync.set({ theme_switch: radio.value });
+        chrome.storage.sync
+          .set({ theme_switch: radio.value })
+          .catch((err) => logError(E_TYPE, 'Failed to save the theme', err));
         this.localChange = true;
         localStorage.setItem('theme_switch', radio.value);
       }));

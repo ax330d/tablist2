@@ -140,12 +140,12 @@ src/
 - **TypeScript Compiler** - Type checking and compilation
 
 ### Development Tools
-- **ESLint** - Code linting and style enforcement
+- **ESLint** with typescript-eslint - Bug-finding rules (unhandled promises, unused variables); no style rules
 - **Knip** - Unused code detection
-- **Stylelint** - CSS linting and formatting
+- **Jest** - Unit tests
 
 ### Key Dependencies
-- **@types/chrome** - TypeScript definitions for Chrome APIs
+- **@types/chrome** - TypeScript definitions for Chrome APIs (dev only; the shipped extension has no runtime dependencies)
 - **Material Symbols** - Google's icon font for UI elements
 - **Ubuntu Font Family** - Typography for consistent appearance
 
@@ -205,13 +205,20 @@ TabList is licensed under GPL v3.0 or later. By contributing to this project, yo
 2. Create a feature branch: `git checkout -b feature/your-feature`
 3. Make your changes with proper TypeScript types
 4. Test thoroughly with the manual testing checklist
-5. Run linting: `npm run knip` (when available)
+5. Run `npm run check` and make sure it passes (see below)
 6. Commit with descriptive messages
 7. Push and create a pull request
 
+### The check (the gate for every change)
+
+```bash
+npm run check
+```
+
+It runs, in this order, and stops at the first failure: type check (`tsc --noEmit`), ESLint (0 errors and 0 warnings, type-aware rules on `src/` and `tests/`), knip (unused files, dependencies and exports), Jest, a check that `DEBUG` in `src/js/lib/logging.ts` is `false`, a check that `package.json` and `src/manifest.json` have the same version, and a build into the git-ignored `.check-build/dist` folder (never `dist/` or `dist_dev/`). You can load `.check-build/dist` as an unpacked extension for a manual test.
+
 ### Code Review Guidelines
-- Ensure TypeScript compilation passes
-- Verify no new linting errors
+- `npm run check` passes (TypeScript, lint, knip, tests, build)
 - Test functionality in development mode
 - Check accessibility with keyboard navigation
 - Verify theme switching works properly

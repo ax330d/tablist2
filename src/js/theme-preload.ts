@@ -1,4 +1,4 @@
-(async function () {
+(function () {
   try {
     const theme = localStorage.getItem('theme_switch');
     let mode = 'light';

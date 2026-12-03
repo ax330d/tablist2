@@ -143,7 +143,7 @@ class OptionsManager {
 
   constructor() {
     this.options = { ...DEFAULT_OPTIONS }; // Initialize with defaults
-    this.initialize();
+    this.initialize().catch((err) => logError(E_TYPE, 'Failed to initialise the options page', err));
   }
 
   /**
@@ -295,7 +295,9 @@ class OptionsManager {
       .forEach(radio => radio.addEventListener('change', () => {
         if (!radio.checked) return;
         // the onChanged handler will pick this up and re-apply styles/UI
-        chrome.storage.sync.set({ theme_switch: radio.value });
+        chrome.storage.sync
+          .set({ theme_switch: radio.value })
+          .catch((err) => logError(E_TYPE, 'Failed to save the theme', err));
         //this.localChange = true;
         localStorage.setItem('theme_switch', radio.value);
       }));
@@ -310,16 +312,8 @@ class OptionsManager {
 
   private setupEventListeners(): void {
     const restoreBtn = document.getElementById('restore-defaults') as HTMLButtonElement | null;
-    restoreBtn?.addEventListener('click', async () => {
-      if (!confirm('Are you sure you want to restore default settings?')) return;
-      try {
-        await chrome.storage.sync.set(DEFAULT_OPTIONS);
-        this.options = { ...DEFAULT_OPTIONS };
-        this.setupUI();
-        this.checkUserTheme(this.options);
-      } catch (error) {
-        logError(E_TYPE, 'Error restoring defaults:', error);
-      }
+    restoreBtn?.addEventListener('click', () => {
+      this.restoreDefaults().catch((err) => logError(E_TYPE, 'Failed to restore defaults', err));
     });
 
     document.querySelectorAll<HTMLInputElement>("input[type='number'], input[type='color'], input[type='range']")
@@ -329,7 +323,9 @@ class OptionsManager {
           this.checkUserTheme(currOpts);
           this.setupColorPickers(currOpts);
         });
-        input.addEventListener('change', async () => await this.saveOptions());
+        input.addEventListener('change', () => {
+          this.saveOptions().catch((err) => logError(E_TYPE, 'Failed to save options', err));
+        });
       });
 
     document.querySelectorAll<HTMLInputElement>("input[type='text']").forEach((input) => {
@@ -341,42 +337,65 @@ class OptionsManager {
             try {
               colorElem.value = normalizeHexRGB(input.value);
               input.parentElement!.classList.remove('error');
-            } catch (e) {
+            } catch {
               input.parentElement!.classList.add('error');
             }
           }
         }
       });
-      input.addEventListener('change', async () => await this.saveOptions());
+      input.addEventListener('change', () => {
+          this.saveOptions().catch((err) => logError(E_TYPE, 'Failed to save options', err));
+        });
     });
 
     CHECKBOX_KEYS.forEach((key: CheckboxKey) => {
       const elem = document.getElementById(key) as HTMLInputElement | null;
-      elem?.addEventListener('click', async () => {
-        try {
-          const value = getOptionValue(key);
-          const keyConverted = convertIdToKey(key) as keyof Options;
-          await chrome.storage.sync.set({ [keyConverted]: value });
-          if (isBooleanKey(keyConverted)) {
-            this.options[keyConverted] = value as boolean; // TypeScript knows this is boolean
-          } else {
-            throw new Error(`Unexpected non-boolean key: ${keyConverted}`);
-          }
-        } catch (error) {
-          logError(E_TYPE, `Error updating ${key}:`, error);
-        }
+      elem?.addEventListener('click', () => {
+        this.saveCheckbox(key).catch((err) => logError(E_TYPE, `Failed to update ${key}`, err));
       });
     });
 
     const radios = document.querySelectorAll<HTMLInputElement>('input[name="style_option"]') as NodeListOf<HTMLInputElement>;
     radios.forEach((radio) => {
-      radio.addEventListener('change', async () => {
-        if (radio.checked) {
-          await chrome.storage.sync.set({ selected_style: radio.value });
-          this.options.selected_style = radio.value as SelectedStyle;
-        }
+      radio.addEventListener('change', () => {
+        if (!radio.checked) return;
+        chrome.storage.sync
+          .set({ selected_style: radio.value })
+          .then(() => {
+            this.options.selected_style = radio.value as SelectedStyle;
+          })
+          .catch((err) => logError(E_TYPE, 'Failed to save the selected style', err));
       });
     });
+  }
+
+  /** Writes the default options to storage and re-applies them to the page. */
+  private async restoreDefaults(): Promise<void> {
+    if (!confirm('Are you sure you want to restore default settings?')) return;
+    try {
+      await chrome.storage.sync.set(DEFAULT_OPTIONS);
+      this.options = { ...DEFAULT_OPTIONS };
+      this.setupUI();
+      this.checkUserTheme(this.options);
+    } catch (error) {
+      logError(E_TYPE, 'Error restoring defaults:', error);
+    }
+  }
+
+  /** Saves one checkbox option to storage and mirrors it in `this.options`. */
+  private async saveCheckbox(key: CheckboxKey): Promise<void> {
+    try {
+      const value = getOptionValue(key);
+      const keyConverted = convertIdToKey(key) as keyof Options;
+      await chrome.storage.sync.set({ [keyConverted]: value });
+      if (isBooleanKey(keyConverted)) {
+        this.options[keyConverted] = value as boolean; // TypeScript knows this is boolean
+      } else {
+        throw new Error(`Unexpected non-boolean key: ${keyConverted}`);
+      }
+    } catch (error) {
+      logError(E_TYPE, `Error updating ${key}:`, error);
+    }
   }
 
   /**

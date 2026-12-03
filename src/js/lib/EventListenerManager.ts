@@ -40,63 +40,63 @@ export class EventListenerManager {
    */
   private attachListeners(): void {
     // Tabs updated (title, URL, favicon, etc.)
-    chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-      await this.handleTabUpdated(tabId, changeInfo, tab);
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+      this.handleTabUpdated(tabId, changeInfo, tab).catch((err) => logError(E_TYPE, 'handleTabUpdated failed', err));
     });
 
     // Tab created
-    chrome.tabs.onCreated.addListener(async (tab) => {
-      await this.handleTabCreated(tab);
+    chrome.tabs.onCreated.addListener((tab) => {
+      this.handleTabCreated(tab).catch((err) => logError(E_TYPE, 'handleTabCreated failed', err));
     });
 
     // Tab removed
-    chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
-      await this.handleTabRemoved(tabId, removeInfo);
+    chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
+      this.handleTabRemoved(tabId, removeInfo).catch((err) => logError(E_TYPE, 'handleTabRemoved failed', err));
     });
 
     // Tab moved
-    chrome.tabs.onMoved.addListener(async (tabId, moveInfo) => {
-      await this.handleTabMoved(tabId, moveInfo);
+    chrome.tabs.onMoved.addListener((tabId, moveInfo) => {
+      this.handleTabMoved(tabId, moveInfo).catch((err) => logError(E_TYPE, 'handleTabMoved failed', err));
     });
 
     // Tab attached to window
-    chrome.tabs.onAttached.addListener(async (tabId, attachInfo) => {
-      await this.handleTabAttached(tabId, attachInfo);
+    chrome.tabs.onAttached.addListener((tabId, attachInfo) => {
+      this.handleTabAttached(tabId, attachInfo).catch((err) => logError(E_TYPE, 'handleTabAttached failed', err));
     });
 
     // Tab detached from window
-    chrome.tabs.onDetached.addListener(async (tabId, detachInfo) => {
-      await this.handleTabDetached(tabId, detachInfo);
+    chrome.tabs.onDetached.addListener((tabId, detachInfo) => {
+      this.handleTabDetached(tabId, detachInfo).catch((err) => logError(E_TYPE, 'handleTabDetached failed', err));
     });
 
     // Tab replaced (e.g., by prerendering)
-    chrome.tabs.onReplaced.addListener(async (addedTabId, removedTabId) => {
-      await this.handleTabReplaced(addedTabId, removedTabId);
+    chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
+      this.handleTabReplaced(addedTabId, removedTabId);
     });
 
     // Tab group created
-    chrome.tabGroups.onCreated.addListener(async (group) => {
-      await this.handleGroupCreated(group);
+    chrome.tabGroups.onCreated.addListener((group) => {
+      this.handleGroupCreated(group).catch((err) => logError(E_TYPE, 'handleGroupCreated failed', err));
     });
 
     // Tab group moved
-    chrome.tabGroups.onMoved.addListener(async (group) => {
-      await this.handleGroupMoved(group);
+    chrome.tabGroups.onMoved.addListener((group) => {
+      this.handleGroupMoved(group).catch((err) => logError(E_TYPE, 'handleGroupMoved failed', err));
     });
 
     // Tab group updated (title, color, collapse state)
-    chrome.tabGroups.onUpdated.addListener(async (group) => {
-      await this.handleGroupUpdated(group);
+    chrome.tabGroups.onUpdated.addListener((group) => {
+      this.handleGroupUpdated(group).catch((err) => logError(E_TYPE, 'handleGroupUpdated failed', err));
     });
 
     // Tab group removed
-    chrome.tabGroups.onRemoved.addListener(async (group) => {
-      await this.handleGroupRemoved(group);
+    chrome.tabGroups.onRemoved.addListener((group) => {
+      this.handleGroupRemoved(group).catch((err) => logError(E_TYPE, 'handleGroupRemoved failed', err));
     });
 
     // Storage changes
-    chrome.storage.onChanged.addListener(async (changes, areaName) => {
-      await this.handleStorageChanged(changes, areaName);
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      this.handleStorageChanged(changes, areaName);
     });
   }
 
@@ -251,7 +251,10 @@ export class EventListenerManager {
     const tabLine = document.querySelector(`[data-tab-id="${removedTabId}"]`) as HTMLElement | null;
     if (tabLine) {
       tabLine.dataset['tabId'] = addedTabId.toString();
-      chrome.tabs.get(addedTabId, async (tab) => await this.tabManager.updateTabContent(tabLine, tab));
+      chrome.tabs
+        .get(addedTabId)
+        .then((tab) => this.tabManager.updateTabContent(tabLine, tab))
+        .catch((err) => logError(E_TYPE, `Failed to update replaced tab ${addedTabId}`, err));
     }
 
     updateDomIndices(this.tabContainer);
@@ -356,8 +359,6 @@ export class EventListenerManager {
   private handleStorageChanged(changes: { [key: string]: chrome.storage.StorageChange }, areaName: string): void {
     if (DEBUG) logInfo(E_TYPE, 'chrome.storage.onChanged');
 
-    const requiresRender = ['hide_tablist', 'keep_one_tablist', 'sync_group_folding'];
-    let render = false;
     if (areaName === 'sync') {
       const localChange = this.uiManager.localChange;
       if (localChange) {
@@ -368,9 +369,6 @@ export class EventListenerManager {
       for (const key in changes) {
         if (changes[key] === undefined) {
           throw new Error('Unexpected!');
-        }
-        if (requiresRender.includes(key)) {
-          render = true;
         }
         if (KEY_OPTIONS.includes(key)) {
           (this.options[key as keyof Options] as string | number | boolean) = changes[key].newValue;

@@ -610,11 +610,13 @@ export class DragDropManager {
     if (targetContainer.classList.contains('tab-group-content')) {
       const groupId = parseInt(targetContainer.parentElement!.dataset['groupId'] || '', 10);
       if (!isNaN(groupId) && currentGroupId !== groupId) {
-        chrome.tabs.group({ tabIds: [tabId], groupId });
+        chrome.tabs
+          .group({ tabIds: [tabId], groupId })
+          .catch((err) => logError(E_TYPE, `Failed to group tab ${tabId} into group ${groupId}`, err));
         if (DEBUG) logInfo(E_TYPE, 'Grouped tab:', `${tabId} into group: ${groupId}`);
       }
     } else if (currentGroupId !== -1) {
-      chrome.tabs.ungroup(tabId);
+      chrome.tabs.ungroup(tabId).catch((err) => logError(E_TYPE, `Failed to ungroup tab ${tabId}`, err));
       if (DEBUG) logInfo(E_TYPE, 'Ungrouped tab:', tabId);
     }
   }

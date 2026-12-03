@@ -3,12 +3,16 @@ const tsParser = require('@typescript-eslint/parser');
 
 module.exports = [
     {
-        files: ['**/*.ts', '**/*.tsx'],
+        files: ['src/**/*.ts', 'tests/**/*.ts'],
         languageOptions: {
             parser: tsParser,
             parserOptions: {
                 ecmaVersion: 2022,
-                sourceType: 'module'
+                sourceType: 'module',
+                // Typed linting for the rules that need type information
+                // https://typescript-eslint.io/packages/parser#projectservice
+                projectService: true,
+                tsconfigRootDir: __dirname
             }
         },
         plugins: {

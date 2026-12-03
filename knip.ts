@@ -7,6 +7,8 @@ const config: KnipConfig = {
     'src/options.html',
     'src/js/newTabPage.ts',
     'src/js/optionsPage.ts',
+    // Loaded by <script src="js/theme-preload.ts"> in newtab.html and options.html, which knip does not follow
+    'src/js/theme-preload.ts',
   ],
   // Project files: Define which files to analyze for unused code
   project: [
@@ -20,9 +22,11 @@ const config: KnipConfig = {
     'node_modules/**',     // Ignore coverage reports
     '**/*.d.ts',       // Ignore TypeScript declaration files
   ],
-  // Optionally, ignore specific dependencies if needed
+  // Dependencies used only through config files or the compiler, never imported
   ignoreDependencies: [
-    // Add dependencies to ignore, e.g., 'some-package'
+    '@types/chrome',    // global `chrome` types: tsc includes node_modules/@types/* (tsconfig has no `types` field)
+    'posthtml-doctype', // plugin named in .posthtmlrc, loaded by Parcel
+    'posthtml-include', // plugin named in .posthtmlrc, loaded by Parcel
   ],
 };
 

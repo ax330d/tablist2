@@ -28,9 +28,11 @@ class FaviconAnalyser {
     }
     this.ctx = ctx;
 
-    this.loadImage(this.imageUrl1).then(async (img) => {
-      this.hash1 = await this.computeHash(img);
-    })
+    this.loadImage(this.imageUrl1)
+      .then(async (img) => {
+        this.hash1 = await this.computeHash(img);
+      })
+      .catch((err) => logError('Favicons', `Failed to hash the reference image ${this.imageUrl1}`, err));
   }
 
   /**
@@ -126,7 +128,7 @@ class FaviconAnalyser {
     try {
       imageData = this.ctx.getImageData(0, 0, img.width, img.height);
     } catch (e) {
-      throw new Error("Failed to analyze favicon color: unable to access pixel data");
+      throw new Error("Failed to analyze favicon color: unable to access pixel data", { cause: e });
     }
 
     const data = imageData.data;

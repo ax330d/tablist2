@@ -238,11 +238,14 @@ export class TabManager {
     // TODO: enable as option in version 2.0.1
     // Analyzes image and inverts favicon colors if it will blend with background
     if (this.options.invert_favicons) {
-      this.favHandler.analyzeColor(newFaviconUrl).then((result) => {
-        const attr = document.documentElement.getAttribute('color-mode');
-        faviconElement.style.filter =
-          (result.white && attr === 'light') || (result.black && attr === 'dark') ? 'invert(1)' : '';
-      });
+      this.favHandler
+        .analyzeColor(newFaviconUrl)
+        .then((result) => {
+          const attr = document.documentElement.getAttribute('color-mode');
+          faviconElement.style.filter =
+            (result.white && attr === 'light') || (result.black && attr === 'dark') ? 'invert(1)' : '';
+        })
+        .catch((err) => logError(E_TYPE, `Failed to analyze the favicon ${newFaviconUrl}`, err));
     }
 
     faviconElement.addEventListener('click', (e: MouseEvent) => {
@@ -251,7 +254,9 @@ export class TabManager {
       if (!tabId) {
         return;
       }
-      chrome.tabs.update(tabId, { active: true });
+      chrome.tabs
+        .update(tabId, { active: true })
+        .catch((err) => logError(E_TYPE, `Failed to activate tab ${tabId}`, err));
     });
 
     faviconElement.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -261,7 +266,9 @@ export class TabManager {
         if (!tabId) {
           return;
         }
-        chrome.tabs.update(tabId, { active: true });
+        chrome.tabs
+          .update(tabId, { active: true })
+          .catch((err) => logError(E_TYPE, `Failed to activate tab ${tabId}`, err));
       }
       if (e.key === 'Tab') {
         faviconElement.removeAttribute('tabindex');
@@ -275,12 +282,12 @@ export class TabManager {
       this.recentActiveTabId = 0;
       if (this.recentActiveTabId === removedTabId) {
           chrome.tabs.query({ currentWindow: true }).then((tabs) => {
-          tabs.sort((a, b) => a.index - b.index).forEach(async (tab) => {
+          tabs.sort((a, b) => a.index - b.index).forEach((tab) => {
             if (tab.lastAccessed && tab.lastAccessed > this.recentActiveTime) {
               this.recentActiveTime = tab.lastAccessed;
             }
           });
-        });
+        }).catch((err) => logError(E_TYPE, 'Failed to query the tabs of the current window', err));
       }
     }
   }
@@ -323,10 +330,10 @@ export class TabManager {
           logError(E_TYPE, 'tabId is -1');
           return;
         }
-        chrome.tabs.get(tabId, async (tab) => {
-          let pinned = !tab.pinned;
-          await chrome.tabs.update(tabId, { pinned }).catch((err) => logError(E_TYPE, err));
-        });
+        chrome.tabs
+          .get(tabId)
+          .then((tab) => chrome.tabs.update(tabId, { pinned: !tab.pinned }))
+          .catch((err) => logError(E_TYPE, `Failed to pin or unpin tab ${tabId}`, err));
       },
       mute: (e: Event | KeyboardEvent) => {
         if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'a')) {
@@ -340,10 +347,10 @@ export class TabManager {
           return;
         }
 
-        chrome.tabs.get(tabId, async (tab) => {
-          let muted = !tab.mutedInfo?.muted;
-          await chrome.tabs.update(tabId, { muted }).catch((err) => logError(E_TYPE, err));
-        });
+        chrome.tabs
+          .get(tabId)
+          .then((tab) => chrome.tabs.update(tabId, { muted: !tab.mutedInfo?.muted }))
+          .catch((err) => logError(E_TYPE, `Failed to mute or unmute tab ${tabId}`, err));
       },
       discard: (e: Event | KeyboardEvent) => {
         if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'm')) {

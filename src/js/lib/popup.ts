@@ -67,7 +67,7 @@ export function showPopup(popupId: string, btn: HTMLElement): void {
 /**
  * Hides the active popup and resets the overlay.
  */
-export function hidePopup(): void {
+function hidePopup(): void {
   const overlay = document.getElementById('modal-overlay') as HTMLElement | null;
   if (!overlay) return;
 

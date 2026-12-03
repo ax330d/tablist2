@@ -13,6 +13,7 @@ Lessons marked "(cds2)" come from another project of the owner's and apply here 
 - **A flag computed for a decision must be used by that decision.** `handleStorageChanged` computes `render` from `requiresRender` and then re-renders unconditionally (found 2026-12-03).
 - **Cross-references between documents are checked when written, and name the milestone as well as its number.** `AGENTS.md` and `docs/design.md` said performance budgets come "in M2" while the plan had performance as M4; inserting a milestone later would have broken them again (coordinator, found 2026-12-03).
 - **Before rewriting unpushed history to drop a file, list every commit that contains it** (`git log --oneline -- <file>`). The coordinator's squash command covered only the last 2 commits, so `docs/release-checklist.md` from `e89f3fb` went public anyway (2026-12-03; harmless content, not rewritten).
+- **A folder the owner must open by hand never starts with a dot.** macOS hides dot-folders in the folder picker; for the M1 smoke test Arthur could not see `.check-build/` and loaded `src/` instead, which failed with a MIME-type error (coordinator chose the name, 2026-12-03).
 - **A build check never overwrites `dist/`.** `dist/` may be the folder the owner tests before a Store upload; check builds go to a scratch folder with their own `--cache-dir`.
 
 ## Order of work and scope

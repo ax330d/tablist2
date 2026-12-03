@@ -59,7 +59,9 @@ export class GroupManager {
    * Saves the current group states (collapsed/expanded) to local storage.
    */
   public saveGroupStates(): void {
-    chrome.storage.session.set({'groupStates': this.groupStates});
+    chrome.storage.session
+      .set({'groupStates': this.groupStates})
+      .catch((err) => logError(E_TYPE, 'Failed to save group states', err));
   }
 
   /**
@@ -292,10 +294,14 @@ export class GroupManager {
       this.userInitiatedFold = true;
       if (isCollapsed) {
         this.expandGroup(groupContainer, groupId);
-        chrome.tabGroups.update(groupId, { collapsed: false });
+        chrome.tabGroups
+          .update(groupId, { collapsed: false })
+          .catch((err) => logError(E_TYPE, `Failed to expand group ${groupId}`, err));
       } else {
         this.collapseGroup(groupContainer, groupId);
-        chrome.tabGroups.update(groupId, { collapsed: true });
+        chrome.tabGroups
+          .update(groupId, { collapsed: true })
+          .catch((err) => logError(E_TYPE, `Failed to collapse group ${groupId}`, err));
       }
     } else {
       isCollapsed ? this.expandGroup(groupContainer, groupId) : this.collapseGroup(groupContainer, groupId);

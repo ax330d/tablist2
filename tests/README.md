@@ -16,6 +16,10 @@ tests/
 
 ## Running Tests
 
+### The gate
+
+`npm run check` runs the type check, ESLint (which also lints these tests), knip, all tests, the `DEBUG` and version checks, and a build. It must pass before a change is done. See "The check" in `DEVELOPMENT.md`.
+
 ### Basic Commands
 
 ```bash
@@ -67,7 +71,7 @@ Current coverage for tested modules:
 
 Tests are configured via:
 - `jest.config.js`: Main Jest configuration
-- `tsconfig.json`: TypeScript compilation settings
+- `tsconfig.json`: TypeScript settings (`src/` and `tests/`; also used by ESLint for type-aware rules)
 - `package.json`: Test scripts and dependencies
 
 ## Adding New Tests

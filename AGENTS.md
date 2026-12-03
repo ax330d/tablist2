@@ -72,7 +72,7 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 - **Plan first, ask when unsure.** Before a milestone, and before any non-trivial change outside the agreed plan, post a short plan: modules, data flow, key decisions, tests. Wait for sign-off.
 - **Honest fixes only, no hacks or downgrades.** Fix the type or invariant, not the symptom. If the right fix needs a bigger change, say so and scope it.
 - **No slop, no duplication, no dead code.** Shared behaviour lives in one place. Add nothing without a caller.
-- **Stay inside the repository.** Don't install system software or change the owner's machine. Don't overwrite `dist/` or `dist_dev/`; for a check build use a scratch folder outside the repository (`--dist-dir <scratch> --cache-dir <scratch>`).
+- **Stay inside the repository.** Don't install system software or change the owner's machine. Don't overwrite `dist/` or `dist_dev/`. `npm run check` builds into the git-ignored `.check-build/`; any other check build goes to a scratch folder outside the repository (`--dist-dir <scratch> --cache-dir <scratch>`).
 - **Verify, don't trust.** Re-read a file before editing it. Command output outranks editor diagnostics. Docs never claim behaviour the code doesn't have.
 - **Gate every change and report the numbers:** tests passed and failed, type errors, lint errors and warnings, knip findings, build result. Command: `npm run check` (added in M1; until then `npm test && npx tsc --noEmit && npx eslint src tests && npx knip`, plus a build into a scratch folder).
 - **Keep docs in step.** A behaviour change is done only when the milestone report, `README.md` (features, shortcuts) and the in-app help (`src/html/*help*.html`, `newtab-a11y.html`) match it.

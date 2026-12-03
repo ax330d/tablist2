@@ -96,7 +96,7 @@ export class DialogManager {
     });
 
     // Start selection with Shift press or 's' key
-    document.addEventListener('keydown', async (e: KeyboardEvent) => {
+    document.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.key === 's' && !this.selectionState.isSelecting) {
         this.selectionState.isKbdMode = true;
         this.selectionState.isSelecting = true;
@@ -104,7 +104,7 @@ export class DialogManager {
       } else if (e.key === 's' && this.selectionState.isSelecting) {
         this.selectionState.isKbdMode = false;
         this.selectionState.isSelecting = false;
-        await this.endSelection();
+        this.endSelection().catch((err) => logError(E_TYPE, 'Failed to end selection', err));
       } else if (e.key === 'Shift' && !this.selectionState.isKbdMode && !this.selectionState.isSelecting && !this.selectionState.inDialog) {
         this.selectionState.selectedTabIds.clear();
         this.selectionState.selectedGroupIds.clear();
@@ -117,13 +117,13 @@ export class DialogManager {
     });
 
     // Detect Shift release for mouse mode
-    document.addEventListener('keyup', async (e: KeyboardEvent) => {
+    document.addEventListener('keyup', (e: KeyboardEvent) => {
       if (this.selectionState.inDialog) {
         return;
       }
       if (e.key === 'Shift' && this.selectionState.isSelecting && !this.selectionState.isKbdMode) {
         this.selectionState.isSelecting = false;
-        await this.endSelection();
+        this.endSelection().catch((err) => logError(E_TYPE, 'Failed to end selection', err));
       } else if (e.key === 'Escape' && this.selectionState.isSelecting) {
         this.selectionState.isSelecting = false;
         this.clearSelection();
@@ -211,9 +211,10 @@ export class DialogManager {
         if (!groupName || groupName.trim() === "") {
           return;
         }
-        chrome.tabs.group({ tabIds }, (groupId: number) => {
-          chrome.tabGroups.update(groupId, { title: groupName });
-        });
+        chrome.tabs
+          .group({ tabIds })
+          .then((groupId) => chrome.tabGroups.update(groupId, { title: groupName }))
+          .catch((err) => logError(E_TYPE, 'Failed to create a group from the selected tabs', err));
       } else if (choice === 'move') {
         const groupIdStr = await this.showGroupNameDialog();
         if (!groupIdStr) {
@@ -221,7 +222,9 @@ export class DialogManager {
         }
         const groupId = parseInt(groupIdStr, 10);
         if (!isNaN(groupId)) {
-          chrome.tabs.group({ tabIds, groupId });
+          chrome.tabs
+            .group({ tabIds, groupId })
+            .catch((err) => logError(E_TYPE, `Failed to move tabs into group ${groupId}`, err));
         } else {
           logError(E_TYPE, "Invalid group ID selected.");
         }
@@ -333,84 +336,85 @@ export class DialogManager {
    * Shows a dialog to select target window for moving tabs/groups.
    */
   private async showWindowSelectionDialog(): Promise<number | null> {
-    return new Promise(async (resolve) => {
-      const dialog = document.createElement('dialog');
-      dialog.id = 'window-selection-dialog';
-      document.body.appendChild(dialog);
+    const dialog = document.createElement('dialog');
+    dialog.id = 'window-selection-dialog';
+    document.body.appendChild(dialog);
 
-      try {
-        const windows = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
-        const currentWindow = await chrome.windows.getCurrent();
-        console.log(windows);
-        // Filter out current window and get window info
-        const otherWindows = windows.filter(w => w.id !== currentWindow.id);
+    try {
+      const windows = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+      const currentWindow = await chrome.windows.getCurrent();
+      console.log(windows);
+      // Filter out current window and get window info
+      const otherWindows = windows.filter(w => w.id !== currentWindow.id);
 
-        let windowOptions = '';
-        if (otherWindows.length > 0) {
-          windowOptions = await Promise.all(otherWindows
-            .map(async (window, index) => {
-              const tabCount = window.tabs ? window.tabs.length : 0;
-              let incognito = '';
-              if (window.incognito) {
-                incognito = ' <span class="inline-symbol material-symbols-rounded">domino_mask</span>';
-              }
-              const groups = await chrome.tabGroups.query({ windowId: window.id });
-              const groupTabCount = groups.length;
-              const windowTitle = window.tabs && window.tabs.length > 0 && window.tabs[0]!.title
-                ? window.tabs[0]!.title
-                : `Window ${window.id}`;
-              return `
-              <input tabindex="0" type="radio" name="target-window" id="window-${window.id}" value="${window.id}" ${index === 0 ? 'checked' : ''}/>
-              <label for="window-${window.id}" class="window-option">
-                  <div class="dialog-window-name">
-                    ${incognito}
-                    ${windowTitle}
-                  </div>
-                  <div class="group-count-badge">${groupTabCount} groups</div>
-                  <div class="tab-count-badge">${tabCount} tabs</div>
-                </label>
-                <br/>
-              `;
-            })
-          ).then(options => options.join(''));
-        }
-
-        dialog.innerHTML = `
-          <form method="dialog">
-            <p class="dialog-title">Select the target window:</p>
-            <div class="radio-group">
-              ${windowOptions || '<p>No other windows available.</p>'}
-            </div>
-            <menu>
-              <button class="confirm" value="confirm" ${otherWindows.length === 0 ? 'disabled' : ''}>Ok</button>
-              <button class="cancel" value="cancel" formnovalidate>Cancel</button>
-            </menu>
-          </form>
-        `;
-
-        dialog.addEventListener('keydown', (e: KeyboardEvent) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            dialog.close('cancel');
-          }
-        });
-
-        dialog.showModal();
-        dialog.addEventListener('close', async () => {
-          if (dialog.returnValue === 'confirm') {
-            const selectedOption = (dialog.querySelector('input[name="target-window"]:checked') as HTMLInputElement)?.value;
-            resolve(selectedOption ? parseInt(selectedOption, 10) : null);
-            dialog.remove();
-          } else {
-            resolve(null);
-            dialog.remove();
-          }
-        }, { once: true });
-      } catch (error) {
-        logError(E_TYPE, "Failed to get windows:", error);
-        resolve(null);
-        dialog.remove();
+      let windowOptions = '';
+      if (otherWindows.length > 0) {
+        windowOptions = await Promise.all(otherWindows
+          .map(async (window, index) => {
+            const tabCount = window.tabs ? window.tabs.length : 0;
+            let incognito = '';
+            if (window.incognito) {
+              incognito = ' <span class="inline-symbol material-symbols-rounded">domino_mask</span>';
+            }
+            const groups = await chrome.tabGroups.query({ windowId: window.id });
+            const groupTabCount = groups.length;
+            const windowTitle = window.tabs && window.tabs.length > 0 && window.tabs[0]!.title
+              ? window.tabs[0]!.title
+              : `Window ${window.id}`;
+            return `
+            <input tabindex="0" type="radio" name="target-window" id="window-${window.id}" value="${window.id}" ${index === 0 ? 'checked' : ''}/>
+            <label for="window-${window.id}" class="window-option">
+                <div class="dialog-window-name">
+                  ${incognito}
+                  ${windowTitle}
+                </div>
+                <div class="group-count-badge">${groupTabCount} groups</div>
+                <div class="tab-count-badge">${tabCount} tabs</div>
+              </label>
+              <br/>
+            `;
+          })
+        ).then(options => options.join(''));
       }
+
+      dialog.innerHTML = `
+        <form method="dialog">
+          <p class="dialog-title">Select the target window:</p>
+          <div class="radio-group">
+            ${windowOptions || '<p>No other windows available.</p>'}
+          </div>
+          <menu>
+            <button class="confirm" value="confirm" ${otherWindows.length === 0 ? 'disabled' : ''}>Ok</button>
+            <button class="cancel" value="cancel" formnovalidate>Cancel</button>
+          </menu>
+        </form>
+      `;
+
+      dialog.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          dialog.close('cancel');
+        }
+      });
+
+      dialog.showModal();
+    } catch (error) {
+      logError(E_TYPE, "Failed to get windows:", error);
+      dialog.remove();
+      return null;
+    }
+
+    return new Promise<number | null>((resolve) => {
+      dialog.addEventListener('close', () => {
+        if (dialog.returnValue === 'confirm') {
+          const selectedOption = (dialog.querySelector('input[name="target-window"]:checked') as HTMLInputElement)?.value;
+          resolve(selectedOption ? parseInt(selectedOption, 10) : null);
+          dialog.remove();
+        } else {
+          resolve(null);
+          dialog.remove();
+        }
+      }, { once: true });
     });
   }
 

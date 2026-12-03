@@ -31,6 +31,8 @@ See all your open tabs in one place, no matter how many you have. Each tab shows
 - **Close tabs** (individually)
 - **Discard tabs** to free up memory while keeping them in your list
 - **Reload tabs** that need refreshing
+- **Mute tab**
+- **Pin tab**
 - **Multi-select** tabs for batch operations (move to groups, other windows)
 
 ### **Customization**
@@ -54,6 +56,8 @@ Navigate entirely with your keyboard for maximum efficiency.
 | Close tab | `x` |
 | Discard tab | `m` |
 | Reload tab | `r` |
+| Pin tab | `p` |
+| Mute tab | `a` |
 | Toggle group | `Enter` (on group header) |
 | Start drag mode | `d` |
 | Multi-select mode | `s` |

@@ -1,6 +1,6 @@
 import { hexToRGBA, updateDomIndices } from './utils';
 import { Options } from './constants';
-import { DEBUG, logInfo } from './logging';
+import { DEBUG, logError, logInfo } from './logging';
 import { COLOR_MAP } from './colors';
 import { DialogManager } from './DialogManager';
 
@@ -157,7 +157,7 @@ export class GroupManager {
    * @private
    */
   private createGroupContainer(groupId: string, container: HTMLElement | DocumentFragment, tabGroupId: number): void {
-    const groupContainer = document.createElement('div');
+    /* const groupContainer = document.createElement('div');
     groupContainer.classList.add('tab-group-container');
     groupContainer.dataset['groupId'] = groupId;
 
@@ -172,9 +172,32 @@ export class GroupManager {
 
     groupContainer.appendChild(groupHeader);
     groupContainer.appendChild(groupContent);
-    container.appendChild(groupContainer);
+    container.appendChild(groupContainer); */
+
+    const template = document.querySelector('#group-template') as HTMLTemplateElement | null;
+    if (!template) {
+      logError(E_TYPE, 'Template not found');
+      return;
+    }
+
+    const groupContainer = template.content.firstElementChild!.cloneNode(true) as HTMLDivElement;
+    groupContainer.dataset['groupId'] = groupId;
+    const groupHeader = groupContainer.querySelector('.tab-group-header') as HTMLDivElement;
+    if (!groupHeader) {
+      logError(E_TYPE, 'Group header not found');
+      return;
+    }
+    const groupHeaderTitle = groupHeader.querySelector('.tab-group-header-title') as HTMLSpanElement | null;
+    if (!groupHeaderTitle) {
+      logError(E_TYPE, 'Group header title not found');
+      return;
+    }
+
+    groupHeaderTitle.textContent = `Group ${groupId}`;
+    const groupContent = groupContainer.querySelector('.tab-group-content') as HTMLDivElement;
 
     this.groupContainers[groupId] = { container: groupContainer, header: groupHeader, content: groupContent };
+    container.appendChild(groupContainer);
 
     groupHeader.addEventListener('click', (e: MouseEvent) => {
       if (e.shiftKey || (this.dialogManager && this.dialogManager.isSelecting())) {
@@ -182,7 +205,9 @@ export class GroupManager {
         return;
       }
       this.toggleGroupCollapse(groupContainer, tabGroupId);
-    });    groupHeader.addEventListener('keydown', (e: KeyboardEvent) => {
+    });    
+    
+    groupHeader.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.key === 'Enter') groupHeader.click();
     });
 
@@ -203,11 +228,21 @@ export class GroupManager {
     }
     const baseColor = COLOR_MAP[group.color] || group.color;
     const groupHeader = groupContainer.querySelector('.tab-group-header') as HTMLDivElement | null;
-    const groupContent = groupContainer.querySelector('.tab-group-content') as HTMLDivElement | null;
-    if (!groupHeader || !groupContent) {
+    if (!groupHeader) {
+      logError(E_TYPE, 'Group header not found');
       return;
     }
-    if (group.title) groupHeader.textContent = group.title || `Group ${group.id}`;
+    const groupHeaderTitle = groupHeader.querySelector('.tab-group-header-title') as HTMLSpanElement | null;
+    if (!groupHeaderTitle) {
+      logError(E_TYPE, 'Group header title not found');
+      return;
+    }
+    const groupContent = groupContainer.querySelector('.tab-group-content') as HTMLDivElement | null;
+    if (!groupContent) {
+      logError(E_TYPE, 'Group content not found');
+      return;
+    }
+    if (group.title) groupHeaderTitle.textContent = group.title || `Group ${group.id}`;
     const initColor = hexToRGBA(baseColor, 0.4);
     groupHeader.style.backgroundColor = initColor;
     //groupContent.style.backgroundColor = hexToRGBA(baseColor, 0.4);

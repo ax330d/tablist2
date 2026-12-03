@@ -7,6 +7,11 @@ import { isSecureUrl, days, isOwnUrl } from './utils';
 
 const E_TYPE = 'TabManager';
 
+function getTabId (tabLine: HTMLElement): number {
+  const tabId = tabLine.dataset['tabId'];
+  return tabId ? parseInt(tabId, 10) :  -1;
+}
+
 /**
  * Manages the creation and rendering of tab lines in a Chrome extension.
  * This class is responsible for creating, updating, and handling interactions with tab lines,
@@ -59,7 +64,7 @@ export class TabManager {
 
     tabLine.querySelector('.drag-handle')?.setAttribute('draggable', 'true');
     await this.updateTabContent(tabLine, tab);
-    this.setupTabActions(tabLine);
+    await this.setupTabActions(tabLine, tab);
 
     if (tab.url && isOwnUrl(tab.url) && this.options.hide_tablist) {
       tabLine.classList.add('hidden');
@@ -121,13 +126,27 @@ export class TabManager {
     if (lockIcon) lockIcon.style.display = isSecureUrl(tab.url || '') ? 'none' : 'initial';
 
     const pinIcon = tabLine.querySelector(selectors.pin) as HTMLElement | null;
-    if (pinIcon) pinIcon.style.display = tab.pinned ? 'initial' : 'none';
+    if (pinIcon) {
+      const spanIcon = tabLine.querySelector('.options-container-pin') as HTMLElement | null;
+      if (spanIcon) {
+        tab.pinned ? spanIcon.innerText = 'keep_off' : spanIcon.innerText = 'keep';
+      }
+      pinIcon.style.display = tab.pinned ? 'initial' : 'none';
+    }
 
     const muteIcon = tabLine.querySelector(selectors.mute) as HTMLElement | null;
-    if (muteIcon) muteIcon.style.display = tab.mutedInfo?.muted ? 'initial' : 'none';
+    if (muteIcon) {
+      const spanIcon = tabLine.querySelector('.options-container-mute') as HTMLElement | null;
+      if (spanIcon) {
+        tab.mutedInfo?.muted ? spanIcon.innerText = 'music_note' : spanIcon.innerText = 'music_off';
+      }
+      muteIcon.style.display = tab.mutedInfo?.muted ? 'initial' : 'none';
+    }
 
     const audioIcon = tabLine.querySelector(selectors.audio) as HTMLElement | null;
-    if (audioIcon) audioIcon.style.display = tab.audible ? 'inline-block' : 'none';
+    if (audioIcon) {
+      audioIcon.style.display = tab.audible ? 'inline-block' : 'none';
+    }
 
     const frozeIcon = tabLine.querySelector(selectors.froze) as HTMLElement | null;
     if (frozeIcon) frozeIcon.style.display = tab.frozen ? 'inline-block' : 'none';
@@ -282,7 +301,7 @@ export class TabManager {
       logError(E_TYPE, 'tabLine is nul or undefined');
       return null;
     }
-    return parseInt(tabLine.dataset['tabId']!, 10);
+    return getTabId(tabLine);
   }
 
   /**
@@ -291,22 +310,63 @@ export class TabManager {
    * @throws {Error} Throws an error if an action button is not found.
    * @private
    */
-  private setupTabActions(tabLine: HTMLElement): void {
+  private async setupTabActions(tabLine: HTMLElement, _tab: chrome.tabs.Tab): Promise<void> {
     const actions = {
+      pin: (e: Event | KeyboardEvent) => {
+        if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'p')) {
+          return;
+        }
+        e.stopPropagation();
+
+        const tabId = getTabId(tabLine);
+        if (tabId === -1) {
+          logError(E_TYPE, 'tabId is -1');
+          return;
+        }
+        chrome.tabs.get(tabId, async (tab) => {
+          let pinned = !tab.pinned;
+          await chrome.tabs.update(tabId, { pinned }).catch((err) => logError(E_TYPE, err));
+        });
+      },
+      mute: (e: Event | KeyboardEvent) => {
+        if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'a')) {
+          return;
+        }
+
+        e.stopPropagation();
+        const tabId = getTabId(tabLine);
+        if (tabId === -1) {
+          logError(E_TYPE, 'tabId is -1');
+          return;
+        }
+
+        chrome.tabs.get(tabId, async (tab) => {
+          let muted = !tab.mutedInfo?.muted;
+          await chrome.tabs.update(tabId, { muted }).catch((err) => logError(E_TYPE, err));
+        });
+      },
       discard: (e: Event | KeyboardEvent) => {
         if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'm')) {
           return;
         }
         e.stopPropagation();
-        const tabId = parseInt(tabLine.dataset['tabId']!, 10);
-        chrome.tabs.discard(tabId).catch((err) => logError(E_TYPE, err));
+        const tabId = getTabId(tabLine);
+        if (tabId === -1) {
+          logError(E_TYPE, 'tabId is -1');
+          return;
+        }
+        chrome.tabs.discard(tabId).catch((err) => logError(E_TYPE, err)).catch((err) => logError(E_TYPE, err));
       },
       close: (e: Event | KeyboardEvent) => {
         if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'c')) {
           return;
         }
         e.stopPropagation();
-        const tabId = parseInt(tabLine.dataset['tabId']!, 10);
+        const tabId = getTabId(tabLine);
+        if (tabId === -1) {
+          logError(E_TYPE, 'tabId is -1');
+          return;
+        }
         tabLine.classList.add('disintegrate');
         setTimeout(() => chrome.tabs.remove(tabId, () => tabLine.remove()), 400);
       },
@@ -315,9 +375,13 @@ export class TabManager {
           return;
         }
         e.stopPropagation();
-        const tabId = parseInt(tabLine.dataset['tabId']!, 10);
+        const tabId = getTabId(tabLine);
+        if (tabId === -1) {
+          logError(E_TYPE, 'tabId is -1');
+          return;
+        }
         tabLine.classList.add('reload');
-        chrome.tabs.reload(tabId);
+        chrome.tabs.reload(tabId).catch((err) => logError(E_TYPE, err));;
       },
     };
 
@@ -325,9 +389,11 @@ export class TabManager {
       if (e.key === 'x') actions.close(e);
       if (e.key === 'm') actions.discard(e);
       if (e.key === 'r') actions.reload(e);
+      if (e.key === 'p') actions.pin(e);
+      if (e.key === 'a') actions.mute(e);
     });
 
-    ['discard', 'reload', 'close'].forEach((action) => {
+    ['discard', 'reload', 'close', 'pin', 'mute'].forEach((action) => {
       const btn = tabLine.querySelector(`.options-container-${action}`) as HTMLElement | null;
       if (!btn) {
         throw new Error('Unexpected!');

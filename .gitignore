@@ -15,7 +15,8 @@ build
 dist_dev
 archive
 .parcel-cache
-PLAN.md
 TODO.md
 COPYRIGHT_HEADER.txt
 coverage
+notes
+*.code-workspace

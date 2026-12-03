@@ -1,0 +1,60 @@
+# Lessons from mistakes already made
+
+Read this before you plan a milestone, write a review prompt or review a change. Each item gives the rule first, then the case that taught it.
+
+When a review, a test or the owner finds a new kind of mistake, add one line here in the same form: **the rule**, then what happened, where and when. A mistake already listed needs no new line.
+
+Lessons marked "(cds2)" come from another project of the owner's and apply here too; replace their cases with TabList's own as they happen.
+
+## TabList
+
+- **A shortcut handler and the action it calls must agree on the key, and a test presses the documented key.** The README and in-app help document `x` to close a tab; the keydown handler passes `x` to `close()`, which accepts only `Enter` or `c`, so `x` has never worked (found 2026-12-03, `TabManager.ts`, present since the first commit).
+- **Never register a listener inside a function that runs on every render.** `renderTabs()` calls `setupKeyboardNavigation()`, which adds a container `keydown` and a document `focusin` listener each time; a "Duplicate event" workaround hid the symptom instead of fixing it (found 2026-12-03).
+- **A flag computed for a decision must be used by that decision.** `handleStorageChanged` computes `render` from `requiresRender` and then re-renders unconditionally (found 2026-12-03).
+- **A build check never overwrites `dist/`.** `dist/` may be the folder the owner tests before a Store upload; check builds go to a scratch folder with their own `--cache-dir`.
+
+## Order of work and scope
+
+- **No release before the agreed reviews, their fixes and the re-checks.** (cds2) A deploy was listed as the next step while the whole-system review was still pending.
+- **A fix is done only when its reviewer has re-checked it.** (cds2) In one re-check, 4 fixes turned out to be only partly done, although each had a passing regression test.
+- **Push back on plans that grow machinery.** (cds2) Plans keep adding budgets, detectors and options that the goal does not need.
+- **Edit shared documents in place; never rewrite them from scratch.** (cds2) Two rewrites of the handoff dropped valid sections without anyone noticing.
+- **Scratch files inside the repository join the build.** (cds2) A test program in a git-ignored notes folder was picked up by the test and lint commands. Here: `tsconfig.json` once included a file from the git-ignored `archive/`.
+
+## Reviews
+
+- **A reviewer is not the author's verification step.** (cds2) Five review rounds on one design; most late findings were checkable by the author in minutes.
+- **Build the review checklist from every heading of `AGENTS.md` and the milestone's exit criteria, not from memory.** (cds2) The first review prompts left out performance and test quality.
+- **Review what is actually shipped, not only the source.** Check the built `dist/manifest.json` and `DEBUG` in the built bundle before an upload.
+- **Say exactly where a reviewer works:** which folder, which commit, read-only or not. (cds2)
+- **Rerun every reproduction, then rate the finding by its consequence for the user.** (cds2) Severity is often inflated.
+- **When reviewers disagree, the failing test decides.** (cds2)
+- **Facts a reviewer or sub-agent gives from memory are checked against the docs too.** (cds2) A reviewer "remembered" a limit eight times larger than the documented one. Here: an analysis report described a list as unused when it was used and only the flag derived from it was ignored (2026-12-03).
+
+## Facts, numbers and claims
+
+- **Check the released state before writing it down.** The repository said 2.0.1 while `dist/` said 2.0.3; only the owner knew 2.0.1 was live (2026-12-03). Read the live version from the Store listing.
+- **Recount from the source before a number goes into approved wording,** and put the unit with every number. (cds2) Here: the settings keys were first counted as 22; there are 21 (2026-12-03).
+- **Set a threshold from measured normal behaviour, never by feel.** (cds2)
+- **Call an explanation a hypothesis until a log line, a test or the code confirms it.** (cds2)
+- **A feature works when it works in a real browser, not when its unit tests pass.**
+- **"Nothing found" and "the query failed" are two different answers.** (cds2)
+- **A check that passes must say what it tested.** (cds2)
+
+## Tests
+
+- **Every fix gets a mutation check:** revert the fix, and watch its test fail. Do the mutation in a scratch copy, never in place. (cds2)
+- **Pick test inputs that separate the right rule from the near miss.** (cds2) Here: test `x`, `c` and `Enter`, not only `Enter`.
+- **A test that only asserts "it failed" passes for any failure.** Assert the reason. (cds2)
+- **A flaky test is a finding, not noise.** Find the state; don't raise the timeout. (cds2)
+- **No wall-clock waits in tests.** Use fake timers. (cds2)
+- **Test every order of concurrent events, not the one that happens to run.** (cds2) Here: a tab closed while its action runs; `onUpdated` arriving before `onCreated` is handled.
+- **A fake of an external system must behave like the real one,** in timing, formats and errors. (cds2) Chrome API fakes reject with the real error messages ("No tab with id: N").
+
+## Code patterns that caused real bugs
+
+- **Validate the shape of input; don't assume it. Input cannot vouch for itself.** (cds2) Settings read from storage may be missing, old or of the wrong type.
+- **A late asynchronous result must prove it is still current.** (cds2) A tab or group may be gone by the time a Chrome call returns.
+- **A failure must leave the safe default in place.** (cds2)
+- **Match IDs exactly; never by prefix.** (cds2)
+- **Name what you own, and remove only that.** (cds2)

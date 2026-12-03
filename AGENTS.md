@@ -1,0 +1,98 @@
+# Engineering rules (all milestones)
+
+TabList is a published Chrome extension (Manifest V3) that replaces the new tab page with a list of all open tabs and tab groups. Its users keep hundreds of tabs open and depend on it every time they open a tab; their settings live in `chrome.storage.sync`. When goals conflict: users' settings and tabs come first (never lose or corrupt them), then correctness, then speed on many tabs, then speed of delivery.
+
+## Sources of truth
+
+- `docs/design.md` is the contract: stored settings, permissions, shortcuts, supported browsers. Do not edit it. If you find a contradiction, an error or a missing contract, stop and report it, or list it under "Proposed spec changes" in the milestone report.
+- The current milestone document (`docs/milestones/M<N>.md`) defines scope. Implement only that scope.
+- `PLAN.md` is the owner's step list; `HANDOFF.md` is the state between sessions. The coordinator owns both.
+- **Never invent external behaviour.** Every fact about a Chrome extension API (members, minimum Chrome version, quotas, errors) or a web API comes from official documentation (developer.chrome.com, developer.mozilla.org), linked in a comment next to the code that relies on it. If the docs and a real browser disagree, the browser wins and the discrepancy is reported.
+
+## Language, tools and dependencies
+
+- TypeScript in the strict mode set in `tsconfig.json` (do not loosen it). Node 24 and npm, versions as in `package-lock.json`. Browser APIs first.
+- **No runtime dependencies.** The shipped extension has none today; adding one needs the owner's approval. Dev tools are fixed:
+
+  | Need | Tool |
+  |---|---|
+  | Bundling, HTML includes | Parcel 2, posthtml-include |
+  | Tests | Jest 29, ts-jest, jsdom, jest-webextension-mock |
+  | Lint | ESLint 9 with typescript-eslint |
+  | Unused code | knip |
+
+- Any other dev dependency needs a one-line justification in the commit message. Check the latest version with npm; do not rely on memory.
+- **No remote code.** Everything the extension runs is in the package (Chrome Web Store policy for MV3).
+
+## Structure
+
+- Entry points are thin: `src/js/newTabPage.ts`, `src/js/optionsPage.ts`, `src/js/theme-preload.ts`. Logic lives in `src/js/lib/`, one manager per domain (tabs, groups, drag and drop, dialogs, UI).
+- HTML pieces live in `src/html/` and are included with `<include src="...">`; repeated markup is a `<template>`, not a string built in code.
+- No new `utils`-style grab-bag modules; put a function where its domain is. (`utils.ts` exists; shrink it when you touch it, do not grow it.)
+- No speculative abstractions, plugin systems or options "for later". No setting is added to `Options` without UI and a caller.
+- State is owned by one manager and passed explicitly. Settings are read once at page load with `DEFAULT_OPTIONS` as fallback.
+
+## Code
+
+- **Errors:** every Chrome API call handles its failure (`await` in `try`, or `.catch`, or `chrome.runtime.lastError` in callbacks) and logs it with `logError(<module>, <what failed>, err)`. Never an empty `catch`. Never a floating promise (enforced by lint).
+- **Tabs can vanish at any moment.** An action on a tab or group must tolerate "No tab with id" errors without breaking the page.
+- **Text from web pages is untrusted:** tab titles, URLs and group names are set with `textContent` or attributes, never interpolated into `innerHTML`.
+- **Listeners and timers have an owner** and are removed when their element or page part is replaced. Prefer one delegated listener on a container over one per tab line.
+- **Stored settings are a contract** (`docs/design.md`): a key in `chrome.storage.sync` is never renamed, retyped or removed without a migration and the owner's approval. Mind the documented sync write quotas.
+- **Permissions:** any change to `src/manifest.json` permissions or `web_accessible_resources` needs the owner's approval (a new permission makes Chrome disable the extension until each user accepts it).
+- **`DEBUG` in `src/js/lib/logging.ts` is `false` in every commit.** Check: `grep -n "DEBUG = true" src/js/lib/logging.ts` prints nothing.
+- Version is the same in `package.json` and `src/manifest.json`.
+
+## Performance
+
+- **Hot paths:** rendering the tab list; reacting to `chrome.tabs` / `chrome.tabGroups` events (`onUpdated` fires many times per page load); drag and drop (per `dragover` / `mousemove`).
+- **Design for 1,000 tabs from the start:** no per-event full re-render, no DOM reads after writes in a loop, no `await` inside a loop over tabs unless the calls depend on each other.
+- **Budget:** `<to be set in M2 from measured numbers with 500 tabs; not set by feel>`.
+- **Measure:** a hot-path change reports render time and event-handling time with the same tab count before and after. A regression over 10 % needs a justification.
+
+## Style and comments
+
+- Follow the TypeScript handbook conventions and the existing code's style. Every module has a top comment: its responsibility and what it does not do. Every exported identifier has a JSDoc comment. Non-obvious logic gets a comment: invariants, ordering, Chrome quirks with a link.
+- Don't write: comments that restate the code, commented-out code, a TODO without an entry in `TODO.md` or the milestone document.
+- Small single-purpose functions; files under about 400 lines (several are over; split them when a milestone touches them, not as a side job).
+- Tests live in `tests/unit/` mirroring `src/js/` (e.g. `tests/unit/lib/TabManager.test.ts`). Shared fakes go in `tests/helpers/`.
+
+## Working rules for agents
+
+- **Plan first, ask when unsure.** Before a milestone, and before any non-trivial change outside the agreed plan, post a short plan: modules, data flow, key decisions, tests. Wait for sign-off.
+- **Honest fixes only, no hacks or downgrades.** Fix the type or invariant, not the symptom. If the right fix needs a bigger change, say so and scope it.
+- **No slop, no duplication, no dead code.** Shared behaviour lives in one place. Add nothing without a caller.
+- **Stay inside the repository.** Don't install system software or change the owner's machine. Don't overwrite `dist/` or `dist_dev/`; for a check build use a scratch folder outside the repository (`--dist-dir <scratch> --cache-dir <scratch>`).
+- **Verify, don't trust.** Re-read a file before editing it. Command output outranks editor diagnostics. Docs never claim behaviour the code doesn't have.
+- **Gate every change and report the numbers:** tests passed and failed, type errors, lint errors and warnings, knip findings, build result. Command: `npm run check` (added in M1; until then `npm test && npx tsc --noEmit && npx eslint src tests && npx knip`, plus a build into a scratch folder).
+- **Keep docs in step.** A behaviour change is done only when the milestone report, `README.md` (features, shortcuts) and the in-app help (`src/html/*help*.html`, `newtab-a11y.html`) match it.
+- **Try to disprove your own findings and fixes before reporting them.** Report what was verified and what was not.
+- **Read `docs/agent-lessons.md` before planning, writing a review prompt or reviewing.** Add one line there when a review, a test or the owner finds a new kind of mistake.
+- **Don't commit, push, tag or upload.** The owner does. Don't edit `docs/design.md`, `PLAN.md`, `HANDOFF.md` or this file; propose changes.
+- **Roles:** coding and mechanical analysis by a Claude Sonnet sub-agent; major reviews (settings format, permissions, manifest, architecture, each release) by Claude Opus at xhigh effort in a fresh session or by GPT on Codex ("Astra"); never Sonnet as a reviewer.
+
+## Tests
+
+- Unit tests with Jest; Chrome APIs faked with `jest-webextension-mock` plus explicit per-test fakes. Table-driven where there are several cases.
+- Test the failure paths: a tab that no longer exists, an API call that rejects, settings missing or of the wrong type in storage.
+- Tests are deterministic: fake timers (`jest.useFakeTimers`), no real waits.
+- **A test must be able to fail.** When fixing a bug, first add a test that reproduces it. Break each safety check on purpose in a scratch copy of the tree (never in place) and confirm a test fails; list those mutations in the report.
+- What unit tests can't show (rendering, drag and drop, real Chrome behaviour) gets a manual check in a real browser with the unpacked extension, written in the report as steps and result.
+
+## Tooling and quality gates
+
+- `tsc --noEmit` (strict), ESLint (`eslint.config.js`, committed), knip, Jest; `npm audit` for known vulnerable packages (needs the network).
+- One command runs all gates: `npm run check` (from M1). There is no CI yet.
+- Small, focused commits with descriptive messages (not "minor upd"). One milestone per branch.
+
+## Releases
+
+- The owner builds (`npm run build`), tests the `dist/` folder as an unpacked extension, uploads to the Chrome Web Store and tags `v<version>`. Release builds have `DEBUG = false` and a version not used before.
+
+## Definition of done (every milestone)
+
+1. The milestone's scope is implemented, nothing more.
+2. All gates pass, with the numbers reported.
+3. Tests cover the contract in `docs/design.md` that the milestone touches, including failure paths.
+4. Hot-path timings are recorded where the milestone touches a hot path.
+5. The milestone report says what was built, what was verified and how, open issues, and proposed spec changes.

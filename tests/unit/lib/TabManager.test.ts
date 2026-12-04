@@ -1,10 +1,8 @@
-// This test reads the real tab line template from disk; tsconfig.json has no Node types for the other tests.
-/// <reference types="node" />
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import type { Options } from '../../../src/js/lib/constants';
 import { DEFAULT_OPTIONS } from '../../../src/js/lib/constants';
 import { TabManager } from '../../../src/js/lib/TabManager';
+// LINE_TEMPLATE is the real tab line template, so the tests fail when its class names and the code drift apart.
+import LINE_TEMPLATE from '../../../src/html/newtab-template.html';
 
 jest.mock('../../../src/js/lib/logging', () => ({
   logError: jest.fn(),
@@ -15,9 +13,6 @@ jest.mock('../../../src/js/lib/logging', () => ({
 jest.mock('../../../src/js/lib/Favicons', () => ({
   FaviconHandler: jest.fn().mockImplementation(() => ({ faviconURL: jest.fn().mockResolvedValue('') })),
 }));
-
-// The real tab line template, so the tests fail when its class names and the code drift apart.
-const LINE_TEMPLATE = readFileSync(resolve(__dirname, '../../../src/html/newtab-template.html'), 'utf8');
 
 const getManifest = chrome.runtime.getManifest as jest.Mock;
 

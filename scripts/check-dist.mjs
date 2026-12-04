@@ -8,7 +8,7 @@
  *    from being hashed), and both pages and every icon exist in the build.
  * 2. File paths in code: every string literal in the built JavaScript that looks like a local file
  *    (png, svg, jpg, gif, webp, ico, html, woff2, ttf) exists in the build. A hand-written 'assets/icons/x.png'
- *    or 'assets/icons/x.png' fails here because Parcel hashes or drops the file; use Parcel's `data-url:` import
+ *    fails here because Parcel hashes or drops the file; use Parcel's `data-url:` import
  *    (src/url-modules.d.ts) or `chrome.runtime.getManifest()` instead.
  *    It does not see paths built at run time (template strings, concatenation).
  * 3. Markup: every element with an `id` in a source page is in the built page with all its attributes (values

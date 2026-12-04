@@ -14,6 +14,7 @@ module.exports = {
   transform: {
     '^.+\\.ts$': 'ts-jest',
     '^.+\\.png$': '<rootDir>/tests/helpers/fileTransform.cjs',
+    '^.+\\.html$': '<rootDir>/tests/helpers/textTransform.cjs',
   },
   moduleFileExtensions: ['ts', 'js', 'json'],
   testTimeout: 10000,

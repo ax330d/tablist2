@@ -1,1 +1,4 @@
-{ "extends": "@parcel/config-webextension" }
+{
+  "extends": "@parcel/config-webextension",
+  "namers": ["./scripts/parcel-namer-stable.cjs", "..."]
+}

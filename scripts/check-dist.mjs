@@ -3,20 +3,29 @@
  * Parcel renames files and its HTML minifier rewrites markup, and neither shows up in tsc, Jest or lint.
  * Does not build anything; has no dependencies.
  *
- * 1. Manifest: `chrome_url_overrides.newtab`, `options_page` and every icon exist in the build.
+ * 1. Manifest: `chrome_url_overrides.newtab` is `newtab.html` and `options_page` is `options.html` (the page names
+ *    in docs/design.md §4, which users may have as bookmarks; scripts/parcel-namer-stable.cjs keeps the first
+ *    from being hashed), and both pages and every icon exist in the build.
  * 2. File paths in code: every string literal in the built JavaScript that looks like a local file
  *    (png, svg, jpg, gif, webp, ico, html, woff2, ttf) exists in the build. A hand-written 'assets/icons/x.png'
- *    or 'newtab.html' fails here because Parcel hashes or drops the file; use Parcel's `url:` import
+ *    or 'assets/icons/x.png' fails here because Parcel hashes or drops the file; use Parcel's `data-url:` import
  *    (src/url-modules.d.ts) or `chrome.runtime.getManifest()` instead.
  *    It does not see paths built at run time (template strings, concatenation).
- * 3. Markup: every element with an `id` in the source HTML (src/*.html and src/html/*.html) is in a built
- *    page with all its attributes (values compared, `class` as a set of words, except src, href and srcset, which Parcel rewrites).
- *    Every `type` on input and button is kept: if no source input or button lacks `type`, none in the build may.
- *    It does not see elements without an id except through that `type` rule, and it does not compare
- *    text, element order or attributes added by the build.
+ * 3. Markup: every element with an `id` in a source page is in the built page with all its attributes (values
+ *    compared, `class` as a set of words, except src, href and srcset, which Parcel rewrites). The source of a
+ *    page is the entry file (src/newtab.html, src/options.html) and the partials it reaches through
+ *    `<include src>`, followed recursively; HTML comments are ignored. A source id missing from the built page
+ *    is an error. Every `type` on input and button is kept: if no source input or button lacks `type`, none in
+ *    the build may. It does not see elements without an id except through that `type` rule, and it does not
+ *    compare text, element order or attributes added by the build.
+ * 4. Inline scripts: no `<script>` in a built page lacks a `src`, because the default extension CSP blocks
+ *    inline scripts (https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy).
+ *    Parcel adds one (an import map) for `url:` imports.
+ * 5. Font licence: `assets/fonts/Ubuntu/UFL-LICENSE.txt` is in the build and the new tab page links to it
+ *    (Ubuntu Font Licence 1.0, condition 1: each copy of the fonts comes with the licence text).
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const dist = process.argv[2] ?? 'check-build/dist';
 const srcDir = process.argv[3] ?? 'src';
@@ -29,9 +38,15 @@ function listFiles(dir) {
   );
 }
 
+const FONT_LICENCE = 'assets/fonts/Ubuntu/UFL-LICENSE.txt';
+
+/** @param {string} html @returns {string} the HTML without `<!-- ... -->` comments, whose elements are not in any page */
+const stripComments = (html) => html.replace(/<!--[\s\S]*?-->/g, '');
+
 /** @param {string} html @returns {{tag: string, attrs: Map<string, string>}[]} */
 function parseTags(html) {
   const tags = [];
+  html = stripComments(html);
   const tagPattern = /<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*\/?>/g;
   for (const [, tag, rest] of html.matchAll(tagPattern)) {
     const attrs = new Map();
@@ -52,12 +67,17 @@ if (!existsSync(join(dist, 'manifest.json'))) {
 
 // 1. Manifest
 const manifest = JSON.parse(readFileSync(join(dist, 'manifest.json'), 'utf8'));
-const manifestFiles = [
-  manifest.chrome_url_overrides?.newtab,
-  manifest.options_page,
-  ...Object.values(manifest.icons ?? {}),
-];
-for (const file of manifestFiles.filter(Boolean)) {
+const newTabPage = manifest.chrome_url_overrides?.newtab;
+const optionsPage = manifest.options_page;
+if (newTabPage !== 'newtab.html') {
+  errors.push(
+    `manifest.json chrome_url_overrides.newtab is ${JSON.stringify(newTabPage)}, docs/design.md §4 says "newtab.html"`,
+  );
+}
+if (optionsPage !== 'options.html') {
+  errors.push(`manifest.json options_page is ${JSON.stringify(optionsPage)}, docs/design.md §4 says "options.html"`);
+}
+for (const file of [newTabPage, optionsPage, ...Object.values(manifest.icons ?? {})].filter(Boolean)) {
   if (!existsSync(join(dist, file))) errors.push(`manifest.json points to ${file}, which is not in ${dist}`);
 }
 
@@ -72,36 +92,88 @@ for (const file of listFiles(dist).filter((f) => f.endsWith('.js'))) {
 }
 
 // 3. Markup
-const sourceTags = listFiles(srcDir)
-  .filter((f) => f.endsWith('.html'))
-  .flatMap((f) => parseTags(readFileSync(f, 'utf8')));
-const builtTags = listFiles(dist)
-  .filter((f) => f.endsWith('.html'))
-  .flatMap((f) => parseTags(readFileSync(f, 'utf8')));
-const builtById = new Map(builtTags.filter((t) => t.attrs.has('id')).map((t) => [t.attrs.get('id'), t]));
+/**
+ * The tags of a source page: the entry file and the partials reached through `<include src>`, recursively.
+ * posthtml-include resolves `src` against the working directory (.posthtmlrc has no `root`), and the repository
+ * writes it from the project root (`src/html/x.html`); here that root is the parent of the source folder.
+ * @param {string} file @param {Set<string>} seen
+ * @returns {{tag: string, attrs: Map<string, string>}[]}
+ */
+function sourceTags(file, seen = new Set()) {
+  if (seen.has(file)) return [];
+  seen.add(file);
+  if (!existsSync(file)) {
+    errors.push(`${file} is included by a source page but does not exist`);
+    return [];
+  }
+  const tags = parseTags(readFileSync(file, 'utf8'));
+  return tags.flatMap((t) =>
+    t.tag === 'include' && t.attrs.has('src') ? [t, ...sourceTags(join(projectRoot, t.attrs.get('src')), seen)] : [t],
+  );
+}
+const projectRoot = dirname(resolve(srcDir));
+const pages = [
+  { source: join(srcDir, 'newtab.html'), built: newTabPage },
+  { source: join(srcDir, 'options.html'), built: optionsPage },
+];
 /** The minifier may reorder the words of `class`; everything else must stay the same. */
 const sameValue = (name, a, b) =>
   name === 'class' ? a.split(' ').sort().join(' ') === b.split(' ').sort().join(' ') : a === b;
 const URL_ATTRS = new Set(['src', 'href', 'srcset']);
-for (const { tag, attrs } of sourceTags) {
-  const id = attrs.get('id');
-  if (!id) continue;
-  const built = builtById.get(id);
-  if (!built) continue; // ids in templates or partials not included in a page are not in the build
-  for (const [name, value] of attrs) {
-    if (!built.attrs.has(name)) errors.push(`<${tag} id="${id}"> lost the attribute ${name}="${value}" in the build`);
-    else if (!URL_ATTRS.has(name) && !sameValue(name, built.attrs.get(name), value))
-      errors.push(`<${tag} id="${id}"> attribute ${name} changed from "${value}" to "${built.attrs.get(name)}"`);
-  }
-}
 const isTyped = (t) => t.attrs.has('type');
 const formControls = (tags) => tags.filter((t) => t.tag === 'input' || t.tag === 'button');
-if (formControls(sourceTags).every(isTyped) && !formControls(builtTags).every(isTyped)) {
-  errors.push('the build has an input or button without a type attribute, but every one in the source has one');
+let checkedElements = 0;
+for (const { source, built: builtFile } of pages) {
+  if (!builtFile || !existsSync(join(dist, builtFile))) continue; // reported in step 1
+  const srcTags = sourceTags(source);
+  const builtHtml = readFileSync(join(dist, builtFile), 'utf8');
+  const builtTags = parseTags(builtHtml);
+  const builtById = new Map(builtTags.filter((t) => t.attrs.has('id')).map((t) => [t.attrs.get('id'), t]));
+  for (const { tag, attrs } of srcTags) {
+    const id = attrs.get('id');
+    if (!id) continue;
+    checkedElements += 1;
+    const built = builtById.get(id);
+    if (!built) {
+      errors.push(`<${tag} id="${id}"> from ${source} and its partials is not in ${builtFile}`);
+      continue;
+    }
+    for (const [name, value] of attrs) {
+      if (!built.attrs.has(name))
+        errors.push(`<${tag} id="${id}"> lost the attribute ${name}="${value}" in ${builtFile}`);
+      else if (!URL_ATTRS.has(name) && !sameValue(name, built.attrs.get(name), value))
+        errors.push(
+          `<${tag} id="${id}"> attribute ${name} changed from "${value}" to "${built.attrs.get(name)}" in ${builtFile}`,
+        );
+    }
+  }
+  if (formControls(srcTags).every(isTyped) && !formControls(builtTags).every(isTyped)) {
+    errors.push(`${builtFile} has an input or button without a type attribute, but every one in its source has one`);
+  }
 }
+
+// 4. Inline scripts
+const builtPages = listFiles(dist).filter((f) => f.endsWith('.html'));
+for (const file of builtPages) {
+  for (const { tag, attrs } of parseTags(readFileSync(file, 'utf8'))) {
+    if (tag === 'script' && !attrs.has('src'))
+      errors.push(`${file} has an inline <script> (type="${attrs.get('type') ?? ''}"), which the extension CSP blocks`);
+  }
+}
+
+// 5. Font licence (Parcel writes the link root-relative: `/assets/fonts/...`)
+if (!existsSync(join(dist, FONT_LICENCE))) errors.push(`${FONT_LICENCE} is not in ${dist}`);
+const linksLicence =
+  newTabPage &&
+  existsSync(join(dist, newTabPage)) &&
+  parseTags(readFileSync(join(dist, newTabPage), 'utf8')).some(
+    (t) => t.tag === 'a' && t.attrs.get('href')?.replace(/^\//, '') === FONT_LICENCE,
+  );
+if (!linksLicence) errors.push(`${newTabPage} has no link to ${FONT_LICENCE}`);
 
 for (const message of errors) console.error(message);
 if (errors.length > 0) process.exit(1);
 console.log(
-  `Build in ${dist} matches the source: manifest files, file paths in code, ${builtById.size} elements with an id.`,
+  `Build in ${dist} matches the source: page names, manifest files, file paths in code, ` +
+    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped and linked.`,
 );

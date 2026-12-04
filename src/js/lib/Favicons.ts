@@ -1,5 +1,5 @@
 import { logError } from './logging';
-import fallbackIconUrl from 'url:../../assets/icons/broken_image_24dp_UNDEFINED_FILL0_wght400_GRAD0_opsz24.png';
+import fallbackIconUrl from 'data-url:../../assets/icons/broken_image_24dp_UNDEFINED_FILL0_wght400_GRAD0_opsz24.png';
 
 /**
  * Chrome Extension favicon handling seems to be buggy. New favicons are not
@@ -163,7 +163,7 @@ class FaviconAnalyser {
 
 const optionsURL = chrome.runtime.getURL('options.html');
 
-// Fallback for invalid/empty input. `url:` makes Parcel ship and name the file (see src/url-modules.d.ts).
+// Fallback for invalid/empty input. `data-url:` makes Parcel inline the file as a data: URL (see src/url-modules.d.ts).
 const FALLBACK_ICON = fallbackIconUrl;
 
 /**

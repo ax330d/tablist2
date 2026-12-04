@@ -19,22 +19,6 @@ export function isSecureUrl(url: string): boolean {
 }
 
 /**
- * URL of this extension's new tab page. Parcel names the built page `newtab.<hash>.html`, so the name
- * is read from the manifest, where the build writes the real one.
- * https://developer.chrome.com/docs/extensions/reference/api/runtime#method-getManifest
- * @returns The `chrome-extension://` URL, or `null` if the manifest has no new tab override.
- */
-export function ownNewTabUrl(): string | null {
-  const page = chrome.runtime.getManifest().chrome_url_overrides?.['newtab'];
-  return page ? chrome.runtime.getURL(page) : null;
-}
-
-export function isOwnUrl(url: string): boolean {
-  if (!url) return false;
-  return url === 'chrome://newtab/' || url === ownNewTabUrl();
-}
-
-/**
  * Converts a hexadecimal color code to an RGBA string.
  * @param hex - The hexadecimal color code (e.g., '#FFF' or '#FFFFFF').
  * @param opacity - The opacity value, between 0 (fully transparent) and 1 (fully opaque).

@@ -8,7 +8,10 @@
  * Checks every .html and .css file in the folder given as argument (default check-build/dist):
  * - HTML: src, href and srcset on link, script, img, source, iframe, video, audio, object, embed
  *   starting with http:, https: or // (object also checks data). <a href> is navigation, not a load, so it is allowed.
- * - CSS: url(...) and @import starting with those prefixes.
+ * - CSS: url(...) and @import starting with those prefixes, in .css files and also in HTML: the text of every
+ *   <style> element and the value of every `style` attribute. The default extension CSP does not restrict
+ *   styles or images, so CSS in a page can load from the network as well as a stylesheet
+ *   (https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy).
  * It does not read JavaScript; remote code in scripts is covered by the CSP and code review.
  * Does not build anything and has no dependencies.
  */
@@ -27,9 +30,33 @@ function listFiles(dir) {
   );
 }
 
+/** The value of an HTML attribute has its character references decoded: `url(&quot;https://x&quot;)` is `url("https://x")`. */
+function decodeAttribute(value) {
+  const named = { quot: '"', apos: "'", amp: '&' };
+  return value.replace(/&(?:(quot|apos|amp)|#(\d+)|#x([0-9a-f]+));/gi, (_, name, dec, hex) =>
+    name ? named[name.toLowerCase()] : String.fromCodePoint(dec ? Number(dec) : parseInt(hex, 16)),
+  );
+}
+
+/** @param {string} html @returns {string[]} remote URLs found in <style> elements and `style` attributes */
+function remoteInInlineCss(html) {
+  const found = [];
+  for (const [, css] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) {
+    found.push(...remoteInCss(css ?? ''));
+  }
+  const tag = /<[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*\s*\/?>/g;
+  const attr = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+  for (const [element] of html.matchAll(tag)) {
+    for (const [, dq, sq, bare] of element.matchAll(attr)) {
+      found.push(...remoteInCss(decodeAttribute(dq ?? sq ?? bare ?? '')));
+    }
+  }
+  return found;
+}
+
 /** @param {string} html @returns {string[]} remote URLs found */
 function remoteInHtml(html) {
-  const found = [];
+  const found = remoteInInlineCss(html);
   const tag = new RegExp(`<(?:${LOADING_TAGS})\\b[^>]*>`, 'gi');
   const attr = /([^\s=/"'<>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
   for (const [element] of html.matchAll(tag)) {

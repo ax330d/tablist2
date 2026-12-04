@@ -6,11 +6,13 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     // TypeScript 6 default is []; globals come from @types/chrome and @types/jest.
+    // https://www.typescriptlang.org/docs/handbook/release-notes/typescript-6-0.html ("types now defaults to []")
     "types": ["chrome", "jest"],
     "noEmit": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     // Always true in TypeScript 6; set explicitly so ts-jest does not warn (TS151001).
+    // https://www.typescriptlang.org/docs/handbook/release-notes/typescript-6-0.html (esModuleInterop cannot be false)
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,

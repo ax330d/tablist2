@@ -62,7 +62,8 @@ Map from tab group id to `true`/`false` (collapsed in the TabList view). Lost wh
 - `incognito: "split"`: incognito windows get their own instance and see only incognito tabs.
 - `chrome_url_overrides.newtab`: `newtab.html`; `options_page`: `options.html`.
 - `web_accessible_resources`: none. The `_favicon/*` entry was removed in M2 Modern setup; the extension's own pages load favicons without it (owner, 2026-12-03).
-- `minimum_chrome_version`: 121 (CSS `scrollbar-width`; links in `docs/milestones/M2.md`). Raising it needs the owner's approval: users on older Chrome stop getting updates.
+- `minimum_chrome_version`: 132 (`tabs.Tab.frozen`, the newest API used; raised from 121 after the M2 review, owner, 2026-12-04; links in `docs/milestones/M2.md`). Raising it needs the owner's approval: users on older Chrome stop getting updates.
+- Page names are fixed: the build must ship `newtab.html` and `options.html` under these names, because users can bookmark them or set them as start pages (owner, 2026-12-04).
 
 ## 5. Keyboard shortcuts (user-facing behaviour)
 

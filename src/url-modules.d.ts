@@ -1,9 +1,11 @@
 /**
- * Parcel's `url:` pipeline turns an import into the public URL of the bundled file, so Parcel copies,
- * hashes and renames the file and the code gets the right path.
- * https://parceljs.org/features/dependency-resolution/#url-scheme
+ * Parcel's `data-url:` scheme inlines the imported file into the bundle as a `data:` URL.
+ * Use it, not `url:`: with `url:` Parcel 2.16 adds an inline `<script type="importmap">` to the HTML page,
+ * and the default extension CSP blocks inline scripts
+ * (https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy).
+ * https://parceljs.org/features/bundle-inlining/
  */
-declare module 'url:*' {
-  const publicUrl: string;
-  export default publicUrl;
+declare module 'data-url:*' {
+  const dataUrl: string;
+  export default dataUrl;
 }

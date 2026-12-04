@@ -27,7 +27,7 @@ describe('FaviconHandler.faviconURL', () => {
     await expect(handler.faviconURL('chrome://newtab/')).resolves.toBe('favicon_128.2222bbbb.png');
   });
 
-  it('returns a packaged fallback icon (the url: import), not a hand-written path, for empty input', async () => {
+  it('returns a bundled fallback icon (the data-url: import), not a hand-written path, for empty input', async () => {
     const handler = new FaviconHandler();
     // tests/helpers/fileTransform.cjs gives imported png files the value '/<file name>'
     await expect(handler.faviconURL('')).resolves.toBe('/broken_image_24dp_UNDEFINED_FILL0_wght400_GRAD0_opsz24.png');

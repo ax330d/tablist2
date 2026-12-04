@@ -10,6 +10,9 @@ tests/
 │   └── lib/
 │       ├── colors.test.ts      # Tests for color utilities and gradient generation
 │       ├── constants.test.ts   # Tests for configuration constants and types
+│       ├── DialogManager.test.ts # Tests for moving selected tabs into a group
+│       ├── Favicons.test.ts    # Tests for favicon URLs and the fallback icon
+│       ├── TabManager.test.ts  # Tests for hiding TabList's own page (manifest URL read once)
 │       └── utils.test.ts       # Tests for utility functions
 └── README.md
 ```

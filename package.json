@@ -3,10 +3,10 @@
   "version": "2.0.3",
   "private": true,
   "engines": {
-    "node": "^24.15.0"
+    "node": "^24.23.0"
   },
   "browserslist": [
-    "chrome >= 121"
+    "chrome >= 132"
   ],
   "scripts": {
     "test": "jest",
@@ -21,7 +21,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:debug": "grep -q '^export const DEBUG = false;$' src/js/lib/logging.ts || (echo 'DEBUG must be false in src/js/lib/logging.ts' >&2; exit 1)",
-    "check:version": "node -e 'const a=require(`./package.json`).version,b=require(`./src/manifest.json`).version;if(a!==b){console.error(`Version mismatch: package.json ${a}, src/manifest.json ${b}`);process.exit(1)}'",
+    "check:version": "node scripts/check-version.mjs",
     "check:build": "rm -rf check-build && parcel build src/manifest.json src/options.html --no-content-hash --no-source-maps --no-scope-hoist --dist-dir check-build/dist --cache-dir check-build/parcel-cache",
     "check:remote": "node scripts/check-remote.mjs check-build/dist",
     "check:dist": "node scripts/check-dist.mjs check-build/dist src",
@@ -38,6 +38,9 @@
   "description": "Tab management extension that replaces the new tab page with a list of all open tabs and groups.",
   "devDependencies": {
     "@parcel/config-webextension": "^2.16.4",
+    "@parcel/optimizer-data-url": "^2.16.4",
+    "@parcel/plugin": "^2.16.4",
+    "@parcel/transformer-inline-string": "^2.16.4",
     "@types/chrome": "^0.3.9",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.19.4",

@@ -8,8 +8,8 @@ module.exports = {
   coverageReporters: ['text', 'lcov', 'html'],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
-    // Parcel `url:` imports of the icons in src/assets/icons (see src/url-modules.d.ts)
-    '^url:.*/([^/]+)$': '<rootDir>/src/assets/icons/$1',
+    // Parcel `data-url:` imports of the icons in src/assets/icons (see src/url-modules.d.ts)
+    '^data-url:.*/([^/]+)$': '<rootDir>/src/assets/icons/$1',
   },
   transform: {
     '^.+\\.ts$': 'ts-jest',

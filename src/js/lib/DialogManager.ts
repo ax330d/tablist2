@@ -210,11 +210,11 @@ export class DialogManager {
         return;
       }
 
-      // hasTabs above means at least one id; chrome.tabs.group types tabIds as a non-empty tuple.
-      const tabIds = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10)) as [
-        number,
-        ...number[],
-      ];
+      // chrome.tabs.group types tabIds as a non-empty tuple. The selection can be cleared while the dialogs
+      // above are open, so the first id is checked here, not assumed from `hasTabs`.
+      const [firstId, ...otherIds] = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10));
+      if (firstId === undefined) return;
+      const tabIds: [number, ...number[]] = [firstId, ...otherIds];
       if (choice === 'create') {
         const groupName = await this.showNameDialog();
         if (!groupName || groupName.trim() === '') {

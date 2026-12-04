@@ -3,9 +3,19 @@ import type { Options } from './constants';
 import { FaviconHandler } from './Favicons';
 import { GroupManager } from './GroupManager';
 import { logError, logInfo } from './logging';
-import { isSecureUrl, days, isOwnUrl } from './utils';
+import { isSecureUrl, days } from './utils';
 
 const E_TYPE = 'TabManager';
+
+/**
+ * URL of this extension's new tab page, read from the manifest (the build writes the real file name there).
+ * https://developer.chrome.com/docs/extensions/reference/api/runtime#method-getManifest
+ * @returns The `chrome-extension://` URL, or `null` if the manifest has no new tab override.
+ */
+function newTabPageUrl(): string | null {
+  const page = chrome.runtime.getManifest().chrome_url_overrides?.['newtab'];
+  return page ? chrome.runtime.getURL(page) : null;
+}
 
 function getTabId(tabLine: HTMLElement): number {
   const tabId = tabLine.dataset['tabId'];
@@ -26,6 +36,8 @@ export class TabManager {
   public recentActiveTabId: number;
   private recentActiveTime: number;
   private lastTimestamp = 0;
+  /** The manifest never changes while the page is open, so the URL is worked out once. */
+  private readonly ownPageUrl: string | null;
   /**
    * Creates a new TabManager instance.
    * @param container - The HTML element that will contain the tab lines.
@@ -34,10 +46,20 @@ export class TabManager {
   constructor(container: HTMLElement, options: Options) {
     this.container = container;
     this.options = options;
+    this.ownPageUrl = newTabPageUrl();
 
     this.recentActiveTabId = 0;
     this.recentActiveTime = 0;
     this.favHandler = new FaviconHandler();
+  }
+
+  /**
+   * Tells whether a tab URL is a TabList page: the browser's `chrome://newtab/` or this extension's own page.
+   * @param url - The tab URL; empty if the tab has none.
+   * @returns `true` for TabList's own new tab page.
+   */
+  private isOwnUrl(url: string): boolean {
+    return url === 'chrome://newtab/' || (this.ownPageUrl !== null && url === this.ownPageUrl);
   }
 
   /**
@@ -66,7 +88,7 @@ export class TabManager {
     await this.updateTabContent(tabLine, tab);
     await this.setupTabActions(tabLine, tab);
 
-    if (tab.url && isOwnUrl(tab.url) && this.options.hide_tablist) {
+    if (this.options.hide_tablist && tab.url && this.isOwnUrl(tab.url)) {
       tabLine.classList.add('hidden');
     }
     if (!this.options.show_full_title) {
@@ -149,6 +171,8 @@ export class TabManager {
     }
 
     const frozeIcon = tabLine.querySelector(selectors.froze) as HTMLElement | null;
+    // `Tab.frozen` needs Chrome 132, which is why `minimum_chrome_version` is 132.
+    // https://developer.chrome.com/docs/extensions/reference/api/tabs#property-Tab-frozen
     if (frozeIcon) frozeIcon.style.display = tab.frozen ? 'inline-block' : 'none';
 
     if (tab.url) {
@@ -159,7 +183,7 @@ export class TabManager {
     const laElement = tabLine.querySelector(selectors.lastAccessed) as HTMLElement | null;
     if (laElement && tab.lastAccessed) {
       laElement.textContent = new Date(tab.lastAccessed).toLocaleString();
-      if (tab.lastAccessed > this.recentActiveTime && !isOwnUrl(tab.url || '')) {
+      if (tab.lastAccessed > this.recentActiveTime && !this.isOwnUrl(tab.url || '')) {
         this.recentActiveTime = tab.lastAccessed;
         this.recentActiveTabId = tab.id || 0;
       }

@@ -37,7 +37,7 @@
 /* :root[color-mode="light"] {} */
 
 /* Dark Mode */
-:root[color-mode="dark"] {
+:root[color-mode='dark'] {
   --form-group-color: #ebebeb;
   --text-color: whitesmoke;
   --box-bg-color: rgb(0 0 0 / 35%);
@@ -57,25 +57,27 @@
   --color-area-color: rgba(0, 0, 0, 0.3);
 }
 
-
-input[type="number"],
-input[type="color"] {
+input[type='number'],
+input[type='color'] {
   margin-left: 10px;
 }
 
-input[type="number"] {
+input[type='number'] {
   padding: 5px;
   width: 44px;
 }
 
-input[type="number"],
-input[type="text"] {
+input[type='number'],
+input[type='text'] {
   border-radius: 5px;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s;
   margin: 0;
   border: 2px solid transparent;
-  font-family: "Ubuntu Mono", serif;
-  font-size: 1.0rem;
+  font-family: 'Ubuntu Mono', serif;
+  font-size: 1rem;
   color: var(--number-color);
 
   &:hover {
@@ -83,7 +85,7 @@ input[type="text"] {
   }
 }
 
-input[type="color"] {
+input[type='color'] {
   appearance: none;
   background: none;
   border-radius: 50%;
@@ -114,7 +116,6 @@ input[type="color"] {
   border-radius: 0;
 }
 
-
 input[type='range'] {
   height: 30px;
   overflow: hidden;
@@ -125,10 +126,10 @@ input[type='range'],
 input[type='range']::-webkit-slider-runnable-track,
 input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
-  background-color: rgb(0 0 0 / 0%);;
+  background-color: rgb(0 0 0 / 0%);
 }
 
-input[type="range"] {
+input[type='range'] {
   width: 120px;
   opacity: 0.8;
   transition: opacity 0.2s ease;
@@ -159,7 +160,7 @@ input[type="range"] {
   }
 }
 
-.form-group input[type="range"] {
+.form-group input[type='range'] {
   border: 2px solid transparent;
 }
 
@@ -173,7 +174,6 @@ input[type="range"] {
   transition: background-color 0.3s;
 } */
 
-
 body {
   display: flex;
   align-items: center;
@@ -186,7 +186,7 @@ body {
 h1 {
   font-weight: 300;
   margin: 0px;
-  font-size: 2.0rem;
+  font-size: 2rem;
 }
 
 h2 {
@@ -202,7 +202,6 @@ main h2 {
   margin: 8px 2px;
 }
 
-
 label {
   display: block;
 }
@@ -211,7 +210,6 @@ li {
   padding: 6px;
 }
 
-
 .glow-div {
   position: relative;
   background: rgb(255 255 255 / 80%);
@@ -219,7 +217,7 @@ li {
   z-index: 1;
 
   &::before {
-    content: "";
+    content: '';
     background: inherit;
     filter: blur(30px);
     opacity: 0.6;
@@ -265,9 +263,8 @@ li {
   grid-area: 2 / 3 / 3 / 3;
 }
 
-
 .form-group {
-  line-height: 2.0em;
+  line-height: 2em;
 }
 
 .button-group {
@@ -329,11 +326,11 @@ li {
 }
 
 #show-full-url {
-  &:checked~#url-span {
+  &:checked ~ #url-span {
     display: none;
   }
 
-  &:not(:checked)~#url-span {
+  &:not(:checked) ~ #url-span {
     display: inline-block !important;
   }
 }
@@ -352,10 +349,12 @@ li {
   color: whitesmoke;
   border: none;
   padding: 10px 20px;
-  font-size: 1.0rem;
+  font-size: 1rem;
   border-radius: 5px;
   cursor: pointer;
-  transition: background 0.3s ease, box-shadow 0.2s ease;
+  transition:
+    background 0.3s ease,
+    box-shadow 0.2s ease;
   box-shadow: 0 2px 4px var(--shadow-color);
 
   &:hover {
@@ -370,8 +369,8 @@ li {
   }
 }
 
-input[type="number"]::-webkit-inner-spin-button,
-input[type="number"]::-webkit-outer-spin-button {
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
   opacity: var(--number-opacity);
   width: 50px;
   position: absolute;
@@ -424,7 +423,7 @@ input[type="number"]::-webkit-outer-spin-button {
 
     &::before {
       position: absolute;
-      content: "";
+      content: '';
       height: 20px;
       width: 20px;
       left: 3px;
@@ -435,31 +434,32 @@ input[type="number"]::-webkit-outer-spin-button {
     }
   }
 
-  input:checked+.slider {
+  input:checked + .slider {
     background-color: var(--input-element-color2);
   }
-  input:checked+.slider:hover {
+  input:checked + .slider:hover {
     background-color: var(--input-element-color3);
   }
 
-  input:focus-visible+.slider {
+  input:focus-visible + .slider {
     /* box-shadow: 0 0 1px #2196F3; */
     outline: 3px solid var(--focus-color);
     border-radius: 10px;
     outline-offset: 3px;
   }
 
-  input:checked+.slider::before {
+  input:checked + .slider::before {
     transform: translateX(25px);
   }
 }
-
 
 .radio-image {
   display: inline-block;
   cursor: pointer;
   border-radius: 7px;
-  transition: border-color 0.3s ease, opacity 0.3s ease;
+  transition:
+    border-color 0.3s ease,
+    opacity 0.3s ease;
   padding: 0;
   background-color: var(--radio-img-bg-color);
   opacity: 0.5;
@@ -477,7 +477,7 @@ input[type="number"]::-webkit-outer-spin-button {
   }
 }
 
-.radio-image-group input[type="radio"] {
+.radio-image-group input[type='radio'] {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -500,12 +500,12 @@ input[type="number"]::-webkit-outer-spin-button {
     width: 100%;
   }
 
-  input[type="radio"]:checked+.radio-image {
+  input[type='radio']:checked + .radio-image {
     opacity: 1;
     border: 2px solid var(--input-element-color2);
   }
 
-  input[type="radio"]:focus+.radio-image {
+  input[type='radio']:focus + .radio-image {
     opacity: 1;
     outline: 3px solid var(--focus-color);
     border-radius: 10px;
@@ -549,8 +549,10 @@ input[type="number"]::-webkit-outer-spin-button {
   width: 80%;
   transform: translateY(-20px);
   opacity: 0;
-  transition: transform 0.3s ease, opacity 0.3s ease;
-  font-size: 1.0rem;
+  transition:
+    transform 0.3s ease,
+    opacity 0.3s ease;
+  font-size: 1rem;
   line-height: 1.6em;
 
   &.active {

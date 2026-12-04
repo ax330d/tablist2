@@ -4,14 +4,14 @@ describe('colors', () => {
   describe('COLOR_MAP', () => {
     it('should contain expected color keys', () => {
       const expectedKeys = ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
-      expectedKeys.forEach(key => {
+      expectedKeys.forEach((key) => {
         expect(COLOR_MAP).toHaveProperty(key);
       });
     });
 
     it('should have valid hex color values', () => {
       const hexPattern = /^#[0-9A-Fa-f]{3,6}$/;
-      Object.values(COLOR_MAP).forEach(color => {
+      Object.values(COLOR_MAP).forEach((color) => {
         expect(color).toMatch(hexPattern);
       });
     });
@@ -38,22 +38,22 @@ describe('colors', () => {
     });
 
     it('should have 5 gradient colors for each key', () => {
-      Object.keys(ColorMapGrad).forEach(key => {
+      Object.keys(ColorMapGrad).forEach((key) => {
         expect(ColorMapGrad[key]).toHaveLength(5);
       });
     });
 
     it('should have valid hex colors in gradients', () => {
       const hexPattern = /^#[0-9A-Fa-f]{3,6}$/;
-      Object.values(ColorMapGrad).forEach(gradientArray => {
-        gradientArray.forEach(color => {
+      Object.values(ColorMapGrad).forEach((gradientArray) => {
+        gradientArray.forEach((color) => {
           expect(color).toMatch(hexPattern);
         });
       });
     });
 
     it('should have the original color as the middle (3rd) element', () => {
-      Object.keys(COLOR_MAP).forEach(key => {
+      Object.keys(COLOR_MAP).forEach((key) => {
         const originalColor = COLOR_MAP[key];
         const gradientArray = ColorMapGrad[key];
 
@@ -74,7 +74,7 @@ describe('colors', () => {
       // This is a basic test - we can't easily test exact lightness without
       // implementing the color conversion functions, but we can test that
       // the colors are different and follow the expected pattern
-      Object.keys(ColorMapGrad).forEach(key => {
+      Object.keys(ColorMapGrad).forEach((key) => {
         const gradientArray = ColorMapGrad[key];
 
         // All colors should be different (except potentially edge cases)
@@ -96,7 +96,7 @@ describe('colors', () => {
 
     it('should handle all colors in COLOR_MAP', () => {
       // Ensure every color in COLOR_MAP has a corresponding gradient
-      Object.keys(COLOR_MAP).forEach(key => {
+      Object.keys(COLOR_MAP).forEach((key) => {
         expect(ColorMapGrad).toHaveProperty(key);
         expect(Array.isArray(ColorMapGrad[key])).toBe(true);
       });
@@ -107,8 +107,8 @@ describe('colors', () => {
     it('should have all gradient colors in valid hex format', () => {
       const hexPattern = /^#[0-9A-Fa-f]{3,6}$/;
 
-      Object.values(ColorMapGrad).forEach(gradientArray => {
-        gradientArray.forEach(color => {
+      Object.values(ColorMapGrad).forEach((gradientArray) => {
+        gradientArray.forEach((color) => {
           expect(color).toMatch(hexPattern);
         });
       });
@@ -117,12 +117,12 @@ describe('colors', () => {
     it('should have modified colors (non-original) in 6-digit hex format', () => {
       const sixDigitHexPattern = /^#[0-9A-F]{6}$/;
 
-      Object.keys(COLOR_MAP).forEach(key => {
+      Object.keys(COLOR_MAP).forEach((key) => {
         const originalColor = COLOR_MAP[key];
         const gradientArray = ColorMapGrad[key];
 
         // Check that modified colors (indices 0, 1, 3, 4) are in 6-digit format
-        [0, 1, 3, 4].forEach(index => {
+        [0, 1, 3, 4].forEach((index) => {
           const color = gradientArray![index];
           expect(color).toMatch(sixDigitHexPattern);
         });
@@ -133,8 +133,8 @@ describe('colors', () => {
     });
 
     it('should not have any undefined or null values in gradients', () => {
-      Object.values(ColorMapGrad).forEach(gradientArray => {
-        gradientArray.forEach(color => {
+      Object.values(ColorMapGrad).forEach((gradientArray) => {
+        gradientArray.forEach((color) => {
           expect(color).toBeDefined();
           expect(color).not.toBeNull();
           expect(typeof color).toBe('string');

@@ -37,7 +37,10 @@ export class NewTabPage {
    * @param {UIManager} uiManager - The UI manager instance.
    * @param {Options} options - Configuration options for the extension.
    */
-  constructor (private uiManager: UIManager, private options: Options) {
+  constructor(
+    private uiManager: UIManager,
+    private options: Options,
+  ) {
     this.container = document.getElementById('tabs-container') as HTMLDivElement;
     if (!this.container) throw new Error('Tabs container not found');
     this.uiManager = uiManager;
@@ -47,12 +50,15 @@ export class NewTabPage {
    * Renders all tabs in the current window, updating the UI.
    */
   private async renderTabs(): Promise<void> {
-    chrome.tabs.query({ currentWindow: true }).then(async (tabs) => {
-      this.uiManager.setObserver(this.container);
-      await this.tabManager.renderTabs(tabs, this.groupManager);
-      this.uiManager.checkUserTheme();
-      this.uiManager.checkStyles();
-    }).catch((err) => logError('renderTabs', err as string));
+    chrome.tabs
+      .query({ currentWindow: true })
+      .then(async (tabs) => {
+        this.uiManager.setObserver(this.container);
+        await this.tabManager.renderTabs(tabs, this.groupManager);
+        this.uiManager.checkUserTheme();
+        this.uiManager.checkStyles();
+      })
+      .catch((err) => logError('renderTabs', err as string));
   }
 
   /**
@@ -72,7 +78,7 @@ export class NewTabPage {
       this.dragDropManager,
       this.uiManager,
       this.options,
-      debounce(this.renderTabs.bind(this), 100)
+      debounce(this.renderTabs.bind(this), 100),
     );
 
     this.uiManager.setupUI(this.container, this.tabManager);

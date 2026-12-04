@@ -60,7 +60,7 @@ export class GroupManager {
    */
   public saveGroupStates(): void {
     chrome.storage.session
-      .set({'groupStates': this.groupStates})
+      .set({ groupStates: this.groupStates })
       .catch((err) => logError(E_TYPE, 'Failed to save group states', err));
   }
 
@@ -207,8 +207,8 @@ export class GroupManager {
         return;
       }
       this.toggleGroupCollapse(groupContainer, tabGroupId);
-    });    
-    
+    });
+
     groupHeader.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.key === 'Enter') groupHeader.click();
     });
@@ -224,7 +224,7 @@ export class GroupManager {
     });
   }
 
-  public updateInfo (group: chrome.tabGroups.TabGroup, groupContainer: HTMLDivElement) {
+  public updateInfo(group: chrome.tabGroups.TabGroup, groupContainer: HTMLDivElement) {
     if (!group.color || !groupContainer) {
       return;
     }

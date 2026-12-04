@@ -1,0 +1,16 @@
+# HTML partials are joined by posthtml-include; reflowed whitespace could change rendering.
+*.html
+package-lock.json
+node_modules
+dist
+dist_dev
+check-build
+coverage
+.parcel-cache
+archive
+notes
+store
+docs
+*.md
+*.yml
+*.yaml

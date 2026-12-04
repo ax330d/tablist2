@@ -3,11 +3,7 @@
     const theme = localStorage.getItem('theme_switch');
     let mode = 'light';
 
-    if (
-      theme === 'dark_mode' ||
-      (theme === 'follow_os' &&
-       window.matchMedia('(prefers-color-scheme: dark)').matches)
-    ) {
+    if (theme === 'dark_mode' || (theme === 'follow_os' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
       mode = 'dark';
     }
 

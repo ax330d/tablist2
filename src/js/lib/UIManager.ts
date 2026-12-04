@@ -43,13 +43,11 @@ export class UIManager {
   public checkStyles(): void {
     const root = document.documentElement;
     root.style.setProperty('--dynamic-font-size-title', `${this.options.title_font_size.toFixed(2)}rem`);
-    root.style.setProperty('--dynamic-font-size-info',  `${this.options.info_font_size.toFixed(2)}rem`);
+    root.style.setProperty('--dynamic-font-size-info', `${this.options.info_font_size.toFixed(2)}rem`);
 
     switch (this.options.theme_switch) {
       case 'follow_os':
-        window.matchMedia('(prefers-color-scheme: dark)').matches
-          ? this.enableDarkTheme()
-          : this.enableLightTheme();
+        window.matchMedia('(prefers-color-scheme: dark)').matches ? this.enableDarkTheme() : this.enableLightTheme();
         break;
       case 'dark_mode':
         this.enableDarkTheme();
@@ -65,21 +63,19 @@ export class UIManager {
       logError(E_TYPE, `No such style: ${style}!`);
     }
 
-    this.options.compact_view
-      ? root.setAttribute('ui-view', 'compact')
-      : root.removeAttribute('ui-view');
+    this.options.compact_view ? root.setAttribute('ui-view', 'compact') : root.removeAttribute('ui-view');
   }
 
   public checkUserTheme(): void {
-    document.querySelectorAll('.mode-item').forEach(label => label.classList.remove('selected'));
+    document.querySelectorAll('.mode-item').forEach((label) => label.classList.remove('selected'));
     const label = document.querySelector(`label[for="${this.options.theme_switch}"]`) as HTMLElement | null;
     if (label) label.classList.add('selected');
     document.body.classList.remove('preload');
   }
 
   public initializeToggleButton(): void {
-    document.querySelectorAll<HTMLInputElement>('input[name="theme_switch"]')
-      .forEach(radio => radio.addEventListener('change', () => {
+    document.querySelectorAll<HTMLInputElement>('input[name="theme_switch"]').forEach((radio) =>
+      radio.addEventListener('change', () => {
         if (!radio.checked) return;
         // the onChanged handler will pick this up and re-apply styles/UI
         chrome.storage.sync
@@ -87,7 +83,8 @@ export class UIManager {
           .catch((err) => logError(E_TYPE, 'Failed to save the theme', err));
         this.localChange = true;
         localStorage.setItem('theme_switch', radio.value);
-      }));
+      }),
+    );
   }
 
   /**
@@ -154,31 +151,31 @@ export class UIManager {
     }
   }
 
-  private openOptions () {
+  private openOptions() {
     location.href = chrome.runtime.getURL('options.html');
   }
 
-  private scrollUp () {
+  private scrollUp() {
     window.scrollTo({
       top: 0,
-      behavior: 'smooth'
+      behavior: 'smooth',
     });
   }
 
-  private scrollDown () {
+  private scrollDown() {
     window.scrollTo({
       top: document.body.scrollHeight,
-      behavior: 'smooth'
+      behavior: 'smooth',
     });
   }
 
-  private goToRecentTab () {
+  private goToRecentTab() {
     if (this.tabManager?.recentActiveTabId) {
       const element = document.querySelector(`[data-tab-id="${this.tabManager.recentActiveTabId}"]`);
       if (element && element.parentElement) {
         const parent = element.parentElement;
         const isInGroup = parent.classList.contains('tab-group-content') || false;
-        element.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+        element.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
         if (isInGroup) {
           if (parent.parentElement?.classList.contains('collapsed')) {
             (parent.parentElement?.firstElementChild as HTMLElement)?.click();
@@ -195,7 +192,7 @@ export class UIManager {
     this.scrollDown();
   }
 
-  private headerShowInfo (headerText: HTMLElement) {
+  private headerShowInfo(headerText: HTMLElement) {
     if (!headerText.dataset['originalText']) {
       headerText.dataset['originalText'] = headerText.textContent || '';
     }
@@ -206,7 +203,7 @@ export class UIManager {
     }, 300);
   }
 
-  private headerHideInfo (headerText: HTMLElement) {
+  private headerHideInfo(headerText: HTMLElement) {
     headerText.style.opacity = '0';
     setTimeout(() => {
       headerText.textContent = headerText.dataset['originalText'] || '';
@@ -215,21 +212,11 @@ export class UIManager {
   }
 
   private enableLightTheme(): void {
-    setThemeStyles(
-      this.options.light_from_color,
-      this.options.light_to_color,
-      this.options.light_radius,
-      'light'
-    );
+    setThemeStyles(this.options.light_from_color, this.options.light_to_color, this.options.light_radius, 'light');
   }
 
   private enableDarkTheme(): void {
-    setThemeStyles(
-      this.options.dark_from_color,
-      this.options.dark_to_color,
-      this.options.dark_radius,
-      'dark'
-    );
+    setThemeStyles(this.options.dark_from_color, this.options.dark_to_color, this.options.dark_radius, 'dark');
   }
 
   /**
@@ -258,21 +245,23 @@ export class UIManager {
       const errors: string[] = [];
       const domElements = Array.from(this.container!.querySelectorAll('.data-container')) as HTMLElement[];
 
-      tabs.sort((a, b) => a.index - b.index).forEach((tab, i) => {
-        const tabElement = domElements.find((el) => el.dataset['tabId'] === String(tab.id));
-        const domTabIndex = tabElement?.dataset['tabIndex'];
-        if (parseInt(domTabIndex || '', 10) !== tab.index) {
-          errors.push(`Tab ${tab.id} has wrong DOM tabindex: ${domTabIndex} vs ${tab.index}`);
-        }
+      tabs
+        .sort((a, b) => a.index - b.index)
+        .forEach((tab, i) => {
+          const tabElement = domElements.find((el) => el.dataset['tabId'] === String(tab.id));
+          const domTabIndex = tabElement?.dataset['tabIndex'];
+          if (parseInt(domTabIndex || '', 10) !== tab.index) {
+            errors.push(`Tab ${tab.id} has wrong DOM tabindex: ${domTabIndex} vs ${tab.index}`);
+          }
 
-        if (!tabElement) {
-          errors.push(`Tab ${tab.id} not found in DOM. URL: ${tab.url}`);
-        } else if (domElements.indexOf(tabElement) !== i) {
-          errors.push(
-            `Tab ${tab.id} index mismatch: DOM index = ${domElements.indexOf(tabElement)}, expected = ${i}`
-          );
-        }
-      });
+          if (!tabElement) {
+            errors.push(`Tab ${tab.id} not found in DOM. URL: ${tab.url}`);
+          } else if (domElements.indexOf(tabElement) !== i) {
+            errors.push(
+              `Tab ${tab.id} index mismatch: DOM index = ${domElements.indexOf(tabElement)}, expected = ${i}`,
+            );
+          }
+        });
 
       const footerCheck = document.querySelector('#footer-check') as HTMLElement | null;
       if (errors.length > 0) {

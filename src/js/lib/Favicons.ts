@@ -1,4 +1,4 @@
-import { logError } from "./logging";
+import { logError } from './logging';
 
 /**
  * Chrome Extension favicon handling seems to be buggy. New favicons are not
@@ -100,7 +100,7 @@ class FaviconAnalyser {
     //   this.computeHash(img)
     // ]);
     // return h1 === h2;
-    return this.hash1 === await this.computeHash(img);
+    return this.hash1 === (await this.computeHash(img));
   }
 
   /**
@@ -128,11 +128,13 @@ class FaviconAnalyser {
     try {
       imageData = this.ctx.getImageData(0, 0, img.width, img.height);
     } catch (e) {
-      throw new Error("Failed to analyze favicon color: unable to access pixel data", { cause: e });
+      throw new Error('Failed to analyze favicon color: unable to access pixel data', { cause: e });
     }
 
     const data = imageData.data;
-    let total = 0, whiteCount = 0, blackCount = 0;
+    let total = 0,
+      whiteCount = 0,
+      blackCount = 0;
     for (let i = 0; i < data.length; i += 4) {
       const [r, g, b, a] = [data[i], data[i + 1], data[i + 2], data[i + 3]];
       if (a === 0) continue;
@@ -158,13 +160,11 @@ class FaviconAnalyser {
   }
 }
 
-
 const optionsURL = chrome.runtime.getURL('options.html');
 
 const EXTENSION_FAV = 'assets/icons/favicon_128.png';
 // Fallback for invalid/empty input
 const FALLBACK_ICON = 'assets/icons/broken_image_24dp_UNDEFINED_FILL0_wght400_GRAD0_opsz24.png';
-
 
 export class FaviconHandler {
   private favAnalyser: FaviconAnalyser;
@@ -222,13 +222,13 @@ export class FaviconHandler {
       logError('[faviconURL]', `Failed to construct favicon URL for: ${pageUrl}`, e);
       return FALLBACK_ICON;
     }
-  };
+  }
 
-  async checkForCacheBust (img: HTMLImageElement) {
+  async checkForCacheBust(img: HTMLImageElement) {
     return await this.favAnalyser.areImagesSame(img);
   }
 
-  async analyzeColor (favUrl: string) {
+  async analyzeColor(favUrl: string) {
     return this.favAnalyser.analyzeColor(favUrl);
   }
 }

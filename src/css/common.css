@@ -9,11 +9,11 @@
 }
 
 /* Dark Mode */
-:root[color-mode="dark"] {
+:root[color-mode='dark'] {
   --mode-item-color: rgb(255 255 255 / 50%);
 }
 
-:root[ui-view="compact"] {
+:root[ui-view='compact'] {
   --spacing-md: 5px;
   --spacing-lg: 10px;
   --spacing-xl: 15px;
@@ -33,7 +33,11 @@
 
 .material-symbols-rounded {
   font-family: 'Material Symbols Rounded';
-  font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+  font-variation-settings:
+    'FILL' 0,
+    'wght' 300,
+    'GRAD' 0,
+    'opsz' 24;
 }
 
 html,
@@ -82,7 +86,6 @@ body {
   font-style: italic;
 }
 
-
 #footer a {
   cursor: pointer;
 }
@@ -91,8 +94,6 @@ body {
   /* color: #ddd; */
   border-bottom: 1px dashed #fff6;
 }
-
-
 
 .mode-container {
   color: var(--mode-item-color);
@@ -109,7 +110,7 @@ body {
   height: 60px;
 }
 
-.mode-container input[type="radio"] {
+.mode-container input[type='radio'] {
   position: absolute;
   opacity: 0;
   width: 0;
@@ -133,7 +134,11 @@ body {
   border-radius: 10px;
   font-size: 1.5rem;
   cursor: pointer;
-  transition: background 0.3s ease, transform 0.3s ease, box-shadow 0.2s ease, opacity 0.5s ease;
+  transition:
+    background 0.3s ease,
+    transform 0.3s ease,
+    box-shadow 0.2s ease,
+    opacity 0.5s ease;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -144,7 +149,7 @@ body {
   background-color: rgb(255 255 255 / 30%);
 }
 
-input:focus-visible+.material-symbols-rounded {
+input:focus-visible + .material-symbols-rounded {
   outline: 3px solid var(--focus-color);
   border-radius: 10px;
   outline-offset: 3px;

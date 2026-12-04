@@ -1,4 +1,11 @@
-import { DEFAULT_OPTIONS, KEY_OPTIONS, RESTRICTED_KEYS, Options, SelectedStyle, ThemeSwitch } from '../../../src/js/lib/constants';
+import {
+  DEFAULT_OPTIONS,
+  KEY_OPTIONS,
+  RESTRICTED_KEYS,
+  Options,
+  SelectedStyle,
+  ThemeSwitch,
+} from '../../../src/js/lib/constants';
 
 describe('constants', () => {
   describe('DEFAULT_OPTIONS', () => {
@@ -24,10 +31,10 @@ describe('constants', () => {
         'compact_view',
         'invert_favicons',
         'focus_color',
-        'timestamp_format'
+        'timestamp_format',
       ];
 
-      requiredProperties.forEach(prop => {
+      requiredProperties.forEach((prop) => {
         expect(DEFAULT_OPTIONS).toHaveProperty(prop);
       });
     });
@@ -94,7 +101,7 @@ describe('constants', () => {
 
     it('should be an array of strings', () => {
       expect(Array.isArray(KEY_OPTIONS)).toBe(true);
-      KEY_OPTIONS.forEach(key => {
+      KEY_OPTIONS.forEach((key) => {
         expect(typeof key).toBe('string');
       });
     });
@@ -108,7 +115,7 @@ describe('constants', () => {
   describe('RESTRICTED_KEYS', () => {
     it('should be an array of strings', () => {
       expect(Array.isArray(RESTRICTED_KEYS)).toBe(true);
-      RESTRICTED_KEYS.forEach(key => {
+      RESTRICTED_KEYS.forEach((key) => {
         expect(typeof key).toBe('string');
       });
     });
@@ -127,10 +134,10 @@ describe('constants', () => {
         'light_to_color',
         'dark_radius',
         'dark_from_color',
-        'dark_to_color'
+        'dark_to_color',
       ];
 
-      expectedRestrictedKeys.forEach(key => {
+      expectedRestrictedKeys.forEach((key) => {
         expect(RESTRICTED_KEYS).toContain(key);
       });
     });
@@ -143,7 +150,7 @@ describe('constants', () => {
     it('should only contain keys that exist in DEFAULT_OPTIONS', () => {
       const defaultOptionsKeys = Object.keys(DEFAULT_OPTIONS);
 
-      RESTRICTED_KEYS.forEach(key => {
+      RESTRICTED_KEYS.forEach((key) => {
         expect(defaultOptionsKeys).toContain(key);
       });
     });

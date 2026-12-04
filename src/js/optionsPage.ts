@@ -5,12 +5,7 @@ import { logError } from './lib/logging';
 
 const E_TYPE = 'OptionsManager';
 
-const HEX_KEYS = [
-  'light-from-color-hex',
-  'light-to-color-hex',
-  'dark-from-color-hex',
-  'dark-to-color-hex',
-] as const;
+const HEX_KEYS = ['light-from-color-hex', 'light-to-color-hex', 'dark-from-color-hex', 'dark-to-color-hex'] as const;
 
 const CHECKBOX_KEYS = [
   'show-full-url',
@@ -20,7 +15,7 @@ const CHECKBOX_KEYS = [
   'sync-group-folding',
 ] as const;
 
-type CheckboxKey = typeof CHECKBOX_KEYS[number];
+type CheckboxKey = (typeof CHECKBOX_KEYS)[number];
 
 type BooleanKeys = 'show_full_url' | 'show_full_title' | 'hide_tablist' | 'keep_one_tablist' | 'sync_group_folding';
 
@@ -48,7 +43,7 @@ function convertUnderscoresToHyphens(text: string): string {
 }
 
 function isBooleanKey(key: keyof Options): key is BooleanKeys {
-  const booleanKeys: BooleanKeys[] = CHECKBOX_KEYS.map(k => convertIdToKey(k) as BooleanKeys);
+  const booleanKeys: BooleanKeys[] = CHECKBOX_KEYS.map((k) => convertIdToKey(k) as BooleanKeys);
   return booleanKeys.includes(key as BooleanKeys);
 }
 
@@ -109,7 +104,7 @@ function createSliderTooltip(elementId: string): void {
     tooltip.style.top = `${e.pageY + 10}px`;
     tooltip.style.display = 'block';
   });
-  slider.addEventListener('mouseleave', () => tooltip.style.display = 'none');
+  slider.addEventListener('mouseleave', () => (tooltip.style.display = 'none'));
   slider.addEventListener('input', (e: Event) => {
     tooltip.textContent = (e.target as HTMLInputElement).value;
   });
@@ -196,7 +191,7 @@ class OptionsManager {
       this.enableLightTheme(opts);
     }
 
-    document.querySelectorAll('.mode-item').forEach(label => label.classList.remove('selected'));
+    document.querySelectorAll('.mode-item').forEach((label) => label.classList.remove('selected'));
     const label = document.querySelector(`label[for="${this.options.theme_switch}"]`) as HTMLElement | null;
     if (label) label.classList.add('selected');
     document.body.classList.remove('preload');
@@ -229,7 +224,7 @@ class OptionsManager {
   public checkStyles(): void {
     const root = document.documentElement;
     root.style.setProperty('--dynamic-font-size-title', `${this.options.title_font_size.toFixed(2)}rem`);
-    root.style.setProperty('--dynamic-font-size-info',  `${this.options.info_font_size.toFixed(2)}rem`);
+    root.style.setProperty('--dynamic-font-size-info', `${this.options.info_font_size.toFixed(2)}rem`);
 
     switch (this.options.theme_switch) {
       case 'follow_os':
@@ -251,9 +246,7 @@ class OptionsManager {
       logError(E_TYPE, `No such style: ${style}!`);
     }
 
-    this.options.compact_view
-      ? root.setAttribute('ui-view', 'compact')
-      : root.removeAttribute('ui-view');
+    this.options.compact_view ? root.setAttribute('ui-view', 'compact') : root.removeAttribute('ui-view');
   }
 
   private setupUI(): void {
@@ -291,8 +284,8 @@ class OptionsManager {
   }
 
   public initializeToggleButton(): void {
-    document.querySelectorAll<HTMLInputElement>('input[name="theme_switch"]')
-      .forEach(radio => radio.addEventListener('change', () => {
+    document.querySelectorAll<HTMLInputElement>('input[name="theme_switch"]').forEach((radio) =>
+      radio.addEventListener('change', () => {
         if (!radio.checked) return;
         // the onChanged handler will pick this up and re-apply styles/UI
         chrome.storage.sync
@@ -300,10 +293,11 @@ class OptionsManager {
           .catch((err) => logError(E_TYPE, 'Failed to save the theme', err));
         //this.localChange = true;
         localStorage.setItem('theme_switch', radio.value);
-      }));
+      }),
+    );
   }
 
-  private setupColorPickers (opts: Options) {
+  private setupColorPickers(opts: Options) {
     HEX_KEYS.forEach((optName) => {
       const uk = convertIdToKey(optName).substring(0, optName.length - 4) as keyof Options;
       setChecked(optName, (opts[uk] as string).toUpperCase());
@@ -316,7 +310,8 @@ class OptionsManager {
       this.restoreDefaults().catch((err) => logError(E_TYPE, 'Failed to restore defaults', err));
     });
 
-    document.querySelectorAll<HTMLInputElement>("input[type='number'], input[type='color'], input[type='range']")
+    document
+      .querySelectorAll<HTMLInputElement>("input[type='number'], input[type='color'], input[type='range']")
       .forEach((input) => {
         input.addEventListener('input', () => {
           const currOpts = this.getCurrentOptions();
@@ -344,8 +339,8 @@ class OptionsManager {
         }
       });
       input.addEventListener('change', () => {
-          this.saveOptions().catch((err) => logError(E_TYPE, 'Failed to save options', err));
-        });
+        this.saveOptions().catch((err) => logError(E_TYPE, 'Failed to save options', err));
+      });
     });
 
     CHECKBOX_KEYS.forEach((key: CheckboxKey) => {
@@ -355,7 +350,9 @@ class OptionsManager {
       });
     });
 
-    const radios = document.querySelectorAll<HTMLInputElement>('input[name="style_option"]') as NodeListOf<HTMLInputElement>;
+    const radios = document.querySelectorAll<HTMLInputElement>(
+      'input[name="style_option"]',
+    ) as NodeListOf<HTMLInputElement>;
     radios.forEach((radio) => {
       radio.addEventListener('change', () => {
         if (!radio.checked) return;
@@ -403,12 +400,7 @@ class OptionsManager {
    * @private
    */
   private enableLightTheme(opts: Options): void {
-    setThemeStyles(
-      opts.light_from_color,
-      opts.light_to_color,
-      opts.light_radius,
-      'light'
-    );
+    setThemeStyles(opts.light_from_color, opts.light_to_color, opts.light_radius, 'light');
   }
 
   /**
@@ -416,12 +408,7 @@ class OptionsManager {
    * @private
    */
   private enableDarkTheme(opts: Options): void {
-    setThemeStyles(
-      opts.dark_from_color,
-      opts.dark_to_color,
-      opts.dark_radius,
-      'dark'
-    );
+    setThemeStyles(opts.dark_from_color, opts.dark_to_color, opts.dark_radius, 'dark');
   }
 }
 

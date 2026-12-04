@@ -105,7 +105,12 @@ export class DialogManager {
         this.selectionState.isKbdMode = false;
         this.selectionState.isSelecting = false;
         this.endSelection().catch((err) => logError(E_TYPE, 'Failed to end selection', err));
-      } else if (e.key === 'Shift' && !this.selectionState.isKbdMode && !this.selectionState.isSelecting && !this.selectionState.inDialog) {
+      } else if (
+        e.key === 'Shift' &&
+        !this.selectionState.isKbdMode &&
+        !this.selectionState.isSelecting &&
+        !this.selectionState.inDialog
+      ) {
         this.selectionState.selectedTabIds.clear();
         this.selectionState.selectedGroupIds.clear();
         this.selectionState.isSelecting = true;
@@ -201,14 +206,14 @@ export class DialogManager {
     if (!hasGroups && hasTabs) {
       // Only tabs selected, handle existing functionality
       if (choice !== 'create' && choice !== 'move') {
-        alert("Invalid choice. Please select a valid option.");
+        alert('Invalid choice. Please select a valid option.');
         return;
       }
 
-      const tabIds = Array.from(this.selectionState.selectedTabIds).map(id => parseInt(id, 10));
+      const tabIds = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10));
       if (choice === 'create') {
         const groupName = await this.showNameDialog();
-        if (!groupName || groupName.trim() === "") {
+        if (!groupName || groupName.trim() === '') {
           return;
         }
         chrome.tabs
@@ -226,7 +231,7 @@ export class DialogManager {
             .group({ tabIds, groupId })
             .catch((err) => logError(E_TYPE, `Failed to move tabs into group ${groupId}`, err));
         } else {
-          logError(E_TYPE, "Invalid group ID selected.");
+          logError(E_TYPE, 'Invalid group ID selected.');
         }
       }
     }
@@ -270,7 +275,7 @@ export class DialogManager {
 
       // Move selected individual tabs
       if (this.selectionState.selectedTabIds.size > 0) {
-        const tabIds = Array.from(this.selectionState.selectedTabIds).map(id => parseInt(id, 10));
+        const tabIds = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10));
         await new Promise<void>((resolve, reject) => {
           chrome.tabs.move(tabIds, { windowId: newWindow.id!, index: -1 }, () => {
             if (chrome.runtime.lastError) {
@@ -282,8 +287,8 @@ export class DialogManager {
         });
       }
     } catch (error) {
-      logError(E_TYPE, "Failed to move tabs/groups to a new window:", error);
-      alert("Failed to move tabs/groups to a new window. Please try again.");
+      logError(E_TYPE, 'Failed to move tabs/groups to a new window:', error);
+      alert('Failed to move tabs/groups to a new window. Please try again.');
     }
   }
 
@@ -315,7 +320,7 @@ export class DialogManager {
 
       // Move selected individual tabs
       if (this.selectionState.selectedTabIds.size > 0) {
-        const tabIds = Array.from(this.selectionState.selectedTabIds).map(id => parseInt(id, 10));
+        const tabIds = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10));
         await new Promise<void>((resolve, reject) => {
           chrome.tabs.move(tabIds, { windowId: targetWindowId, index: -1 }, () => {
             if (chrome.runtime.lastError) {
@@ -327,8 +332,8 @@ export class DialogManager {
         });
       }
     } catch (error) {
-      logError(E_TYPE, "Failed to move tabs/groups to the other window:", error);
-      alert("Failed to move tabs/groups to the other window. Please try again.");
+      logError(E_TYPE, 'Failed to move tabs/groups to the other window:', error);
+      alert('Failed to move tabs/groups to the other window. Please try again.');
     }
   }
 
@@ -345,12 +350,12 @@ export class DialogManager {
       const currentWindow = await chrome.windows.getCurrent();
       console.log(windows);
       // Filter out current window and get window info
-      const otherWindows = windows.filter(w => w.id !== currentWindow.id);
+      const otherWindows = windows.filter((w) => w.id !== currentWindow.id);
 
       let windowOptions = '';
       if (otherWindows.length > 0) {
-        windowOptions = await Promise.all(otherWindows
-          .map(async (window, index) => {
+        windowOptions = await Promise.all(
+          otherWindows.map(async (window, index) => {
             const tabCount = window.tabs ? window.tabs.length : 0;
             let incognito = '';
             if (window.incognito) {
@@ -358,9 +363,10 @@ export class DialogManager {
             }
             const groups = await chrome.tabGroups.query({ windowId: window.id });
             const groupTabCount = groups.length;
-            const windowTitle = window.tabs && window.tabs.length > 0 && window.tabs[0]!.title
-              ? window.tabs[0]!.title
-              : `Window ${window.id}`;
+            const windowTitle =
+              window.tabs && window.tabs.length > 0 && window.tabs[0]!.title
+                ? window.tabs[0]!.title
+                : `Window ${window.id}`;
             return `
             <input tabindex="0" type="radio" name="target-window" id="window-${window.id}" value="${window.id}" ${index === 0 ? 'checked' : ''}/>
             <label for="window-${window.id}" class="window-option">
@@ -373,8 +379,8 @@ export class DialogManager {
               </label>
               <br/>
             `;
-          })
-        ).then(options => options.join(''));
+          }),
+        ).then((options) => options.join(''));
       }
 
       dialog.innerHTML = `
@@ -399,22 +405,27 @@ export class DialogManager {
 
       dialog.showModal();
     } catch (error) {
-      logError(E_TYPE, "Failed to get windows:", error);
+      logError(E_TYPE, 'Failed to get windows:', error);
       dialog.remove();
       return null;
     }
 
     return new Promise<number | null>((resolve) => {
-      dialog.addEventListener('close', () => {
-        if (dialog.returnValue === 'confirm') {
-          const selectedOption = (dialog.querySelector('input[name="target-window"]:checked') as HTMLInputElement)?.value;
-          resolve(selectedOption ? parseInt(selectedOption, 10) : null);
-          dialog.remove();
-        } else {
-          resolve(null);
-          dialog.remove();
-        }
-      }, { once: true });
+      dialog.addEventListener(
+        'close',
+        () => {
+          if (dialog.returnValue === 'confirm') {
+            const selectedOption = (dialog.querySelector('input[name="target-window"]:checked') as HTMLInputElement)
+              ?.value;
+            resolve(selectedOption ? parseInt(selectedOption, 10) : null);
+            dialog.remove();
+          } else {
+            resolve(null);
+            dialog.remove();
+          }
+        },
+        { once: true },
+      );
     });
   }
 
@@ -480,9 +491,13 @@ export class DialogManager {
 
       dialog.returnValue = '';
       dialog.showModal();
-      dialog.addEventListener('close', () => {
-        resolve(dialog!.returnValue === 'cancel' ? null : dialog!.returnValue);
-      }, { once: true });
+      dialog.addEventListener(
+        'close',
+        () => {
+          resolve(dialog!.returnValue === 'cancel' ? null : dialog!.returnValue);
+        },
+        { once: true },
+      );
     });
   }
 
@@ -522,9 +537,13 @@ export class DialogManager {
         }
       });
 
-      dialog.addEventListener('close', () => {
-        resolve(dialog!.returnValue === 'cancel' ? null : input.value);
-      }, { once: true });
+      dialog.addEventListener(
+        'close',
+        () => {
+          resolve(dialog!.returnValue === 'cancel' ? null : input.value);
+        },
+        { once: true },
+      );
     });
   }
 
@@ -561,14 +580,16 @@ export class DialogManager {
     });
 
     const groupOptions = orderedGroups
-      .map((group, index) => `
+      .map(
+        (group, index) => `
       <input tabindex="0" type="radio" name="group-name" id="group-${group.id}" value="${group.id}" ${index === 0 ? 'checked' : ''}/>
       <label for="group-${group.id}" class="group-option">
           <span style="color: ${hexToRGBA(COLOR_MAP[group.color] || group.color, 0.7)};" class="material-symbols-rounded dialog-tab-icon">tab</span>
           <div class="dialog-group-name">${group.title || `Group ${group.id}`}</div>
           <div class="tab-count-badge">${groupTabCountMap.get(group.id) || 0} tabs</div>
         </label>
-      `)
+      `,
+      )
       .join('');
 
     dialog.innerHTML = `
@@ -593,21 +614,26 @@ export class DialogManager {
 
     return new Promise((resolve) => {
       dialog.showModal();
-      dialog.addEventListener('close', () => {
-        const selectedGroupId = dialog.returnValue === 'confirm'
-          ? (dialog.querySelector('input[name="group-name"]:checked') as HTMLInputElement)?.value
-          : null;
-        resolve(selectedGroupId);
-        dialog.remove();
-      }, { once: true });
+      dialog.addEventListener(
+        'close',
+        () => {
+          const selectedGroupId =
+            dialog.returnValue === 'confirm'
+              ? (dialog.querySelector('input[name="group-name"]:checked') as HTMLInputElement)?.value
+              : null;
+          resolve(selectedGroupId);
+          dialog.remove();
+        },
+        { once: true },
+      );
     });
   }
 
-    /**
-     * Returns whether the dialog manager is currently in selection mode.
-     * @returns True if in selection mode, false otherwise.
-     */
-    public isSelecting(): boolean {
-      return this.selectionState.isSelecting;
-    }
+  /**
+   * Returns whether the dialog manager is currently in selection mode.
+   * @returns True if in selection mode, false otherwise.
+   */
+  public isSelecting(): boolean {
+    return this.selectionState.isSelecting;
+  }
 }

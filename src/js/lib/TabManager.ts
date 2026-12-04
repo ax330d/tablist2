@@ -7,9 +7,9 @@ import { isSecureUrl, days, isOwnUrl } from './utils';
 
 const E_TYPE = 'TabManager';
 
-function getTabId (tabLine: HTMLElement): number {
+function getTabId(tabLine: HTMLElement): number {
   const tabId = tabLine.dataset['tabId'];
-  return tabId ? parseInt(tabId, 10) :  -1;
+  return tabId ? parseInt(tabId, 10) : -1;
 }
 
 /**
@@ -90,7 +90,7 @@ export class TabManager {
   public async updateTabContent(
     tabLine: HTMLElement,
     tab: chrome.tabs.Tab,
-    changeInfo: chrome.tabs.TabChangeInfo | null = null
+    changeInfo: chrome.tabs.TabChangeInfo | null = null,
   ): Promise<void> {
     const selectors = {
       title: '.text-container-title',
@@ -129,7 +129,7 @@ export class TabManager {
     if (pinIcon) {
       const spanIcon = tabLine.querySelector('.options-container-pin') as HTMLElement | null;
       if (spanIcon) {
-        tab.pinned ? spanIcon.innerText = 'keep_off' : spanIcon.innerText = 'keep';
+        tab.pinned ? (spanIcon.innerText = 'keep_off') : (spanIcon.innerText = 'keep');
       }
       pinIcon.style.display = tab.pinned ? 'initial' : 'none';
     }
@@ -138,7 +138,7 @@ export class TabManager {
     if (muteIcon) {
       const spanIcon = tabLine.querySelector('.options-container-mute') as HTMLElement | null;
       if (spanIcon) {
-        tab.mutedInfo?.muted ? spanIcon.innerText = 'music_note' : spanIcon.innerText = 'music_off';
+        tab.mutedInfo?.muted ? (spanIcon.innerText = 'music_note') : (spanIcon.innerText = 'music_off');
       }
       muteIcon.style.display = tab.mutedInfo?.muted ? 'initial' : 'none';
     }
@@ -276,18 +276,23 @@ export class TabManager {
     });
   }
 
-  public resetActiveTabId (removedTabId: number) {
+  public resetActiveTabId(removedTabId: number) {
     const tabLine = document.querySelector(`[data-tab-id="${removedTabId}"]`) as HTMLElement | null;
     if (tabLine) {
       this.recentActiveTabId = 0;
       if (this.recentActiveTabId === removedTabId) {
-          chrome.tabs.query({ currentWindow: true }).then((tabs) => {
-          tabs.sort((a, b) => a.index - b.index).forEach((tab) => {
-            if (tab.lastAccessed && tab.lastAccessed > this.recentActiveTime) {
-              this.recentActiveTime = tab.lastAccessed;
-            }
-          });
-        }).catch((err) => logError(E_TYPE, 'Failed to query the tabs of the current window', err));
+        chrome.tabs
+          .query({ currentWindow: true })
+          .then((tabs) => {
+            tabs
+              .sort((a, b) => a.index - b.index)
+              .forEach((tab) => {
+                if (tab.lastAccessed && tab.lastAccessed > this.recentActiveTime) {
+                  this.recentActiveTime = tab.lastAccessed;
+                }
+              });
+          })
+          .catch((err) => logError(E_TYPE, 'Failed to query the tabs of the current window', err));
       }
     }
   }
@@ -320,7 +325,7 @@ export class TabManager {
   private async setupTabActions(tabLine: HTMLElement, _tab: chrome.tabs.Tab): Promise<void> {
     const actions = {
       pin: (e: Event | KeyboardEvent) => {
-        if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'p')) {
+        if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== 'p') {
           return;
         }
         e.stopPropagation();
@@ -336,7 +341,7 @@ export class TabManager {
           .catch((err) => logError(E_TYPE, `Failed to pin or unpin tab ${tabId}`, err));
       },
       mute: (e: Event | KeyboardEvent) => {
-        if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'a')) {
+        if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== 'a') {
           return;
         }
 
@@ -353,7 +358,7 @@ export class TabManager {
           .catch((err) => logError(E_TYPE, `Failed to mute or unmute tab ${tabId}`, err));
       },
       discard: (e: Event | KeyboardEvent) => {
-        if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'm')) {
+        if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== 'm') {
           return;
         }
         e.stopPropagation();
@@ -362,10 +367,13 @@ export class TabManager {
           logError(E_TYPE, 'tabId is -1');
           return;
         }
-        chrome.tabs.discard(tabId).catch((err) => logError(E_TYPE, err)).catch((err) => logError(E_TYPE, err));
+        chrome.tabs
+          .discard(tabId)
+          .catch((err) => logError(E_TYPE, err))
+          .catch((err) => logError(E_TYPE, err));
       },
       close: (e: Event | KeyboardEvent) => {
-        if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'c')) {
+        if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== 'c') {
           return;
         }
         e.stopPropagation();
@@ -378,7 +386,7 @@ export class TabManager {
         setTimeout(() => chrome.tabs.remove(tabId, () => tabLine.remove()), 400);
       },
       reload: (e: Event | KeyboardEvent) => {
-        if (e instanceof KeyboardEvent && (e.key !== 'Enter' && e.key !== 'r')) {
+        if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== 'r') {
           return;
         }
         e.stopPropagation();
@@ -388,7 +396,7 @@ export class TabManager {
           return;
         }
         tabLine.classList.add('reload');
-        chrome.tabs.reload(tabId).catch((err) => logError(E_TYPE, err));;
+        chrome.tabs.reload(tabId).catch((err) => logError(E_TYPE, err));
       },
     };
 
@@ -472,7 +480,7 @@ export class TabManager {
       e.preventDefault();
 
       const focusableElements = Array.from(
-        this.container.querySelectorAll('.data-container[tabindex="0"], .tab-group-header[tabindex="0"]')
+        this.container.querySelectorAll('.data-container[tabindex="0"], .tab-group-header[tabindex="0"]'),
       ) as HTMLElement[];
       const currentIndex = focusableElements.indexOf(activeElement);
       if (currentIndex === -1) return;

@@ -14,9 +14,9 @@ const E_TYPE = 'DragDropManager';
  * Represents a pre-calculated position where a dragged element can be dropped.
  */
 interface DragPosition {
-  element: HTMLElement;        // The data-container element
+  element: HTMLElement; // The data-container element
   position: 'before' | 'after'; // Where the drop would occur relative to the element
-  y: number;                   // Vertical position in the container (adjusted for scroll)
+  y: number; // Vertical position in the container (adjusted for scroll)
 }
 
 /**
@@ -25,18 +25,17 @@ interface DragPosition {
  */
 export class DragDropManager {
   // Drag operation state and configuration
-  public suppressOnMoved: boolean = false;          // Suppresses moved events during tab repositioning
-  private dragPositions: DragPosition[] = [];       // Pre-calculated drop positions for efficient lookup
+  public suppressOnMoved: boolean = false; // Suppresses moved events during tab repositioning
+  private dragPositions: DragPosition[] = []; // Pre-calculated drop positions for efficient lookup
   private placeholder: HTMLDivElement | null = null; // Single reusable placeholder element
   private currentDropZone: DragPosition | null = null; // Current drop position
-  private container: HTMLDivElement;                // Root container element (#tabs-container)
-  private lastMouseY: number = 0;                   // Tracks last mouse Y to reduce unnecessary updates
+  private container: HTMLDivElement; // Root container element (#tabs-container)
+  private lastMouseY: number = 0; // Tracks last mouse Y to reduce unnecessary updates
   // private wasCollapsedBeforeDrag: boolean = false;  // Tracks if a group was collapsed before dragging
-  private isKeyboardDragging: boolean = false;      // Indicates if keyboard dragging is active
-  private currentDragIndex: number = -1;            // Index of the current keyboard drag position
+  private isKeyboardDragging: boolean = false; // Indicates if keyboard dragging is active
+  private currentDragIndex: number = -1; // Index of the current keyboard drag position
   private tabHeight: number = 0;
   private initialScrolY: number = 0;
-
 
   // Other instance properties
   private readonly groupManager: GroupManager;
@@ -113,8 +112,8 @@ export class DragDropManager {
     if (!dragHandle && !groupHeader) return;
 
     const element = dragHandle
-      ? target.closest('.data-container') as HTMLElement
-      : groupHeader?.closest('.tab-group-container') as HTMLElement;
+      ? (target.closest('.data-container') as HTMLElement)
+      : (groupHeader?.closest('.tab-group-container') as HTMLElement);
     if (!element) return;
 
     const isGroupDrag = !!groupHeader;
@@ -261,7 +260,7 @@ export class DragDropManager {
     this.initializeDrag(element, isGroupDrag);
 
     // Find the initial index based on the element's 'after' position
-    this.currentDragIndex = this.dragPositions.findIndex(pos => pos.element === element && pos.position === 'after');
+    this.currentDragIndex = this.dragPositions.findIndex((pos) => pos.element === element && pos.position === 'after');
     if (this.currentDragIndex === -1) {
       // Fallback to closest position
       const elementRect = element.getBoundingClientRect();
@@ -336,7 +335,7 @@ export class DragDropManager {
     if (DEBUG) {
       const info = `${position.position} of element ${position.element.dataset['tabId'] || position.element.dataset['groupId']}`;
       logInfo(E_TYPE, 'Moving to position:', info);
-    };
+    }
 
     this.updatePlaceholderPosition(undefined, true);
   }
@@ -366,7 +365,11 @@ export class DragDropManager {
 
     elements.forEach((element) => {
       const rect = element.getBoundingClientRect();
-      if (element.classList.contains('tab-group-container') && !this.dragState.isGroupDrag && !element.classList.contains('collapsed')) {
+      if (
+        element.classList.contains('tab-group-container') &&
+        !this.dragState.isGroupDrag &&
+        !element.classList.contains('collapsed')
+      ) {
         const groupContent = element.querySelector('.tab-group-content') as HTMLElement | null;
         if (groupContent) {
           const groupTabs = Array.from(groupContent.children) as HTMLElement[];
@@ -448,7 +451,11 @@ export class DragDropManager {
       }
     }
 
-    if (!isKeyboard && dropZone.element === this.currentDropZone?.element && dropZone.position === this.currentDropZone?.position) {
+    if (
+      !isKeyboard &&
+      dropZone.element === this.currentDropZone?.element &&
+      dropZone.position === this.currentDropZone?.position
+    ) {
       if (DEBUG) logInfo(E_TYPE, 'Drop zone unchanged, skipping update');
       return;
     }
@@ -459,7 +466,7 @@ export class DragDropManager {
     if (DEBUG) {
       const info = `${dropZone.position} of element ${dropZone.element.dataset['tabId'] || dropZone.element.dataset['groupId']}`;
       logInfo(E_TYPE, 'Placeholder updated at:', info);
-    };
+    }
   }
 
   /**
@@ -500,7 +507,8 @@ export class DragDropManager {
   private initializeDragState(element: HTMLElement): void {
     this.dragState.tabIdsInMove = [];
     this.dragState.lastHoveredGroup = null;
-    if (DEBUG) logInfo(E_TYPE, 'Drag state initialized for element:', element.dataset['groupId'] || element.dataset['tabId']);
+    if (DEBUG)
+      logInfo(E_TYPE, 'Drag state initialized for element:', element.dataset['groupId'] || element.dataset['tabId']);
   }
 
   /**
@@ -564,7 +572,7 @@ export class DragDropManager {
     const groupId = parseInt(element.dataset['groupId'] || '', 10);
     const firstTab = element.querySelector('.data-container') as HTMLElement | null;
     const tabs = Array.from(element.querySelectorAll('.data-container')) as HTMLElement[];
-    this.dragState.tabIdsInMove = tabs.map(tab => parseInt(tab.dataset['tabId'] || '', 10));
+    this.dragState.tabIdsInMove = tabs.map((tab) => parseInt(tab.dataset['tabId'] || '', 10));
     const tabNodes = Array.from(document.querySelectorAll('.data-container')) as HTMLElement[];
     const newIndex = firstTab ? tabNodes.indexOf(firstTab) : -1;
 
@@ -638,7 +646,8 @@ export class DragDropManager {
    */
   private getTabHeight(container: HTMLElement): number {
     if (this.tabHeight === 0) {
-      this.tabHeight = (container.querySelector('.data-container') as HTMLElement | null)?.offsetHeight || this.DEFAULT_TAB_HEIGHT_PX;
+      this.tabHeight =
+        (container.querySelector('.data-container') as HTMLElement | null)?.offsetHeight || this.DEFAULT_TAB_HEIGHT_PX;
     }
     return this.tabHeight;
   }

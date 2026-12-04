@@ -1,4 +1,4 @@
-import { logError } from "./logging";
+import { logError } from './logging';
 
 /**
  * Checks if the provided URL uses a secure protocol.
@@ -20,7 +20,7 @@ export function isSecureUrl(url: string): boolean {
 
 export function isOwnUrl(url: string): boolean {
   if (!url) return false;
-  const prefixedPage = chrome.runtime.getURL("newtab.html");
+  const prefixedPage = chrome.runtime.getURL('newtab.html');
   return ['chrome://newtab/', prefixedPage].includes(url);
 }
 
@@ -34,7 +34,10 @@ export function isOwnUrl(url: string): boolean {
 export const hexToRGBA = (hex: string, opacity: number): string => {
   hex = hex.replace('#', '');
   if (hex.length === 3) {
-    hex = hex.split('').map((c) => c + c).join('');
+    hex = hex
+      .split('')
+      .map((c) => c + c)
+      .join('');
   }
   const r = parseInt(hex.substring(0, 2), 16);
   const g = parseInt(hex.substring(2, 4), 16);
@@ -59,7 +62,10 @@ export function normalizeHexRGB(text: string): string {
   let hexValue = cleanedText.startsWith('#') ? cleanedText.slice(1) : cleanedText;
 
   if (hexValue.length === 3) {
-    hexValue = hexValue.split('').map((char) => char + char).join('');
+    hexValue = hexValue
+      .split('')
+      .map((char) => char + char)
+      .join('');
   }
 
   if (hexValue.length < 6) {

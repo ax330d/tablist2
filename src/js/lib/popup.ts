@@ -1,4 +1,4 @@
-import { logError } from "./logging";
+import { logError } from './logging';
 
 const E_TYPE = 'popup';
 

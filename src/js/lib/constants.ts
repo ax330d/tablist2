@@ -1,4 +1,3 @@
-
 export type SelectedStyle = 'square_style' | 'round_style';
 export type ThemeSwitch = 'follow_os' | 'dark_mode' | 'light_mode';
 

@@ -1,6 +1,4 @@
 export default {
-  extends: "stylelint-config-standard",
-  rules: {
-
-  },
+  extends: 'stylelint-config-standard',
+  rules: {},
 };

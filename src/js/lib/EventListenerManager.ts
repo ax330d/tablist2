@@ -30,7 +30,7 @@ export class EventListenerManager {
     private dragDropManager: DragDropManager,
     private uiManager: UIManager,
     private options: Options,
-    private debounceRenderTabs: () => void
+    private debounceRenderTabs: () => void,
   ) {
     this.attachListeners();
   }
@@ -110,7 +110,7 @@ export class EventListenerManager {
   private async handleTabUpdated(
     tabId: number,
     changeInfo: chrome.tabs.TabChangeInfo,
-    tab: chrome.tabs.Tab
+    tab: chrome.tabs.Tab,
   ): Promise<void> {
     const win = await chrome.windows.getCurrent();
     if (tab.windowId !== win.id) return;
@@ -189,7 +189,12 @@ export class EventListenerManager {
     const win = await chrome.windows.getCurrent();
     if (moveInfo.windowId !== win.id) return;
 
-    if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onMoved', { tabIdsInMove: this.dragDropManager.dragState.tabIdsInMove, tabId, moveInfo });
+    if (DEBUG)
+      logInfo(E_TYPE, 'chrome.tabs.onMoved', {
+        tabIdsInMove: this.dragDropManager.dragState.tabIdsInMove,
+        tabId,
+        moveInfo,
+      });
 
     const dragState = this.dragDropManager.dragState;
     if (dragState.tabIdsInMove.length) {
@@ -311,14 +316,18 @@ export class EventListenerManager {
 
     if (DEBUG) logInfo(E_TYPE, 'chrome.tabGroups.onUpdated', group);
 
-    const groupContainer = document.querySelector(`.tab-group-container[data-group-id="${group.id}"]`) as HTMLDivElement | null;
+    const groupContainer = document.querySelector(
+      `.tab-group-container[data-group-id="${group.id}"]`,
+    ) as HTMLDivElement | null;
     if (groupContainer) {
       const groupHeader = groupContainer.querySelector('.tab-group-header') as HTMLDivElement | null;
       if (groupHeader) {
         if (this.options.sync_group_folding) {
           const userInitiatedFold = this.groupManager.userInitiatedFold;
           if (!userInitiatedFold) {
-            group.collapsed ? this.groupManager.collapseGroup(groupContainer, group.id) : this.groupManager.expandGroup(groupContainer, group.id);
+            group.collapsed
+              ? this.groupManager.collapseGroup(groupContainer, group.id)
+              : this.groupManager.expandGroup(groupContainer, group.id);
             this.groupManager.saveGroupStates();
           }
           if (userInitiatedFold) {
@@ -418,7 +427,9 @@ export class EventListenerManager {
     const currentGroup = tabLine.closest('.tab-group-container') as HTMLElement | null;
     if (!currentGroup) {
       const mainContainer = this.tabContainer;
-      const targetGroup = mainContainer.querySelector(`.tab-group-container[data-group-id="${tab.groupId}"]`) as HTMLElement | null;
+      const targetGroup = mainContainer.querySelector(
+        `.tab-group-container[data-group-id="${tab.groupId}"]`,
+      ) as HTMLElement | null;
       if (targetGroup) {
         const groupContent = targetGroup.querySelector('.tab-group-content') || targetGroup;
         const children = Array.from(mainContainer.children);
@@ -467,7 +478,7 @@ export class EventListenerManager {
   private async insertTabInOrderNew(tabLine: HTMLElement, tab: chrome.tabs.Tab, container: HTMLElement): Promise<void> {
     const tabs = await chrome.tabs.query({ currentWindow: true });
     tabs.sort((a, b) => a.index - b.index);
-    const newTabIndex = tabs.findIndex(t => t.id === tab.id);
+    const newTabIndex = tabs.findIndex((t) => t.id === tab.id);
     if (DEBUG) logInfo(E_TYPE, `Inserting tab ${tab.id} at index ${newTabIndex}, groupId: ${tab.groupId || 'none'}`);
 
     const allChildren = Array.from(container.children) as HTMLElement[];
@@ -476,8 +487,8 @@ export class EventListenerManager {
     for (const child of allChildren) {
       if (child.classList.contains('data-container')) {
         const childTabId = parseInt(child.dataset['tabId']!, 10);
-        const childTab = tabs.find(t => t.id === childTabId);
-        if (childTab && tabs.findIndex(t => t.id === childTab.id) > newTabIndex) {
+        const childTab = tabs.find((t) => t.id === childTabId);
+        if (childTab && tabs.findIndex((t) => t.id === childTab.id) > newTabIndex) {
           container.insertBefore(tabLine, child);
           inserted = true;
           break;
@@ -486,8 +497,8 @@ export class EventListenerManager {
         const firstTab = child.querySelector('.data-container') as HTMLElement | null;
         if (firstTab) {
           const firstTabId = parseInt(firstTab.dataset['tabId']!, 10);
-          const firstTabInGroup = tabs.find(t => t.id === firstTabId);
-          if (firstTabInGroup && tabs.findIndex(t => t.id === firstTabInGroup.id) > newTabIndex) {
+          const firstTabInGroup = tabs.find((t) => t.id === firstTabId);
+          if (firstTabInGroup && tabs.findIndex((t) => t.id === firstTabInGroup.id) > newTabIndex) {
             container.insertBefore(tabLine, child);
             inserted = true;
             break;

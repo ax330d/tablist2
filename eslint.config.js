@@ -2,63 +2,66 @@ const tsPlugin = require('@typescript-eslint/eslint-plugin');
 const tsParser = require('@typescript-eslint/parser');
 
 module.exports = [
-    {
-        files: ['src/**/*.ts', 'tests/**/*.ts'],
-        languageOptions: {
-            parser: tsParser,
-            parserOptions: {
-                ecmaVersion: 2022,
-                sourceType: 'module',
-                // Typed linting for the rules that need type information
-                // https://typescript-eslint.io/packages/parser#projectservice
-                projectService: true,
-                tsconfigRootDir: __dirname
-            }
-        },
-        plugins: {
-            '@typescript-eslint': tsPlugin
-        },
-        rules: {
-            // ONLY enable rules that catch actual bugs/errors
-            // NO style or formatting rules - let formatters handle those
-            
-            // Catch unused variables (potential dead code)
-            '@typescript-eslint/no-unused-vars': ['warn', {
-                argsIgnorePattern: '^_',
-                varsIgnorePattern: '^_',
-                caughtErrorsIgnorePattern: '^_'
-            }],
-            
-            // Catch missing awaits on promises (common bug)
-            '@typescript-eslint/no-floating-promises': 'error',
-            
-            // Catch promise misuse
-            '@typescript-eslint/no-misused-promises': 'error',
-            
-            // Catch unreachable code
-            'no-unreachable': 'error',
-            
-            // Catch constant conditions in loops/ifs
-            'no-constant-condition': 'warn',
-            
-            // Catch duplicate case labels
-            'no-duplicate-case': 'error',
-            
-            // Catch empty block statements
-            'no-empty': 'warn',
-            
-            // Allow console (useful for debugging)
-            'no-console': 'off',
-            
-            // Allow any type (sometimes necessary)
-            '@typescript-eslint/no-explicit-any': 'off',
-            
-            // Don't require explicit return types
-            '@typescript-eslint/explicit-function-return-type': 'off',
-            '@typescript-eslint/explicit-module-boundary-types': 'off'
-        }
+  {
+    files: ['src/**/*.ts', 'tests/**/*.ts'],
+    languageOptions: {
+      parser: tsParser,
+      parserOptions: {
+        ecmaVersion: 2022,
+        sourceType: 'module',
+        // Typed linting for the rules that need type information
+        // https://typescript-eslint.io/packages/parser#projectservice
+        projectService: true,
+        tsconfigRootDir: __dirname,
+      },
     },
-    {
-        ignores: ['node_modules/**', 'dist/**', 'out/**', 'build/**', '**/*.js']
-    }
+    plugins: {
+      '@typescript-eslint': tsPlugin,
+    },
+    rules: {
+      // ONLY enable rules that catch actual bugs/errors
+      // NO style or formatting rules - let formatters handle those
+
+      // Catch unused variables (potential dead code)
+      '@typescript-eslint/no-unused-vars': [
+        'warn',
+        {
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+        },
+      ],
+
+      // Catch missing awaits on promises (common bug)
+      '@typescript-eslint/no-floating-promises': 'error',
+
+      // Catch promise misuse
+      '@typescript-eslint/no-misused-promises': 'error',
+
+      // Catch unreachable code
+      'no-unreachable': 'error',
+
+      // Catch constant conditions in loops/ifs
+      'no-constant-condition': 'warn',
+
+      // Catch duplicate case labels
+      'no-duplicate-case': 'error',
+
+      // Catch empty block statements
+      'no-empty': 'warn',
+
+      // Allow console (useful for debugging)
+      'no-console': 'off',
+
+      // Allow any type (sometimes necessary)
+      '@typescript-eslint/no-explicit-any': 'off',
+
+      // Don't require explicit return types
+      '@typescript-eslint/explicit-function-return-type': 'off',
+      '@typescript-eslint/explicit-module-boundary-types': 'off',
+    },
+  },
+  {
+    ignores: ['node_modules/**', 'dist/**', 'out/**', 'build/**', '**/*.js'],
+  },
 ];

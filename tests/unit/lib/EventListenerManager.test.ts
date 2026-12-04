@@ -1,0 +1,102 @@
+import { DEFAULT_OPTIONS } from '../../../src/js/lib/constants';
+import { buildPage } from '../../helpers/page';
+import { flushPromises } from '../../helpers/deferred';
+import { WINDOW_ID } from '../../helpers/fakeChrome';
+
+jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
+jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helpers/faviconsMock').faviconsMock());
+
+import { logError } from '../../../src/js/lib/logging';
+
+const defaultsBefore = JSON.stringify(DEFAULT_OPTIONS);
+
+afterEach(() => {
+  expect(JSON.stringify(DEFAULT_OPTIONS)).toBe(defaultsBefore);
+  jest.clearAllMocks();
+});
+
+describe('tabGroups.onRemoved', () => {
+  it('forgets the fold state of the removed group (A10)', async () => {
+    const page = buildPage({ groupStates: { 5: true, 6: false } });
+    const save = chrome.storage.session.set as jest.Mock;
+
+    page.fake.emit.groupRemoved.emit({ id: 5, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup);
+    await flushPromises();
+
+    expect(page.groupManager.groupStates).toEqual({ 6: false });
+    expect(save).toHaveBeenCalledWith({ groupStates: { 6: false } });
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a group of another window', async () => {
+    const page = buildPage({ groupStates: { 5: true } });
+    page.fake.emit.groupRemoved.emit({ id: 5, windowId: 99 } as chrome.tabGroups.TabGroup);
+    await flushPromises();
+    expect(page.groupManager.groupStates).toEqual({ 5: true });
+  });
+});
+
+describe('storage.onChanged for sync settings', () => {
+  const change = (changes: Record<string, Partial<chrome.storage.StorageChange>>) => {
+    return changes as Record<string, chrome.storage.StorageChange>;
+  };
+
+  it('applies a known key and re-renders', () => {
+    const page = buildPage();
+    page.fake.emit.storageChanged.emit(change({ show_full_url: { newValue: true } }), 'sync');
+    expect(page.options.show_full_url).toBe(true);
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips an unknown key and still applies the keys after it (A11)', () => {
+    const page = buildPage();
+    page.fake.emit.storageChanged.emit(
+      change({ not_an_option: { newValue: 1 }, show_full_title: { newValue: true } }),
+      'sync',
+    );
+    expect(page.options.show_full_title).toBe(true);
+    expect(logError).toHaveBeenCalledWith('EventListenerManager', expect.stringContaining('not_an_option'));
+  });
+
+  it('does not re-render when only unknown keys changed', () => {
+    const page = buildPage();
+    page.fake.emit.storageChanged.emit(change({ not_an_option: { newValue: 1 } }), 'sync');
+    expect(page.debounceRender).not.toHaveBeenCalled();
+  });
+
+  it('resets a removed key to its default instead of throwing', () => {
+    const page = buildPage({ options: { title_font_size: 2 } });
+    expect(() =>
+      page.fake.emit.storageChanged.emit(change({ title_font_size: { oldValue: 2 } }), 'sync'),
+    ).not.toThrow();
+    expect(page.options.title_font_size).toBe(DEFAULT_OPTIONS.title_font_size);
+  });
+
+  it('falls back to the default for a value of the wrong type', () => {
+    const page = buildPage();
+    page.fake.emit.storageChanged.emit(
+      change({ title_font_size: { newValue: 'big' }, light_from_color: { newValue: null } }),
+      'sync',
+    );
+    expect(page.options.title_font_size).toBe(DEFAULT_OPTIONS.title_font_size);
+    expect(page.options.light_from_color).toBe(DEFAULT_OPTIONS.light_from_color);
+  });
+
+  it('ignores other storage areas', () => {
+    const page = buildPage();
+    page.fake.emit.storageChanged.emit(change({ show_full_url: { newValue: true } }), 'local');
+    expect(page.options.show_full_url).toBe(false);
+    expect(page.debounceRender).not.toHaveBeenCalled();
+  });
+});
+
+describe('UIManager theme change', () => {
+  it('uses the default theme when the stored value is bad', () => {
+    const page = buildPage({ options: { theme_switch: 'dark_mode' } });
+    page.fake.emit.storageChanged.emit(
+      { theme_switch: { newValue: 42 } } as Record<string, chrome.storage.StorageChange>,
+      'sync',
+    );
+    expect(page.options.theme_switch).toBe(DEFAULT_OPTIONS.theme_switch);
+  });
+});

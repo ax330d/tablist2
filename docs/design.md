@@ -80,8 +80,8 @@ As documented in `README.md` and the in-app shortcuts page (`src/html/newtab-a11
 | Pin / unpin tab | `p` | tab line |
 | Mute / unmute tab | `a` | tab line |
 | Fold / unfold group | `Enter` | group header |
-| Keyboard drag | `d`, then `↑`/`↓`, `Enter` to drop, `Esc` to cancel | tab line |
-| Multi-select mode | `s` (again or `Esc` to leave) | page |
+| Keyboard drag | `d`, then `↑`/`↓`, `Enter` to drop, `Esc` to cancel | tab line or group header |
+| Multi-select mode | `s` to start, `s` again to finish and choose an action, `Esc` to cancel; also `Shift`+click | page |
 | Close a dialog or popup | `Esc` | dialog |
 
 ## 6. Supported browsers

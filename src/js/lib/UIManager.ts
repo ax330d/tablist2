@@ -1,6 +1,7 @@
 import type { Options } from './constants';
 import { DEBUG, logError, logInfo } from './logging';
 import { showPopup } from './popup';
+import { validOption } from './settings';
 import { TabManager } from './TabManager';
 
 const E_TYPE = 'UIManager';
@@ -33,7 +34,7 @@ export class UIManager {
     // Re-apply styles whenever theme_switch changes in sync storage :contentReference[oaicite:5]{index=5}
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === 'sync' && changes['theme_switch']) {
-        this.options.theme_switch = changes['theme_switch'].newValue as Options['theme_switch'];
+        this.options.theme_switch = validOption('theme_switch', changes['theme_switch'].newValue);
         this.checkStyles();
         this.checkUserTheme();
       }

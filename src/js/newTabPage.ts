@@ -1,9 +1,10 @@
 import { TabManager } from './lib/TabManager';
-import { GroupManager } from './lib/GroupManager';
+import { GroupManager, parseGroupStates } from './lib/GroupManager';
 import { DragDropManager } from './lib/DragDropManager';
 import { EventListenerManager } from './lib/EventListenerManager';
 import { DialogManager } from './lib/DialogManager';
-import { DEFAULT_OPTIONS, type Options } from './lib/constants';
+import { KEY_OPTIONS, type Options } from './lib/constants';
+import { parseOptions } from './lib/settings';
 import { logError } from './lib/logging';
 import { UIManager } from './lib/UIManager';
 
@@ -62,16 +63,25 @@ export class NewTabPage {
   }
 
   /**
+   * Reads the saved fold state of the groups; an unreadable or malformed value gives an empty state.
+   */
+  private async readGroupStates(): Promise<ReturnType<typeof parseGroupStates>> {
+    try {
+      const data = await chrome.storage.session.get('groupStates');
+      return parseGroupStates(data['groupStates']);
+    } catch (err) {
+      logError('initRendering', 'Failed to read the group fold states', err);
+      return {};
+    }
+  }
+
+  /**
    * Initiates the initial rendering of tabs.
    */
   public async initRendering() {
-    const sessionData = await chrome.storage.session.get();
+    const groupStates = await this.readGroupStates();
     this.tabManager = new TabManager(this.container, this.options);
-    this.groupManager = new GroupManager(
-      this.container,
-      sessionData['groupStates'] as ConstructorParameters<typeof GroupManager>[1],
-      this.options,
-    );
+    this.groupManager = new GroupManager(this.container, groupStates, this.options);
     this.dragDropManager = new DragDropManager(this.container, this.groupManager);
     this.dialogManager = new DialogManager(this.container);
 
@@ -97,15 +107,14 @@ export class NewTabPage {
 }
 
 async function main() {
-  let uiManager: UIManager;
-  let options: Options = DEFAULT_OPTIONS;
+  let options: Options;
   try {
-    options = (await chrome.storage.sync.get(DEFAULT_OPTIONS)) as Options;
-    uiManager = new UIManager(options);
+    options = parseOptions(await chrome.storage.sync.get(KEY_OPTIONS));
   } catch (err) {
-    logError('main', err as string);
-    uiManager = new UIManager(DEFAULT_OPTIONS);
+    logError('main', 'Failed to read the settings, using the defaults', err);
+    options = parseOptions(undefined);
   }
+  const uiManager = new UIManager(options);
   uiManager.checkStyles();
   uiManager.checkUserTheme();
   const page = new NewTabPage(uiManager, options);

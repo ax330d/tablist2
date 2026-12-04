@@ -1,5 +1,13 @@
 import { normalizeHexRGB } from './lib/utils';
-import { type Options, type SelectedStyle, type ThemeSwitch, DEFAULT_OPTIONS, RESTRICTED_KEYS } from './lib/constants';
+import {
+  type Options,
+  type SelectedStyle,
+  type ThemeSwitch,
+  DEFAULT_OPTIONS,
+  KEY_OPTIONS,
+  RESTRICTED_KEYS,
+} from './lib/constants';
+import { parseOptions, validOption } from './lib/settings';
 import { showPopup } from './lib/popup';
 import { logError } from './lib/logging';
 
@@ -200,8 +208,7 @@ class OptionsManager {
   private async initialize(): Promise<void> {
     // Load saved options
     try {
-      const savedOpts = (await chrome.storage.sync.get(DEFAULT_OPTIONS)) as Options;
-      this.options = { ...this.options, ...savedOpts };
+      this.options = parseOptions(await chrome.storage.sync.get(KEY_OPTIONS));
     } catch (error) {
       logError(E_TYPE, 'Error loading options:', error);
     }
@@ -214,7 +221,7 @@ class OptionsManager {
     // Listen for storage changes
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName === 'sync' && changes['theme_switch']) {
-        this.options.theme_switch = changes['theme_switch'].newValue as ThemeSwitch;
+        this.options.theme_switch = validOption('theme_switch', changes['theme_switch'].newValue);
         this.checkStyles();
         this.checkUserTheme(this.options);
       }

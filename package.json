@@ -50,7 +50,7 @@
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
     "jest-webextension-mock": "^4.2.0",
-    "knip": "^6.50.0",
+    "knip": "^6.51.1",
     "parcel": "^2.16.4",
     "posthtml-doctype": "^1.1.1",
     "posthtml-include": "^2.0.1",

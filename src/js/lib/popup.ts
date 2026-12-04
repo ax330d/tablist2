@@ -2,6 +2,9 @@ import { logError } from './logging';
 
 const E_TYPE = 'popup';
 
+/** Owns the key listeners of the popup that is open; aborted when it closes, so they never pile up. */
+let openPopupListeners: AbortController | null = null;
+
 /**
  * Shows a popup by activating the overlay and animating the popup content.
  * @param popupId - The ID of the popup element to show.
@@ -32,6 +35,10 @@ export function showPopup(popupId: string, btn: HTMLElement): void {
     if (mainContent) mainContent.classList.add('modal-blur');
   });
 
+  openPopupListeners?.abort();
+  openPopupListeners = new AbortController();
+  const { signal } = openPopupListeners;
+
   // Setup close button
   const closeBtn = popup.querySelector('.popup-close') as HTMLElement | null;
   if (closeBtn) {
@@ -39,22 +46,30 @@ export function showPopup(popupId: string, btn: HTMLElement): void {
     setTimeout(() => {
       (closeBtn.firstElementChild as HTMLElement | null)?.focus();
     }, 100);
-    closeBtn?.addEventListener('keyup', (e) => {
-      if (e.key === 'Enter') {
+    closeBtn.addEventListener(
+      'keyup',
+      (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          hidePopup();
+          btn.focus();
+        }
+      },
+      { signal },
+    );
+  }
+
+  document.addEventListener(
+    'keyup',
+    (e) => {
+      if (e.key === 'Escape') {
         e.preventDefault();
         hidePopup();
         btn.focus();
       }
-    });
-  }
-
-  document.addEventListener('keyup', (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      hidePopup();
-      btn.focus();
-    }
-  });
+    },
+    { signal },
+  );
 
   // Close on overlay click (outside popup)
   overlay.onclick = (e: MouseEvent) => {
@@ -68,6 +83,9 @@ export function showPopup(popupId: string, btn: HTMLElement): void {
  * Hides the active popup and resets the overlay.
  */
 function hidePopup(): void {
+  openPopupListeners?.abort();
+  openPopupListeners = null;
+
   const overlay = document.getElementById('modal-overlay') as HTMLElement | null;
   if (!overlay) return;
 

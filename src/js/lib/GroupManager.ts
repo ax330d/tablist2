@@ -10,6 +10,21 @@ interface GroupStates {
   [key: number]: boolean;
 }
 
+/**
+ * Reads the fold state saved in `chrome.storage.session['groupStates']` (docs/design.md §3.3): a map from group id
+ * to `true` (collapsed) or `false`. Anything else, and every entry that is not such a pair, is dropped.
+ * @param raw - What storage returned for the key; anything.
+ * @returns A new, valid map (empty when `raw` is not an object).
+ */
+export function parseGroupStates(raw: unknown): GroupStates {
+  const states: GroupStates = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return states;
+  for (const [key, value] of Object.entries(raw)) {
+    if (/^-?\d+$/.test(key) && typeof value === 'boolean') states[Number(key)] = value;
+  }
+  return states;
+}
+
 interface GroupContainerData {
   container: HTMLElement;
   header: HTMLElement;

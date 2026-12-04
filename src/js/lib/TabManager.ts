@@ -3,6 +3,9 @@ import type { Options } from './constants';
 import { FaviconHandler } from './Favicons';
 import { GroupManager } from './GroupManager';
 import { logError, logInfo } from './logging';
+import { isPlainEnter } from './shortcuts';
+import { getTabId, setupTabActions } from './TabActions';
+import { TabKeyboardNavigation } from './TabKeyboardNavigation';
 import { isSecureUrl, days } from './utils';
 
 const E_TYPE = 'TabManager';
@@ -17,11 +20,6 @@ function newTabPageUrl(): string | null {
   return page ? chrome.runtime.getURL(page) : null;
 }
 
-function getTabId(tabLine: HTMLElement): number {
-  const tabId = tabLine.dataset['tabId'];
-  return tabId ? parseInt(tabId, 10) : -1;
-}
-
 /**
  * Manages the creation and rendering of tab lines in a Chrome extension.
  * This class is responsible for creating, updating, and handling interactions with tab lines,
@@ -32,10 +30,8 @@ export class TabManager {
   private container: HTMLElement;
   private options: Options;
   public tabCount: number = 0;
-  private currentOpenTabLine: HTMLElement | null = null;
   public recentActiveTabId: number;
   private recentActiveTime: number;
-  private lastTimestamp = 0;
   /** The manifest never changes while the page is open, so the URL is worked out once. */
   private readonly ownPageUrl: string | null;
   /**
@@ -47,6 +43,8 @@ export class TabManager {
     this.container = container;
     this.options = options;
     this.ownPageUrl = newTabPageUrl();
+    new TabKeyboardNavigation(container);
+    this.setupFaviconActions();
 
     this.recentActiveTabId = 0;
     this.recentActiveTime = 0;
@@ -86,7 +84,7 @@ export class TabManager {
 
     tabLine.querySelector('.drag-handle')?.setAttribute('draggable', 'true');
     await this.updateTabContent(tabLine, tab);
-    await this.setupTabActions(tabLine, tab);
+    await setupTabActions(tabLine, tab);
 
     if (this.options.hide_tablist && tab.url && this.isOwnUrl(tab.url)) {
       tabLine.classList.add('hidden');
@@ -237,7 +235,6 @@ export class TabManager {
     });
 
     this.container.appendChild(fragment);
-    this.setupKeyboardNavigation();
   }
 
   /**
@@ -271,31 +268,39 @@ export class TabManager {
         })
         .catch((err) => logError(E_TYPE, `Failed to analyze the favicon ${newFaviconUrl}`, err));
     }
+  }
 
-    faviconElement.addEventListener('click', (e: MouseEvent) => {
-      e.stopPropagation();
+  /**
+   * Adds the favicon's click and Enter handlers once, on the container, for every favicon now and later (`click` and
+   * `keydown` bubble). The favicon switches to its tab. `stopImmediatePropagation` keeps the selection handler, which
+   * is added to the container later, from also treating a Shift+click on a favicon as a selection.
+   */
+  private setupFaviconActions(): void {
+    const faviconOf = (e: Event): Element | null =>
+      e.target instanceof Element ? e.target.closest('.favicon-container-image') : null;
+    const activate = (e: MouseEvent | KeyboardEvent): void => {
       const tabId = this.getTabLineFromEvent(e);
-      if (!tabId) {
-        return;
-      }
+      if (!tabId) return;
       chrome.tabs
         .update(tabId, { active: true })
         .catch((err) => logError(E_TYPE, `Failed to activate tab ${tabId}`, err));
+    };
+
+    this.container.addEventListener('click', (e: MouseEvent) => {
+      if (!faviconOf(e)) return;
+      e.stopImmediatePropagation();
+      activate(e);
     });
 
-    faviconElement.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key === 'Enter') {
-        e.stopPropagation();
-        const tabId = this.getTabLineFromEvent(e);
-        if (!tabId) {
-          return;
-        }
-        chrome.tabs
-          .update(tabId, { active: true })
-          .catch((err) => logError(E_TYPE, `Failed to activate tab ${tabId}`, err));
+    this.container.addEventListener('keydown', (e: KeyboardEvent) => {
+      const favicon = faviconOf(e);
+      if (!favicon) return;
+      if (isPlainEnter(e)) {
+        e.stopImmediatePropagation();
+        activate(e);
       }
       if (e.key === 'Tab') {
-        faviconElement.removeAttribute('tabindex');
+        favicon.removeAttribute('tabindex');
       }
     });
   }
@@ -338,240 +343,5 @@ export class TabManager {
       return null;
     }
     return getTabId(tabLine);
-  }
-
-  /**
-   * Sets up actions (discard, close, reload) for a tab line, including keyboard shortcuts.
-   * @param tabLine - The tab line element to configure actions for.
-   * @throws {Error} Throws an error if an action button is not found.
-   * @private
-   */
-  private async setupTabActions(tabLine: HTMLElement, _tab: chrome.tabs.Tab): Promise<void> {
-    const actions = {
-      pin: (e: Event | KeyboardEvent) => {
-        if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== 'p') {
-          return;
-        }
-        e.stopPropagation();
-
-        const tabId = getTabId(tabLine);
-        if (tabId === -1) {
-          logError(E_TYPE, 'tabId is -1');
-          return;
-        }
-        chrome.tabs
-          .get(tabId)
-          .then((tab) => chrome.tabs.update(tabId, { pinned: !tab.pinned }))
-          .catch((err) => logError(E_TYPE, `Failed to pin or unpin tab ${tabId}`, err));
-      },
-      mute: (e: Event | KeyboardEvent) => {
-        if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== 'a') {
-          return;
-        }
-
-        e.stopPropagation();
-        const tabId = getTabId(tabLine);
-        if (tabId === -1) {
-          logError(E_TYPE, 'tabId is -1');
-          return;
-        }
-
-        chrome.tabs
-          .get(tabId)
-          .then((tab) => chrome.tabs.update(tabId, { muted: !tab.mutedInfo?.muted }))
-          .catch((err) => logError(E_TYPE, `Failed to mute or unmute tab ${tabId}`, err));
-      },
-      discard: (e: Event | KeyboardEvent) => {
-        if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== 'm') {
-          return;
-        }
-        e.stopPropagation();
-        const tabId = getTabId(tabLine);
-        if (tabId === -1) {
-          logError(E_TYPE, 'tabId is -1');
-          return;
-        }
-        chrome.tabs
-          .discard(tabId)
-          .catch((err) => logError(E_TYPE, err))
-          .catch((err) => logError(E_TYPE, err));
-      },
-      close: (e: Event | KeyboardEvent) => {
-        if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== 'c') {
-          return;
-        }
-        e.stopPropagation();
-        const tabId = getTabId(tabLine);
-        if (tabId === -1) {
-          logError(E_TYPE, 'tabId is -1');
-          return;
-        }
-        tabLine.classList.add('disintegrate');
-        setTimeout(() => chrome.tabs.remove(tabId, () => tabLine.remove()), 400);
-      },
-      reload: (e: Event | KeyboardEvent) => {
-        if (e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== 'r') {
-          return;
-        }
-        e.stopPropagation();
-        const tabId = getTabId(tabLine);
-        if (tabId === -1) {
-          logError(E_TYPE, 'tabId is -1');
-          return;
-        }
-        tabLine.classList.add('reload');
-        chrome.tabs.reload(tabId).catch((err) => logError(E_TYPE, err));
-      },
-    };
-
-    tabLine.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key === 'x') actions.close(e);
-      if (e.key === 'm') actions.discard(e);
-      if (e.key === 'r') actions.reload(e);
-      if (e.key === 'p') actions.pin(e);
-      if (e.key === 'a') actions.mute(e);
-    });
-
-    ['discard', 'reload', 'close', 'pin', 'mute'].forEach((action) => {
-      const btn = tabLine.querySelector(`.options-container-${action}`) as HTMLElement | null;
-      if (!btn) {
-        throw new Error('Unexpected!');
-      }
-      btn.addEventListener('click', actions[action as keyof typeof actions]);
-      btn.addEventListener('keydown', actions[action as keyof typeof actions]);
-    });
-  }
-
-  /**
-   * Sets up keyboard navigation for tab lines, including Shift + Up/Down and Arrow key navigation.
-   * @private
-   */
-  private setupKeyboardNavigation(): void {
-    this.container.addEventListener('keydown', (e: KeyboardEvent) => {
-      const activeElement = document.activeElement as HTMLElement;
-      if (!activeElement || !this.container.contains(activeElement)) return;
-      // For some reason sometimes I am receiving same event multiple times in a row.
-      // This is a hack to fix that.
-      if (this.lastTimestamp === e.timeStamp) {
-        logError(E_TYPE, 'Duplicate event', e);
-        return;
-      }
-
-      this.lastTimestamp = e.timeStamp;
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        const tabLine = activeElement.closest('.data-container') as HTMLElement | null;
-
-        const favicon = activeElement.closest('.favicon-container-image') as HTMLElement | null;
-        if (favicon && favicon.hasAttribute('tabindex')) {
-          favicon.removeAttribute('tabindex');
-          tabLine?.focus();
-          return;
-        }
-
-        if (tabLine) {
-          this.openTabOptions(tabLine);
-          const firstOption = tabLine.querySelector('.options-container > [tabindex="0"]') as HTMLElement | null;
-          if (firstOption) firstOption.focus();
-        }
-        return;
-      }
-
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        if (this.currentOpenTabLine) {
-          const option = activeElement.closest('.options-container > [tabindex="0"]') as HTMLElement | null;
-          if (option) {
-            const tabLine = option.closest('.data-container') as HTMLElement;
-            this.closeTabOptions(tabLine);
-            tabLine.focus();
-          }
-        } else {
-          const favicon = activeElement.querySelector('.favicon-container-image') as HTMLElement | null;
-          if (favicon) {
-            favicon.setAttribute('tabindex', '0');
-            if (favicon) {
-              favicon.focus();
-            }
-          }
-        }
-        return;
-      }
-
-      // Shift key is needed because we may drag smth.
-      if (!e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-      // if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-      e.preventDefault();
-
-      const focusableElements = Array.from(
-        this.container.querySelectorAll('.data-container[tabindex="0"], .tab-group-header[tabindex="0"]'),
-      ) as HTMLElement[];
-      const currentIndex = focusableElements.indexOf(activeElement);
-      if (currentIndex === -1) return;
-
-      const direction = e.key === 'ArrowUp' ? -1 : 1;
-      let newIndex = this.wrapIndex(currentIndex + direction, focusableElements.length);
-
-      const nextElement = focusableElements[newIndex];
-      nextElement?.focus();
-    });
-
-    // Listen for focus changes (e.g., Tab key or Shift+Arrow Down)
-    document.addEventListener('focusin', this.handleFocusChange.bind(this));
-  }
-
-  /**
-   * Wraps the index around the array bounds for circular navigation.
-   * @param index - The current index.
-   * @param length - The length of the positions array.
-   * @returns The wrapped index.
-   * @private
-   */
-  private wrapIndex(index: number, length: number): number {
-    return (index + length) % length;
-  }
-
-  /**
-   * Handles focus changes to close tab options when focus moves outside the current tab line.
-   * @param e - The focus event.
-   * @private
-   */
-  private handleFocusChange(e: FocusEvent): void {
-    const newFocusedElement = e.target as HTMLElement;
-    // If there's an open tab line and focus moves outside it, close its options
-    if (this.currentOpenTabLine && !this.currentOpenTabLine.contains(newFocusedElement)) {
-      this.closeTabOptions(this.currentOpenTabLine);
-      this.currentOpenTabLine = null;
-    }
-  }
-
-  /**
-   * Opens the options menu for a tab line.
-   * @param tabLine - The tab line element to open options for.
-   * @private
-   */
-  private openTabOptions(tabLine: HTMLElement): void {
-    // Close any previously open options
-    if (this.currentOpenTabLine) {
-      this.closeTabOptions(this.currentOpenTabLine);
-    }
-    const optionsContainer = tabLine.querySelector('.options-container') as HTMLElement | null;
-    if (optionsContainer) {
-      optionsContainer.classList.add('options-open');
-      this.currentOpenTabLine = tabLine;
-    }
-  }
-
-  /**
-   * Closes the options menu for a tab line.
-   * @param tabLine - The tab line element to close options for.
-   * @private
-   */
-  private closeTabOptions(tabLine: HTMLElement): void {
-    const optionsContainer = tabLine.querySelector('.options-container') as HTMLElement | null;
-    if (optionsContainer) {
-      optionsContainer.classList.remove('options-open');
-    }
-    this.currentOpenTabLine = null;
   }
 }

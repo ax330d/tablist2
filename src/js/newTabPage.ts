@@ -3,7 +3,7 @@ import { GroupManager } from './lib/GroupManager';
 import { DragDropManager } from './lib/DragDropManager';
 import { EventListenerManager } from './lib/EventListenerManager';
 import { DialogManager } from './lib/DialogManager';
-import { DEFAULT_OPTIONS, Options } from './lib/constants';
+import { DEFAULT_OPTIONS, type Options } from './lib/constants';
 import { logError } from './lib/logging';
 import { UIManager } from './lib/UIManager';
 
@@ -67,7 +67,11 @@ export class NewTabPage {
   public async initRendering() {
     const sessionData = await chrome.storage.session.get();
     this.tabManager = new TabManager(this.container, this.options);
-    this.groupManager = new GroupManager(this.container, sessionData['groupStates'], this.options);
+    this.groupManager = new GroupManager(
+      this.container,
+      sessionData['groupStates'] as ConstructorParameters<typeof GroupManager>[1],
+      this.options,
+    );
     this.dragDropManager = new DragDropManager(this.container, this.groupManager);
     this.dialogManager = new DialogManager(this.container);
 

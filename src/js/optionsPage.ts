@@ -1,5 +1,5 @@
 import { normalizeHexRGB } from './lib/utils';
-import { Options, SelectedStyle, ThemeSwitch, DEFAULT_OPTIONS, RESTRICTED_KEYS } from './lib/constants';
+import { type Options, type SelectedStyle, type ThemeSwitch, DEFAULT_OPTIONS, RESTRICTED_KEYS } from './lib/constants';
 import { showPopup } from './lib/popup';
 import { logError } from './lib/logging';
 
@@ -214,7 +214,7 @@ class OptionsManager {
     // Listen for storage changes
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName === 'sync' && changes['theme_switch']) {
-        this.options.theme_switch = changes['theme_switch'].newValue;
+        this.options.theme_switch = changes['theme_switch'].newValue as ThemeSwitch;
         this.checkStyles();
         this.checkUserTheme(this.options);
       }

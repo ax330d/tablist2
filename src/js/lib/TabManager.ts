@@ -1,5 +1,5 @@
 // tabManager.ts
-import { Options } from './constants';
+import type { Options } from './constants';
 import { FaviconHandler } from './Favicons';
 import { GroupManager } from './GroupManager';
 import { logError, logInfo } from './logging';
@@ -90,7 +90,7 @@ export class TabManager {
   public async updateTabContent(
     tabLine: HTMLElement,
     tab: chrome.tabs.Tab,
-    changeInfo: chrome.tabs.TabChangeInfo | null = null,
+    changeInfo: chrome.tabs.OnUpdatedInfo | null = null,
   ): Promise<void> {
     const selectors = {
       title: '.text-container-title',

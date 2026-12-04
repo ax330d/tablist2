@@ -89,7 +89,6 @@ input[type='color'] {
   appearance: none;
   background: none;
   border-radius: 50%;
-  border: 0;
   cursor: pointer;
   margin: 0 2px;
   padding: 0;
@@ -129,6 +128,7 @@ input[type='range']::-webkit-slider-thumb {
   background-color: rgb(0 0 0 / 0%);
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors -- merging distant blocks changes the cascade, M3 Correctness */
 input[type='range'] {
   width: 120px;
   opacity: 0.8;
@@ -154,6 +154,7 @@ input[type='range'] {
     margin-top: -8px;
     padding: 10px;
 
+    /* stylelint-disable-next-line selector-no-unmatchable -- the rule never matches today; making it match changes the hover look, M3 Correctness */
     &:hover {
       box-shadow: 0 2px 4px rgb(0 0 0 / 30%);
     }
@@ -179,7 +180,7 @@ body {
   align-items: center;
   justify-content: center;
   color: var(--text-color);
-  font-family: Ubuntu;
+  font-family: Ubuntu, sans-serif;
   font-size: 0.95rem;
 }
 
@@ -194,7 +195,6 @@ h2 {
 }
 
 main h1 {
-  margin-bottom: 0;
   margin: 15px;
 }
 
@@ -237,8 +237,8 @@ li {
   display: grid;
   width: 100%;
   grid-template-rows: 1fr;
-  grid-column-gap: 0px;
-  grid-row-gap: 0px;
+  column-gap: 0px;
+  row-gap: 0px;
 }
 
 .grid-1 {
@@ -441,6 +441,7 @@ input[type='number']::-webkit-outer-spin-button {
     background-color: var(--input-element-color3);
   }
 
+  /* stylelint-disable-next-line no-descending-specificity -- reordering rules changes the cascade, so it may change the look, M3 Correctness */
   input:focus-visible + .slider {
     /* box-shadow: 0 0 1px #2196F3; */
     outline: 3px solid var(--focus-color);
@@ -484,6 +485,7 @@ input[type='number']::-webkit-outer-spin-button {
   padding: 0;
   margin: -1px;
   overflow: hidden;
+  /* stylelint-disable-next-line property-no-deprecated -- clip-path is not an exact replacement for clip, M3 Correctness */
   clip: rect(0, 0, 0, 0);
   border: 0;
   opacity: 0;
@@ -562,6 +564,7 @@ input[type='number']::-webkit-outer-spin-button {
     /* border: 2px dashed #777; */
   }
 
+  /* stylelint-disable-next-line no-descending-specificity -- reordering rules changes the cascade, so it may change the look, M3 Correctness */
   a {
     color: dodgerblue;
   }

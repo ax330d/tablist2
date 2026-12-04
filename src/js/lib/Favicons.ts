@@ -1,4 +1,5 @@
 import { logError } from './logging';
+import fallbackIconUrl from 'url:../../assets/icons/broken_image_24dp_UNDEFINED_FILL0_wght400_GRAD0_opsz24.png';
 
 /**
  * Chrome Extension favicon handling seems to be buggy. New favicons are not
@@ -162,9 +163,17 @@ class FaviconAnalyser {
 
 const optionsURL = chrome.runtime.getURL('options.html');
 
-const EXTENSION_FAV = 'assets/icons/favicon_128.png';
-// Fallback for invalid/empty input
-const FALLBACK_ICON = 'assets/icons/broken_image_24dp_UNDEFINED_FILL0_wght400_GRAD0_opsz24.png';
+// Fallback for invalid/empty input. `url:` makes Parcel ship and name the file (see src/url-modules.d.ts).
+const FALLBACK_ICON = fallbackIconUrl;
+
+/**
+ * The extension's own icon. The build renames it (`favicon_128.<hash>.png`), and the manifest has the
+ * real path.
+ * https://developer.chrome.com/docs/extensions/reference/api/runtime#method-getManifest
+ */
+function extensionIcon(): string {
+  return chrome.runtime.getManifest().icons?.['128'] ?? FALLBACK_ICON;
+}
 
 export class FaviconHandler {
   private favAnalyser: FaviconAnalyser;
@@ -183,7 +192,7 @@ export class FaviconHandler {
    */
   async faviconURL(urlStr: string, bustCache = false): Promise<string> {
     if (urlStr === 'chrome://newtab/' || urlStr === optionsURL) {
-      return EXTENSION_FAV;
+      return extensionIcon();
     }
 
     if (!urlStr || typeof urlStr !== 'string') {

@@ -3,6 +3,7 @@
   "name": "TabList",
   "version": "2.0.3",
   "description": "Replaces new tab page with a list of all open tabs and groups. Useful for managing many tabs.",
+  "minimum_chrome_version": "121",
   "chrome_url_overrides": {
     "newtab": "newtab.html"
   },
@@ -13,11 +14,5 @@
   },
   "options_page": "options.html",
   "permissions": ["tabs", "tabGroups", "storage", "favicon"],
-  "incognito": "split",
-  "web_accessible_resources": [
-    {
-      "resources": ["_favicon/*"],
-      "matches": ["<all_urls>"]
-    }
-  ]
+  "incognito": "split"
 }

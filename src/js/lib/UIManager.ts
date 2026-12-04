@@ -1,4 +1,4 @@
-import { Options } from './constants';
+import type { Options } from './constants';
 import { DEBUG, logError, logInfo } from './logging';
 import { showPopup } from './popup';
 import { TabManager } from './TabManager';

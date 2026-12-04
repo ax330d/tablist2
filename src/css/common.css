@@ -32,7 +32,7 @@
 }
 
 .material-symbols-rounded {
-  font-family: 'Material Symbols Rounded';
+  font-family: 'Material Symbols Rounded', sans-serif;
   font-variation-settings:
     'FILL' 0,
     'wght' 300,
@@ -98,8 +98,6 @@ body {
 .mode-container {
   color: var(--mode-item-color);
   cursor: pointer;
-  height: var(--theme-menu-width);
-  /* e.g., 44px */
   overflow: hidden;
   position: absolute;
   right: 20px;
@@ -124,9 +122,6 @@ body {
 
 .mode-item {
   opacity: 0;
-}
-
-.mode-item {
   background-color: rgb(255 255 255 / 20%);
   height: 20px;
   width: 20px;

@@ -2,9 +2,9 @@ import {
   DEFAULT_OPTIONS,
   KEY_OPTIONS,
   RESTRICTED_KEYS,
-  Options,
-  SelectedStyle,
-  ThemeSwitch,
+  type Options,
+  type SelectedStyle,
+  type ThemeSwitch,
 } from '../../../src/js/lib/constants';
 
 describe('constants', () => {

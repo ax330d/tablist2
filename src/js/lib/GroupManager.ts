@@ -1,5 +1,5 @@
 import { hexToRGBA, updateDomIndices } from './utils';
-import { Options } from './constants';
+import type { Options } from './constants';
 import { DEBUG, logError, logInfo } from './logging';
 import { COLOR_MAP } from './colors';
 import { DialogManager } from './DialogManager';

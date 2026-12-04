@@ -11,14 +11,15 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 
 ## Language, tools and dependencies
 
-- TypeScript in the strict mode set in `tsconfig.json` (do not loosen it). Node 24 and npm, versions as in `package-lock.json`. Browser APIs first.
+- TypeScript in the strict mode set in `tsconfig.json` (do not loosen it). Node 24 (exact version in `.nvmrc`) and npm, versions as in `package-lock.json`. Browser APIs first.
 - **No runtime dependencies.** The shipped extension has none today; adding one needs the owner's approval. Dev tools are fixed:
 
   | Need | Tool |
   |---|---|
-  | Bundling, HTML includes | Parcel 2, posthtml-include |
-  | Tests | Jest 29, ts-jest, jsdom, jest-webextension-mock |
-  | Lint | ESLint 9 with typescript-eslint |
+  | Bundling, HTML includes | Parcel 2 with @parcel/config-webextension, posthtml-include |
+  | Tests | Jest 30, ts-jest, jsdom, jest-webextension-mock |
+  | Lint | ESLint 10 with typescript-eslint; Stylelint with stylelint-config-recommended |
+  | Formatting | Prettier (TS, JS, JSON, CSS; not HTML) |
   | Unused code | knip |
 
 - Any other dev dependency needs a one-line justification in the commit message. Check the latest version with npm; do not rely on memory.
@@ -72,9 +73,9 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 - **Plan first, ask when unsure.** Before a milestone, and before any non-trivial change outside the agreed plan, post a short plan: modules, data flow, key decisions, tests. Wait for sign-off.
 - **Honest fixes only, no hacks or downgrades.** Fix the type or invariant, not the symptom. If the right fix needs a bigger change, say so and scope it.
 - **No slop, no duplication, no dead code.** Shared behaviour lives in one place. Add nothing without a caller.
-- **Stay inside the repository.** Don't install system software or change the owner's machine. Don't overwrite `dist/` or `dist_dev/`. `npm run check` builds into the git-ignored `.check-build/`; any other check build goes to a scratch folder outside the repository (`--dist-dir <scratch> --cache-dir <scratch>`).
+- **Stay inside the repository.** Don't install system software or change the owner's machine. Don't overwrite `dist/` or `dist_dev/`. `npm run check` builds into the git-ignored `check-build/`; any other check build goes to a scratch folder outside the repository (`--dist-dir <scratch> --cache-dir <scratch>`).
 - **Verify, don't trust.** Re-read a file before editing it. Command output outranks editor diagnostics. Docs never claim behaviour the code doesn't have.
-- **Gate every change and report the numbers:** tests passed and failed, type errors, lint errors and warnings, knip findings, build result. Command: `npm run check` (added in M1; until then `npm test && npx tsc --noEmit && npx eslint src tests && npx knip`, plus a build into a scratch folder).
+- **Gate every change and report the numbers:** tests passed and failed, type errors, lint errors and warnings, knip, Stylelint and Prettier findings, build and remote-resource check. Command: `npm run check`.
 - **Keep docs in step.** A behaviour change is done only when the milestone report, `README.md` (features, shortcuts) and the in-app help (`src/html/*help*.html`, `newtab-a11y.html`) match it.
 - **Try to disprove your own findings and fixes before reporting them.** Report what was verified and what was not.
 - **Read `docs/agent-lessons.md` before planning, writing a review prompt or reviewing.** Add one line there when a review, a test or the owner finds a new kind of mistake.
@@ -107,7 +108,7 @@ Arthur asks every coordinator session to use sub-agents. This is a standing, exp
 ## Tooling and quality gates
 
 - `tsc --noEmit` (strict), ESLint (`eslint.config.js`, committed), knip, Jest; `npm audit` for known vulnerable packages (needs the network).
-- One command runs all gates: `npm run check` (from M1). There is no CI yet.
+- One command runs all gates: `npm run check`. GitHub Actions runs it on every push and pull request (`.github/workflows/check.yml`).
 - Small, focused commits with descriptive messages (not "minor upd"). One milestone per branch.
 
 ## Releases

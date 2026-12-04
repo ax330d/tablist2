@@ -61,8 +61,8 @@ Map from tab group id to `true`/`false` (collapsed in the TabList view). Lost wh
 - `permissions`: `tabs`, `tabGroups`, `storage`, `favicon`. **Rule:** adding a permission needs the owner's approval: Chrome disables an updated extension until the user accepts new permission warnings.
 - `incognito: "split"`: incognito windows get their own instance and see only incognito tabs.
 - `chrome_url_overrides.newtab`: `newtab.html`; `options_page`: `options.html`.
-- `web_accessible_resources`: `_favicon/*` for `<all_urls>`: removed in M2 Modern setup if the list's favicons still load without it (owner, 2026-12-03; it was meant for loading site favicons in the list).
-- `minimum_chrome_version`: set in M2 Modern setup to cover the newest API and CSS feature used, with a doc link for each (owner, 2026-12-03). The code needs at least Chrome 102 (`chrome.storage.session`).
+- `web_accessible_resources`: none. The `_favicon/*` entry was removed in M2 Modern setup; the extension's own pages load favicons without it (owner, 2026-12-03).
+- `minimum_chrome_version`: 121 (CSS `scrollbar-width`; links in `docs/milestones/M2.md`). Raising it needs the owner's approval: users on older Chrome stop getting updates.
 
 ## 5. Keyboard shortcuts (user-facing behaviour)
 

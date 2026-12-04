@@ -1,4 +1,12 @@
-import { isSecureUrl, hexToRGBA, normalizeHexRGB, hours, days } from '../../../src/js/lib/utils';
+import {
+  isSecureUrl,
+  isOwnUrl,
+  ownNewTabUrl,
+  hexToRGBA,
+  normalizeHexRGB,
+  hours,
+  days,
+} from '../../../src/js/lib/utils';
 
 // Mock the logging module to avoid console output during tests
 jest.mock('../../../src/js/lib/logging', () => ({
@@ -141,6 +149,34 @@ describe('utils', () => {
 
     it('should handle negative values', () => {
       expect(days(-1)).toBe(-86400000);
+    });
+  });
+
+  describe('isOwnUrl', () => {
+    const mockManifest = (manifest: object) => (chrome.runtime.getManifest as jest.Mock).mockReturnValue(manifest);
+
+    it('recognises the new tab page under the hashed name the build gives it', () => {
+      mockManifest({ manifest_version: 3, chrome_url_overrides: { newtab: 'newtab.3333cccc.html' } });
+      expect(ownNewTabUrl()).toBe(chrome.runtime.getURL('newtab.3333cccc.html'));
+      expect(isOwnUrl(chrome.runtime.getURL('newtab.3333cccc.html'))).toBe(true);
+    });
+
+    it('does not match the unhashed source name when the manifest names a hashed page', () => {
+      mockManifest({ manifest_version: 3, chrome_url_overrides: { newtab: 'newtab.3333cccc.html' } });
+      expect(isOwnUrl(chrome.runtime.getURL('newtab.html'))).toBe(false);
+    });
+
+    it('recognises chrome://newtab/ and rejects other pages and empty input', () => {
+      mockManifest({ manifest_version: 3, chrome_url_overrides: { newtab: 'newtab.3333cccc.html' } });
+      expect(isOwnUrl('chrome://newtab/')).toBe(true);
+      expect(isOwnUrl('https://example.com/')).toBe(false);
+      expect(isOwnUrl('')).toBe(false);
+    });
+
+    it('has no own URL when the manifest has no new tab override', () => {
+      mockManifest({ manifest_version: 3 });
+      expect(ownNewTabUrl()).toBeNull();
+      expect(isOwnUrl(chrome.runtime.getURL('newtab.html'))).toBe(false);
     });
   });
 });

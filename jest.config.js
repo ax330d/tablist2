@@ -8,9 +8,12 @@ module.exports = {
   coverageReporters: ['text', 'lcov', 'html'],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
+    // Parcel `url:` imports of the icons in src/assets/icons (see src/url-modules.d.ts)
+    '^url:.*/([^/]+)$': '<rootDir>/src/assets/icons/$1',
   },
   transform: {
     '^.+\\.ts$': 'ts-jest',
+    '^.+\\.png$': '<rootDir>/tests/helpers/fileTransform.cjs',
   },
   moduleFileExtensions: ['ts', 'js', 'json'],
   testTimeout: 10000,

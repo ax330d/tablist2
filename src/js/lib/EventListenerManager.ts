@@ -2,7 +2,7 @@ import { TabManager } from './TabManager';
 import { GroupManager } from './GroupManager';
 import { DragDropManager } from './DragDropManager';
 import { updateDomIndices } from './utils';
-import { KEY_OPTIONS, Options } from './constants';
+import { KEY_OPTIONS, type Options } from './constants';
 import { DEBUG, logError, logInfo } from './logging';
 import { UIManager } from './UIManager';
 
@@ -103,13 +103,13 @@ export class EventListenerManager {
   /**
    * Handles updates to a tab’s properties (e.g., title, URL, favicon).
    * @param {number} tabId - The ID of the updated tab.
-   * @param {chrome.tabs.TabChangeInfo} changeInfo - Information about what changed.
+   * @param {chrome.tabs.OnUpdatedInfo} changeInfo - Information about what changed.
    * @param {chrome.tabs.Tab} tab - The updated tab object.
    * @returns {Promise<void>} Resolves when the update is complete.
    */
   private async handleTabUpdated(
     tabId: number,
-    changeInfo: chrome.tabs.TabChangeInfo,
+    changeInfo: chrome.tabs.OnUpdatedInfo,
     tab: chrome.tabs.Tab,
   ): Promise<void> {
     const win = await chrome.windows.getCurrent();
@@ -160,10 +160,10 @@ export class EventListenerManager {
   /**
    * Handles the removal of a tab from the window.
    * @param {number} tabId - The ID of the removed tab.
-   * @param {chrome.tabs.TabRemoveInfo} removeInfo - Information about the removal.
+   * @param {chrome.tabs.OnRemovedInfo} removeInfo - Information about the removal.
    * @returns {Promise<void>} Resolves when the tab is removed from the DOM.
    */
-  private async handleTabRemoved(tabId: number, removeInfo: chrome.tabs.TabRemoveInfo): Promise<void> {
+  private async handleTabRemoved(tabId: number, removeInfo: chrome.tabs.OnRemovedInfo): Promise<void> {
     const win = await chrome.windows.getCurrent();
     if (removeInfo.windowId !== win.id) return;
 
@@ -182,10 +182,10 @@ export class EventListenerManager {
   /**
    * Handles the movement of a tab within the window.
    * @param {number} tabId - The ID of the moved tab.
-   * @param {chrome.tabs.TabMoveInfo} moveInfo - Information about the move.
+   * @param {chrome.tabs.OnMovedInfo} moveInfo - Information about the move.
    * @returns {Promise<void>} Resolves when the move is processed or skipped.
    */
-  private async handleTabMoved(tabId: number, moveInfo: chrome.tabs.TabMoveInfo): Promise<void> {
+  private async handleTabMoved(tabId: number, moveInfo: chrome.tabs.OnMovedInfo): Promise<void> {
     const win = await chrome.windows.getCurrent();
     if (moveInfo.windowId !== win.id) return;
 
@@ -213,10 +213,10 @@ export class EventListenerManager {
   /**
    * Handles a tab being attached to the current window.
    * @param {number} _tabId - The ID of the attached tab.
-   * @param {chrome.tabs.TabAttachInfo} attachInfo - Information about the attachment.
+   * @param {chrome.tabs.OnAttachedInfo} attachInfo - Information about the attachment.
    * @returns {Promise<void>} Resolves when the attachment is processed.
    */
-  private async handleTabAttached(_tabId: number, attachInfo: chrome.tabs.TabAttachInfo): Promise<void> {
+  private async handleTabAttached(_tabId: number, attachInfo: chrome.tabs.OnAttachedInfo): Promise<void> {
     const win = await chrome.windows.getCurrent();
     if (attachInfo.newWindowId !== win.id) return;
 
@@ -227,10 +227,10 @@ export class EventListenerManager {
   /**
    * Handles a tab being detached from the current window.
    * @param {number} tabId - The ID of the detached tab.
-   * @param {chrome.tabs.TabDetachInfo} detachInfo - Information about the detachment.
+   * @param {chrome.tabs.OnDetachedInfo} detachInfo - Information about the detachment.
    * @returns {Promise<void>} Resolves when the detachment is processed.
    */
-  private async handleTabDetached(tabId: number, detachInfo: chrome.tabs.TabDetachInfo): Promise<void> {
+  private async handleTabDetached(tabId: number, detachInfo: chrome.tabs.OnDetachedInfo): Promise<void> {
     const win = await chrome.windows.getCurrent();
     if (detachInfo.oldWindowId !== win.id) return;
 
@@ -380,7 +380,8 @@ export class EventListenerManager {
           throw new Error('Unexpected!');
         }
         if (KEY_OPTIONS.includes(key)) {
-          (this.options[key as keyof Options] as string | number | boolean) = changes[key].newValue;
+          (this.options[key as keyof Options] as string | number | boolean) = changes[key].newValue as
+            string | number | boolean;
         } else {
           logError(E_TYPE, `Such option does not exist: ${key}!`);
           return;

@@ -6,7 +6,7 @@ This document contains technical information for developers who want to contribu
 
 ### Prerequisites
 
-- **Node.js** (v16 or higher)
+- **Node.js** 24.15 or newer; `.nvmrc` pins the version used in CI and by the owner (`nvm use` picks it up). `package.json` `engines` enforces the range.
 - **npm** (comes with Node.js)
 - **Chrome/Chromium browser** for testing
 
@@ -48,11 +48,13 @@ This document contains technical information for developers who want to contribu
 npm run build
 ```
 
-This creates an optimized production build in the `dist` directory with:
+This deletes `dist/` and builds the extension there with Parcel's web-extension setup (`.parcelrc` extends `@parcel/config-webextension`; the entries are `src/manifest.json` and `src/options.html`). Parcel follows the manifest, so the new tab page, the icons and everything they use end up in `dist/` with hashed file names, and the built `manifest.json` points at them. `options.html` is a second entry because Parcel does not follow the manifest's `options_page`. The build has:
 - Minified JavaScript and CSS
 - No source maps
-- All assets copied to the correct locations
+- Only files the extension uses (fonts, icons, images, the font licence)
 - Ready for packaging and distribution
+
+`npm start` (`parcel watch ... --no-hmr`) builds into `dist_dev` and rebuilds on changes; reload the extension in `chrome://extensions`. `--no-hmr` keeps the dev manifest identical to the real one (Parcel's hot reload adds permissions and loosens the CSP).
 
 ## 🏗️ Project Architecture
 
@@ -66,8 +68,9 @@ src/
 ├── assets/                # Static assets
 │   ├── icons/            # Extension icons
 │   ├── images/           # UI images
-│   └── fonts/            # Material Symbols font
+│   └── fonts/            # Material Symbols, Ubuntu and Ubuntu Mono (woff2) with the Ubuntu Font Licence
 ├── css/                   # Stylesheets
+│   ├── fonts.css         # @font-face rules for the bundled Ubuntu fonts
 │   ├── common.css        # Shared styles
 │   ├── newtab.css        # New tab page styles
 │   └── options.css       # Options page styles
@@ -137,17 +140,20 @@ src/
 ### Build Tools
 - **Parcel** - Zero-config module bundler and development server
 - **PostHTML** - HTML processing with includes and templating
-- **TypeScript Compiler** - Type checking and compilation
+- **TypeScript Compiler** - Type checking only (`tsc --noEmit`); Parcel compiles each file
+- **@parcel/config-webextension** - Reads `src/manifest.json` and bundles everything it points to
 
 ### Development Tools
 - **ESLint** with typescript-eslint - Bug-finding rules (unhandled promises, unused variables); no style rules
+- **Stylelint** with `stylelint-config-recommended` - Bug-finding rules for CSS, no style rules
+- **Prettier** - Formatting of TypeScript, JavaScript, JSON and CSS (not HTML: the HTML partials are joined by posthtml-include, and reflowed whitespace could change rendering)
 - **Knip** - Unused code detection
 - **Jest** - Unit tests
 
 ### Key Dependencies
 - **@types/chrome** - TypeScript definitions for Chrome APIs (dev only; the shipped extension has no runtime dependencies)
 - **Material Symbols** - Google's icon font for UI elements
-- **Ubuntu Font Family** - Typography for consistent appearance
+- **Ubuntu Font Family** - Typography for consistent appearance, bundled (Ubuntu Font Licence 1.0); no request leaves the browser for fonts
 
 ## 📝 Code Style & Standards
 
@@ -215,10 +221,14 @@ TabList is licensed under GPL v3.0 or later. By contributing to this project, yo
 npm run check
 ```
 
-It runs, in this order, and stops at the first failure: type check (`tsc --noEmit`), ESLint (0 errors and 0 warnings, type-aware rules on `src/` and `tests/`), knip (unused files, dependencies and exports), Jest, a check that `DEBUG` in `src/js/lib/logging.ts` is `false`, a check that `package.json` and `src/manifest.json` have the same version, and a build into the git-ignored `.check-build/dist` folder (never `dist/` or `dist_dev/`). You can load `.check-build/dist` as an unpacked extension for a manual test.
+It runs, in this order, and stops at the first failure: type check (`tsc --noEmit`), ESLint (0 errors and 0 warnings, type-aware rules on `src/` and `tests/`), Stylelint (`src/**/*.css`), Prettier (`prettier --check .`; `npm run format` fixes), knip (unused files, dependencies and exports), Jest, a check that `DEBUG` in `src/js/lib/logging.ts` is `false`, a check that `package.json` and `src/manifest.json` have the same version, and a build into the git-ignored `check-build/dist` folder (never `dist/` or `dist_dev/`). `check:remote` (`scripts/check-remote.mjs`) then fails if that built output loads anything from `http:`, `https:` or `//` (HTML `link`, `script`, `img`, `source`, `iframe`, `video`, `audio`, `object`, `embed`; CSS `url()` and `@import`); `<a href>` links are allowed. `check:dist` (`scripts/check-dist.mjs`) then fails if the manifest points to a missing file, if built JavaScript contains a string that names a file the build does not have, or if an element with an `id` lost an attribute (e.g. `type`) between `src/` and the build. For that reason code must not hard-code paths to packaged files: import them with Parcel's `url:` scheme (`import iconUrl from 'url:../../assets/icons/x.png'`, typed in `src/url-modules.d.ts`) or read names from `chrome.runtime.getManifest()`, because Parcel hashes file names. `.htmlnanorc.json` turns off `removeRedundantAttributes` so Parcel's HTML minifier keeps `type="text"` on inputs (the CSS and `optionsPage.ts` select `input[type='text']`). You can load `check-build/dist` as an unpacked extension for a manual test. GitHub Actions (`.github/workflows/check.yml`) runs `npm ci` and `npm run check` on every push and pull request, with the Node version from `.nvmrc`.
+
+npm skips the install scripts of dependencies unless `allowScripts` in `package.json` covers them, and `.npmrc` (`strict-allow-scripts=true`) makes an uncovered one fail `npm install` and `npm ci`. If `npm install <pkg>` fails for that reason, run `npm install-scripts ls`, check what the script does, then `npm install-scripts deny <pkg>` (the default here: the four current ones are prebuilt binaries the build does not need to compile) or `approve <pkg>` if the build needs it; commit `package.json` and the lock file. https://docs.npmjs.com/cli/v11/commands/npm-install-scripts
+
+`typescript` is 6.x on purpose: typescript-eslint and ts-jest do not accept TypeScript 7 yet (7.0 has no compiler API). `package.json` `overrides` pin `glob` and `minimatch` because Jest 30.5 depends on versions with known advisories.
 
 ### Code Review Guidelines
-- `npm run check` passes (TypeScript, lint, knip, tests, build)
+- `npm run check` passes (TypeScript, lint, Stylelint, Prettier, knip, tests, build)
 - Test functionality in development mode
 - Check accessibility with keyboard navigation
 - Verify theme switching works properly
@@ -239,8 +249,8 @@ When reporting bugs, include:
 - Tag releases in git: `git tag v2.0.1`
 
 ### Build Process
-1. Run production build: `npm run build`
-2. Test the `dist` folder thoroughly
+1. Run production build: `npm run build` (it deletes and recreates `dist/`)
+2. Test the `dist` folder thoroughly (load it unpacked)
 3. Package for Chrome Web Store submission
 4. Update release notes with new features and fixes
 

@@ -1,19 +1,31 @@
 {
   "name": "tablist2",
   "version": "2.0.3",
+  "private": true,
+  "engines": {
+    "node": "^24.15.0"
+  },
+  "browserslist": [
+    "chrome >= 121"
+  ],
   "scripts": {
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
-    "start": "parcel watch src/newtab.html src/options.html --dist-dir dist_dev && cp src/manifest.json dist_dev/manifest.json",
-    "build": "parcel build --no-content-hash --no-source-maps --no-scope-hoist src/newtab.html src/options.html  --dist-dir dist && cp src/manifest.json dist/manifest.json && mkdir -p dist/assets/icons/ && cp src/assets/icons/* dist/assets/icons/",
+    "start": "parcel watch src/manifest.json src/options.html --no-hmr --dist-dir dist_dev",
+    "build": "rm -rf dist && parcel build src/manifest.json src/options.html --no-content-hash --no-source-maps --no-scope-hoist --dist-dir dist",
     "knip": "knip",
     "typecheck": "tsc --noEmit -p .",
     "lint": "eslint --max-warnings 0 src tests",
+    "stylelint": "stylelint \"src/**/*.css\"",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "check:debug": "grep -q '^export const DEBUG = false;$' src/js/lib/logging.ts || (echo 'DEBUG must be false in src/js/lib/logging.ts' >&2; exit 1)",
     "check:version": "node -e 'const a=require(`./package.json`).version,b=require(`./src/manifest.json`).version;if(a!==b){console.error(`Version mismatch: package.json ${a}, src/manifest.json ${b}`);process.exit(1)}'",
-    "check:build": "rm -rf .check-build && parcel build --no-content-hash --no-source-maps --no-scope-hoist src/newtab.html src/options.html --dist-dir .check-build/dist --cache-dir .check-build/parcel-cache && cp src/manifest.json .check-build/dist/manifest.json && mkdir -p .check-build/dist/assets/icons && cp src/assets/icons/* .check-build/dist/assets/icons/",
-    "check": "npm run typecheck && npm run lint && npm run knip && npm test && npm run check:debug && npm run check:version && npm run check:build"
+    "check:build": "rm -rf check-build && parcel build src/manifest.json src/options.html --no-content-hash --no-source-maps --no-scope-hoist --dist-dir check-build/dist --cache-dir check-build/parcel-cache",
+    "check:remote": "node scripts/check-remote.mjs check-build/dist",
+    "check:dist": "node scripts/check-dist.mjs check-build/dist src",
+    "check": "npm run typecheck && npm run lint && npm run stylelint && npm run format:check && npm run knip && npm test && npm run check:debug && npm run check:version && npm run check:build && npm run check:remote && npm run check:dist"
   },
   "keywords": [
     "extension",
@@ -25,20 +37,34 @@
   "license": "GPL-3.0-or-later",
   "description": "Tab management extension that replaces the new tab page with a list of all open tabs and groups.",
   "devDependencies": {
-    "@types/chrome": "^0.0.306",
-    "@types/jest": "^29.5.8",
-    "@types/node": "^22.13.14",
-    "@typescript-eslint/eslint-plugin": "^8.51.0",
-    "@typescript-eslint/parser": "^8.51.0",
-    "eslint": "^9.39.2",
-    "jest": "^29.7.0",
-    "jest-environment-jsdom": "^29.7.0",
-    "jest-webextension-mock": "^3.8.9",
-    "knip": "^5.46.2",
-    "parcel": "^2.13.3",
+    "@parcel/config-webextension": "^2.16.4",
+    "@types/chrome": "^0.3.9",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^24.19.4",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
+    "eslint": "^10.16.0",
+    "jest": "^30.5.2",
+    "jest-environment-jsdom": "^30.5.2",
+    "jest-webextension-mock": "^4.2.0",
+    "knip": "^6.50.0",
+    "parcel": "^2.16.4",
     "posthtml-doctype": "^1.1.1",
     "posthtml-include": "^2.0.1",
-    "ts-jest": "^29.1.1",
-    "typescript": "^5.8.2"
+    "prettier": "^3.10.2",
+    "stylelint": "^18.2.0",
+    "stylelint-config-recommended": "^19.1.0",
+    "ts-jest": "^29.4.15",
+    "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "glob": "^14.0.7",
+    "minimatch": "^11.0.10"
+  },
+  "allowScripts": {
+    "@parcel/watcher": false,
+    "@swc/core": false,
+    "lmdb": false,
+    "msgpackr-extract": false
   }
 }

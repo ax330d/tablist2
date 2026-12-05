@@ -62,12 +62,10 @@ describe('the other guards', () => {
     expect(isPlainEnter(key({ key: 'Enter', ctrlKey: true }))).toBe(false);
     expect(isPlainEnter(key({ key: 'x' }))).toBe(false);
   });
-  it('isModalOpen sees an open dialog and an active overlay, not a closed dialog', () => {
+  it('isModalOpen sees an open dialog, not a closed one', () => {
     document.body.innerHTML = '<dialog></dialog>';
     expect(isModalOpen()).toBe(false);
     document.body.innerHTML = '<dialog open></dialog>';
-    expect(isModalOpen()).toBe(true);
-    document.body.innerHTML = '<div id="modal-overlay" class="active"></div>';
     expect(isModalOpen()).toBe(true);
   });
   it('isDragActive sees the dragging classes', () => {

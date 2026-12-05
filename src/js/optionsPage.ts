@@ -1,29 +1,22 @@
 /**
- * Entry point of the options page: loads the settings, fills the form, saves a setting when the user changes it.
- * The form helpers are in lib/optionsForm.ts.
+ * Entry point of the options page: reads the settings, shows them in the form, and saves a setting when the user
+ * changes its control. A change writes that one key and no other (docs/design.md §3.1: nothing the user did not
+ * change is ever written to `chrome.storage.sync`); only Restore Defaults, after the user confirms, writes the whole
+ * object. The form also follows changes made on other pages. The form helpers are in lib/optionsForm.ts.
+ * Does not render the tab list and does not validate the form's values beyond lib/settings.ts.
  */
 import { normalizeHexRGB } from './lib/utils';
-import {
-  type Options,
-  type SelectedStyle,
-  type ThemeSwitch,
-  DEFAULT_OPTIONS,
-  KEY_OPTIONS,
-  RESTRICTED_KEYS,
-} from './lib/constants';
-import { parseOptions, validOption } from './lib/settings';
+import { type Options, type SelectedStyle, DEFAULT_OPTIONS, KEY_OPTIONS, RESTRICTED_KEYS } from './lib/constants';
+import { applyOptionChanges, isOptionKey, parseOptions, validOption } from './lib/settings';
 import { showPopup } from './lib/popup';
+import { mirrorTheme } from './lib/themeMirror';
 import { logError } from './lib/logging';
 
 import {
-  CHECKBOX_KEYS,
-  type CheckboxKey,
   convertIdToKey,
   convertUnderscoresToHyphens,
   createSliderTooltip,
   getOptionValue,
-  getSelectedRadioValue,
-  isBooleanKey,
   setChecked,
   setRadioCheckedByValue,
   setThemeStyles,
@@ -31,282 +24,216 @@ import {
 
 const E_TYPE = 'OptionsManager';
 
-const HEX_KEYS = ['light-from-color-hex', 'light-to-color-hex', 'dark-from-color-hex', 'dark-to-color-hex'] as const;
+const FOOTER_POPUPS = [
+  { id: 'footer-help', popup: 'menu-help' },
+  { id: 'footer-about', popup: 'menu-about' },
+];
+
+/** The settings with a control of their own, written one at a time. */
+const isControlKey = (key: string): key is keyof Options => isOptionKey(key) && RESTRICTED_KEYS.includes(key);
 
 class OptionsManager {
-  private options: Options;
+  /** What `chrome.storage.sync` holds, as far as this page knows: read at load, changed by saves and by sync events. */
+  private options: Options = { ...DEFAULT_OPTIONS };
 
   constructor() {
-    this.options = { ...DEFAULT_OPTIONS }; // Initialize with defaults
     this.initialize().catch((err) => logError(E_TYPE, 'Failed to initialise the options page', err));
   }
 
-  /**
-   * Gets the current options from the form.
-   */
-  public getCurrentOptions(): Options {
-    const opts: Partial<Options> = {
-      selected_style: (getSelectedRadioValue('style_option') || DEFAULT_OPTIONS.selected_style) as SelectedStyle,
-      // Not using theme_switch on this page
-      theme_switch: (this.options.theme_switch || DEFAULT_OPTIONS.theme_switch) as ThemeSwitch,
-      discard_old_tabs: this.options.discard_old_tabs || 0,
-      compact_view: this.options.compact_view || false,
-      show_group_tab_count: this.options.show_group_tab_count || false,
-    };
-
-    RESTRICTED_KEYS.forEach((key) => {
-      (opts[key as keyof Options] as string | number | boolean) = getOptionValue(convertUnderscoresToHyphens(key));
-    });
-
-    return opts as Options;
-  }
-
-  /**
-   * Saves the current options to Chrome storage.
-   */
-  public async saveOptions(): Promise<void> {
-    const opts = this.getCurrentOptions();
-    try {
-      await chrome.storage.sync.set(opts);
-      this.options = opts; // Update local state
-    } catch (error) {
-      logError(E_TYPE, 'Error saving options:', error);
-    }
-  }
-
-  /**
-   * Applies the user-selected theme.
-   */
-  public checkUserTheme(opts: Options): void {
-    const themeSwitch: ThemeSwitch = this.options.theme_switch;
-    if (themeSwitch === 'follow_os') {
-      if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-        this.enableDarkTheme(opts);
-      } else {
-        this.enableLightTheme(opts);
-      }
-    } else if (themeSwitch === 'dark_mode') {
-      this.enableDarkTheme(opts);
-    } else {
-      this.enableLightTheme(opts);
-    }
-
-    document.querySelectorAll('.mode-item').forEach((label) => label.classList.remove('selected'));
-    const label = document.querySelector(`label[for="${this.options.theme_switch}"]`) as HTMLElement | null;
-    if (label) label.classList.add('selected');
-    document.body.classList.remove('preload');
-  }
-
   private async initialize(): Promise<void> {
-    // Load saved options
     try {
       this.options = parseOptions(await chrome.storage.sync.get(KEY_OPTIONS));
+      mirrorTheme(this.options.theme_switch);
     } catch (error) {
+      // The form shows the defaults. Nothing is written until the user changes a control, and then only that key.
       logError(E_TYPE, 'Error loading options:', error);
     }
 
-    // Initialize UI
-    this.setupUI();
-    this.initializeToggleButton();
+    this.wireOnce();
+    this.populateForm();
     this.checkUserTheme(this.options);
 
-    // Listen for storage changes
     chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName === 'sync' && changes['theme_switch']) {
-        this.options.theme_switch = validOption('theme_switch', changes['theme_switch'].newValue);
-        this.checkStyles();
-        this.checkUserTheme(this.options);
+      if (areaName !== 'sync') return;
+      const { applied } = applyOptionChanges(this.options, changes);
+      if (applied.length === 0) return;
+      if (applied.includes('theme_switch')) mirrorTheme(this.options.theme_switch);
+      this.populateForm(applied);
+      this.applyStyles();
+    });
+  }
+
+  /** Puts stored values into the controls: all of them, or only the controls of `keys`. Adds no listener. */
+  private populateForm(keys: Array<keyof Options> = KEY_OPTIONS as Array<keyof Options>): void {
+    for (const key of keys) {
+      const value = this.options[key];
+      if (key === 'selected_style') {
+        setRadioCheckedByValue('style_option', value as string);
+      } else if (key === 'theme_switch') {
+        setRadioCheckedByValue('theme_switch', value as string);
+      } else if (isControlKey(key)) {
+        const id = convertUnderscoresToHyphens(key);
+        setChecked(id, value);
+        if (document.getElementById(`${id}-hex`)) setChecked(`${id}-hex`, (value as string).toUpperCase());
+      }
+    }
+  }
+
+  /** Adds every listener of the page and the slider tooltips. Called once; refilling the form never calls it. */
+  private wireOnce(): void {
+    const form = document.getElementById('main-content');
+    form?.addEventListener('input', (e) => this.onInput(e));
+    form?.addEventListener('change', (e) => this.onChange(e));
+    form?.addEventListener('click', (e) => {
+      if ((e.target as Element).closest('#restore-defaults')) {
+        this.restoreDefaults().catch((err) => logError(E_TYPE, 'Failed to restore defaults', err));
       }
     });
-  }
 
-  public checkStyles(): void {
-    const root = document.documentElement;
-    root.style.setProperty('--dynamic-font-size-title', `${this.options.title_font_size.toFixed(2)}rem`);
-    root.style.setProperty('--dynamic-font-size-info', `${this.options.info_font_size.toFixed(2)}rem`);
-
-    switch (this.options.theme_switch) {
-      case 'follow_os':
-        window.matchMedia('(prefers-color-scheme: dark)').matches
-          ? this.enableDarkTheme(this.options)
-          : this.enableLightTheme(this.options);
-        break;
-      case 'dark_mode':
-        this.enableDarkTheme(this.options);
-        break;
-      default:
-        this.enableLightTheme(this.options);
-    }
-
-    const style = this.options.selected_style;
-    if (style === 'square_style' || style === 'round_style') {
-      root.setAttribute('ui-style', style);
-    } else {
-      logError(E_TYPE, `No such style: ${style}!`);
-    }
-
-    this.options.compact_view ? root.setAttribute('ui-view', 'compact') : root.removeAttribute('ui-view');
-  }
-
-  private setupUI(): void {
-    // Set initial values
-    RESTRICTED_KEYS.forEach((optName) => {
-      setChecked(convertUnderscoresToHyphens(optName), this.options[optName as keyof Options]);
-    });
-
-    this.setupColorPickers(this.options);
+    document.querySelectorAll<HTMLInputElement>('input[name="theme_switch"]').forEach((radio) =>
+      radio.addEventListener('change', () => {
+        if (radio.checked) this.saveTheme(radio.value);
+      }),
+    );
 
     createSliderTooltip('light-radius');
     createSliderTooltip('dark-radius');
-    setRadioCheckedByValue('style_option', this.options.selected_style);
 
-    // Event listeners
-    this.setupEventListeners();
-
-    const footerButtons = [
-      { id: 'footer-help', popup: 'menu-help' },
-      { id: 'footer-about', popup: 'menu-about' },
-    ];
-    footerButtons.forEach(({ id, popup }) => {
-      const btn = document.getElementById(id) as HTMLElement | null;
+    FOOTER_POPUPS.forEach(({ id, popup }) => {
+      const btn = document.getElementById(id);
       btn?.addEventListener('keyup', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
           showPopup(popup, btn);
         }
       });
-      btn?.addEventListener('click', (e: Event) => {
+      btn?.addEventListener('click', (e) => {
         e.preventDefault();
         showPopup(popup, btn);
       });
     });
   }
 
-  public initializeToggleButton(): void {
-    document.querySelectorAll<HTMLInputElement>('input[name="theme_switch"]').forEach((radio) =>
-      radio.addEventListener('change', () => {
-        if (!radio.checked) return;
-        // the onChanged handler will pick this up and re-apply styles/UI
-        chrome.storage.sync
-          .set({ theme_switch: radio.value })
-          .catch((err) => logError(E_TYPE, 'Failed to save the theme', err));
-        localStorage.setItem('theme_switch', radio.value);
-      }),
-    );
+  /** `input` event: live preview while a control is dragged or typed in. Writes nothing. */
+  private onInput(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    if (input.classList.contains('hex-input')) {
+      const colorElem = document.getElementById(input.id.replace(/-hex$/, '')) as HTMLInputElement | null;
+      if (!colorElem) return;
+      try {
+        colorElem.value = normalizeHexRGB(input.value);
+        input.parentElement?.classList.remove('error');
+      } catch {
+        input.parentElement?.classList.add('error');
+      }
+    } else if (['number', 'color', 'range'].includes(input.type)) {
+      const preview = this.previewOptions();
+      this.checkUserTheme(preview);
+      RESTRICTED_KEYS.filter((k) => document.getElementById(`${convertUnderscoresToHyphens(k)}-hex`)).forEach((k) =>
+        setChecked(`${convertUnderscoresToHyphens(k)}-hex`, (preview[k as keyof Options] as string).toUpperCase()),
+      );
+    }
   }
 
-  private setupColorPickers(opts: Options) {
-    HEX_KEYS.forEach((optName) => {
-      const uk = convertIdToKey(optName).substring(0, optName.length - 4) as keyof Options;
-      setChecked(optName, (opts[uk] as string).toUpperCase());
-    });
+  /** `change` event: the user committed a value. Saves the one setting of that control. */
+  private onChange(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    if (input.name === 'style_option') {
+      if (input.checked) this.saveKey('selected_style', input.value);
+      return;
+    }
+    if (input.classList.contains('hex-input')) {
+      if (input.parentElement?.classList.contains('error')) return; // not a colour: nothing to save
+      const colorId = input.id.replace(/-hex$/, '');
+      const key = convertIdToKey(colorId);
+      if (isControlKey(key)) this.saveKey(key, getOptionValue(colorId));
+      return;
+    }
+    const key = convertIdToKey(input.id);
+    if (isControlKey(key)) this.saveKey(key, getOptionValue(input.id));
   }
 
-  private setupEventListeners(): void {
-    const restoreBtn = document.getElementById('restore-defaults') as HTMLButtonElement | null;
-    restoreBtn?.addEventListener('click', () => {
-      this.restoreDefaults().catch((err) => logError(E_TYPE, 'Failed to restore defaults', err));
-    });
-
-    document
-      .querySelectorAll<HTMLInputElement>("input[type='number'], input[type='color'], input[type='range']")
-      .forEach((input) => {
-        input.addEventListener('input', () => {
-          const currOpts = this.getCurrentOptions();
-          this.checkUserTheme(currOpts);
-          this.setupColorPickers(currOpts);
-        });
-        input.addEventListener('change', () => {
-          this.saveOptions().catch((err) => logError(E_TYPE, 'Failed to save options', err));
-        });
+  /**
+   * Writes one setting, checked first, and nothing else. On success the page's copy follows; on failure the control
+   * goes back to the value sync holds.
+   */
+  private saveKey(key: keyof Options, raw: unknown): void {
+    const value = validOption(key, raw);
+    chrome.storage.sync
+      .set({ [key]: value })
+      .then(() => {
+        (this.options[key] as Options[typeof key]) = value;
+      })
+      .catch((err) => {
+        logError(E_TYPE, `Failed to save ${key}`, err);
+        this.populateForm([key]);
       });
-
-    document.querySelectorAll<HTMLInputElement>('.hex-input').forEach((input) => {
-      input.addEventListener('input', () => {
-        if (input.id.endsWith('-hex')) {
-          const colorId = input.id.substring(0, input.id.length - 4);
-          const colorElem = document.getElementById(colorId) as HTMLInputElement | null;
-          if (colorElem) {
-            try {
-              colorElem.value = normalizeHexRGB(input.value);
-              input.parentElement!.classList.remove('error');
-            } catch {
-              input.parentElement!.classList.add('error');
-            }
-          }
-        }
-      });
-      input.addEventListener('change', () => {
-        this.saveOptions().catch((err) => logError(E_TYPE, 'Failed to save options', err));
-      });
-    });
-
-    CHECKBOX_KEYS.forEach((key: CheckboxKey) => {
-      const elem = document.getElementById(key) as HTMLInputElement | null;
-      elem?.addEventListener('click', () => {
-        this.saveCheckbox(key).catch((err) => logError(E_TYPE, `Failed to update ${key}`, err));
-      });
-    });
-
-    const radios = document.querySelectorAll<HTMLInputElement>(
-      'input[name="style_option"]',
-    ) as NodeListOf<HTMLInputElement>;
-    radios.forEach((radio) => {
-      radio.addEventListener('change', () => {
-        if (!radio.checked) return;
-        chrome.storage.sync
-          .set({ selected_style: radio.value })
-          .then(() => {
-            this.options.selected_style = radio.value as SelectedStyle;
-          })
-          .catch((err) => logError(E_TYPE, 'Failed to save the selected style', err));
-      });
-    });
   }
 
-  /** Writes the default options to storage and re-applies them to the page. */
+  /** Saves the theme choice; the mirror and the page follow the confirmed value only. */
+  private saveTheme(raw: string): void {
+    const theme = validOption('theme_switch', raw);
+    chrome.storage.sync
+      .set({ theme_switch: theme })
+      .then(() => {
+        this.options.theme_switch = theme;
+        mirrorTheme(theme);
+        this.applyStyles();
+      })
+      .catch((err) => {
+        logError(E_TYPE, 'Failed to save the theme', err);
+        this.populateForm(['theme_switch']);
+      });
+  }
+
+  /** Writes the default options and shows them, after the user confirms. The only whole-object write. */
   private async restoreDefaults(): Promise<void> {
     if (!confirm('Are you sure you want to restore default settings?')) return;
     try {
       await chrome.storage.sync.set(DEFAULT_OPTIONS);
-      this.options = { ...DEFAULT_OPTIONS };
-      this.setupUI();
-      this.checkUserTheme(this.options);
     } catch (error) {
       logError(E_TYPE, 'Error restoring defaults:', error);
+      return;
     }
+    this.options = { ...DEFAULT_OPTIONS };
+    mirrorTheme(this.options.theme_switch);
+    this.populateForm();
+    this.applyStyles();
   }
 
-  /** Saves one checkbox option to storage and mirrors it in `this.options`. */
-  private async saveCheckbox(key: CheckboxKey): Promise<void> {
-    try {
-      const value = getOptionValue(key);
-      const keyConverted = convertIdToKey(key) as keyof Options;
-      await chrome.storage.sync.set({ [keyConverted]: value });
-      if (isBooleanKey(keyConverted)) {
-        this.options[keyConverted] = value as boolean; // TypeScript knows this is boolean
-      } else {
-        throw new Error(`Unexpected non-boolean key: ${keyConverted}`);
-      }
-    } catch (error) {
-      logError(E_TYPE, `Error updating ${key}:`, error);
-    }
+  /** The stored settings with the form's colours and angles on top, for the live preview only. Never saved. */
+  private previewOptions(): Options {
+    const preview = { ...this.options };
+    RESTRICTED_KEYS.forEach((key) => {
+      (preview[key as keyof Options] as string | number | boolean) = getOptionValue(convertUnderscoresToHyphens(key));
+    });
+    return preview;
   }
 
-  /**
-   * Enables the light theme by setting CSS variables and the color mode attribute.
-   * @private
-   */
-  private enableLightTheme(opts: Options): void {
-    setThemeStyles(opts.light_from_color, opts.light_to_color, opts.light_radius, 'light');
+  /** Applies the theme to the page for `opts` (colours, angles) and marks the chosen theme button. */
+  private checkUserTheme(opts: Options): void {
+    const themeSwitch = this.options.theme_switch;
+    const dark =
+      themeSwitch === 'dark_mode' ||
+      (themeSwitch === 'follow_os' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    if (dark) setThemeStyles(opts.dark_from_color, opts.dark_to_color, opts.dark_radius, 'dark');
+    else setThemeStyles(opts.light_from_color, opts.light_to_color, opts.light_radius, 'light');
+
+    document.querySelectorAll('.mode-item').forEach((label) => label.classList.remove('selected'));
+    document.querySelector(`label[for="${themeSwitch}"]`)?.classList.add('selected');
+    document.body.classList.remove('preload');
   }
 
-  /**
-   * Enables the dark theme by setting CSS variables and the color mode attribute.
-   * @private
-   */
-  private enableDarkTheme(opts: Options): void {
-    setThemeStyles(opts.dark_from_color, opts.dark_to_color, opts.dark_radius, 'dark');
+  /** Applies the page's settings: font sizes, interface style, compact view and the theme. */
+  private applyStyles(): void {
+    const root = document.documentElement;
+    root.style.setProperty('--dynamic-font-size-title', `${this.options.title_font_size.toFixed(2)}rem`);
+    root.style.setProperty('--dynamic-font-size-info', `${this.options.info_font_size.toFixed(2)}rem`);
+
+    const style: SelectedStyle = this.options.selected_style;
+    root.setAttribute('ui-style', style);
+    this.options.compact_view ? root.setAttribute('ui-view', 'compact') : root.removeAttribute('ui-view');
+    this.checkUserTheme(this.options);
   }
 }
 

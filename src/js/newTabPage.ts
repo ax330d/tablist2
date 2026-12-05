@@ -6,6 +6,7 @@ import { DialogManager } from './lib/DialogManager';
 import { KEY_OPTIONS, type Options } from './lib/constants';
 import { parseOptions } from './lib/settings';
 import { logError } from './lib/logging';
+import { mirrorTheme } from './lib/themeMirror';
 import { UIManager } from './lib/UIManager';
 
 /**
@@ -110,6 +111,7 @@ async function main() {
   let options: Options;
   try {
     options = parseOptions(await chrome.storage.sync.get(KEY_OPTIONS));
+    mirrorTheme(options.theme_switch);
   } catch (err) {
     logError('main', 'Failed to read the settings, using the defaults', err);
     options = parseOptions(undefined);

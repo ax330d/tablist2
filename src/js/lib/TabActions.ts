@@ -5,7 +5,7 @@
  * Does not render tab lines (see TabManager) and does not handle arrow-key navigation (see TabKeyboardNavigation).
  */
 import { logError } from './logging';
-import { isDragActive, isPlainEnter, shortcutKey } from './shortcuts';
+import { isDragActive, isModalOpen, isPlainEnter, shortcutKey } from './shortcuts';
 
 const E_TYPE = 'TabActions';
 
@@ -85,6 +85,7 @@ export async function setupTabActions(tabLine: HTMLElement, _tab: chrome.tabs.Ta
   };
 
   const runAction = (name: ActionName): void => {
+    if (isModalOpen()) return; // a popup or dialog is open: the line behind it must not act (second line of defence)
     const tabId = getTabId(tabLine);
     if (tabId === -1) {
       logError(E_TYPE, 'tabId is -1');

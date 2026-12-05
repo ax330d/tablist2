@@ -2,6 +2,7 @@ import type { Options } from './constants';
 import { DEBUG, logError, logInfo } from './logging';
 import { showPopup } from './popup';
 import { validOption } from './settings';
+import { mirrorTheme } from './themeMirror';
 import { TabManager } from './TabManager';
 
 const E_TYPE = 'UIManager';
@@ -35,6 +36,7 @@ export class UIManager {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === 'sync' && changes['theme_switch']) {
         this.options.theme_switch = validOption('theme_switch', changes['theme_switch'].newValue);
+        mirrorTheme(this.options.theme_switch);
         this.checkStyles();
         this.checkUserTheme();
       }
@@ -96,12 +98,15 @@ export class UIManager {
       radio.addEventListener('change', () => {
         if (!radio.checked) return;
         // the onChanged handler will pick this up and re-apply styles/UI
-        this.pendingThemeSave = radio.value;
-        chrome.storage.sync.set({ theme_switch: radio.value }).catch((err) => {
-          this.pendingThemeSave = null;
-          logError(E_TYPE, 'Failed to save the theme', err);
-        });
-        localStorage.setItem('theme_switch', radio.value);
+        const theme = validOption('theme_switch', radio.value);
+        this.pendingThemeSave = theme;
+        chrome.storage.sync
+          .set({ theme_switch: theme })
+          .then(() => mirrorTheme(theme)) // only a saved theme is mirrored (docs/design.md §3.2)
+          .catch((err) => {
+            this.pendingThemeSave = null;
+            logError(E_TYPE, 'Failed to save the theme', err);
+          });
       }),
     );
   }

@@ -4,7 +4,6 @@
  */
 import { DragDropManager } from '../../../src/js/lib/DragDropManager';
 import { FaviconHandler } from '../../../src/js/lib/Favicons';
-import { showPopup } from '../../../src/js/lib/popup';
 import { logError } from '../../../src/js/lib/logging';
 import { buildPage } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
@@ -110,48 +109,5 @@ describe('P9: favicon click is one listener however often the favicon changes', 
     favicon.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await flushPromises();
     expect(page.fake.tabs.update).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('P12: a popup removes its key listeners when it closes', () => {
-  function popupPage() {
-    document.body.innerHTML = `
-      <main id="main-content"></main>
-      <a id="footer-help" tabindex="0">Help</a>
-      <div id="modal-overlay"></div>
-      <div id="menu-help" class="popup-content hidden"><div class="popup-close"><span tabindex="0">x</span></div></div>`;
-    const btn = document.getElementById('footer-help') as HTMLElement;
-    const focus = jest.spyOn(btn, 'focus');
-    return { btn, focus, close: () => (document.querySelector('.popup-close') as HTMLElement).click() };
-  }
-  const escape = () => document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
-
-  it('does not steal focus on Escape after the popup was opened and closed three times', async () => {
-    jest.useFakeTimers();
-    const { btn, focus, close } = popupPage();
-    for (let i = 0; i < 3; i++) {
-      showPopup('menu-help', btn);
-      await jest.advanceTimersByTimeAsync(400);
-      close();
-      await jest.advanceTimersByTimeAsync(400);
-    }
-    focus.mockClear();
-
-    escape();
-
-    expect(focus).not.toHaveBeenCalled();
-  });
-
-  it('still closes on Escape while open, once', async () => {
-    jest.useFakeTimers();
-    const { btn, focus } = popupPage();
-    showPopup('menu-help', btn);
-    await jest.advanceTimersByTimeAsync(400);
-
-    escape();
-    await jest.advanceTimersByTimeAsync(400);
-
-    expect(focus).toHaveBeenCalledTimes(1);
-    expect(document.getElementById('modal-overlay')!.classList.contains('active')).toBe(false);
   });
 });

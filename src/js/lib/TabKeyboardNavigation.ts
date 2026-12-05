@@ -2,7 +2,7 @@
  * Keyboard navigation inside the tab list: arrow keys, Shift+Arrow focus movement and the per-line options menu.
  * Does not create or update tab lines (see TabManager) and does not run tab actions (see TabActions).
  */
-import { hasCommandModifier } from './shortcuts';
+import { hasCommandModifier, isModalOpen } from './shortcuts';
 
 /**
  * Owns the keyboard listeners of the tabs container and which line has its options open. The listeners are added once,
@@ -24,6 +24,7 @@ export class TabKeyboardNavigation {
    */
   private setupKeyboardNavigation(): void {
     this.container.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (isModalOpen()) return; // second line of defence: the page behind a modal is inert anyway
       const activeElement = document.activeElement as HTMLElement;
       if (!activeElement || !this.container.contains(activeElement)) return;
       // Ctrl, Cmd or Alt with an arrow is a browser shortcut (back, forward): leave it alone.

@@ -3,22 +3,13 @@ import { DialogPrompts } from '../../../src/js/lib/DialogPrompts';
 import { installFakeChrome } from '../../helpers/fakeChrome';
 import { loadPageDom } from '../../helpers/dom';
 import { flushPromises } from '../../helpers/deferred';
+import { installDialogPolyfill } from '../../helpers/dialogPolyfill';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 
 const EVIL = '<img src=x onerror="window.pwned=1">';
 
-// jsdom has <dialog> but not showModal/close: minimal stand-ins that fire the close event.
-beforeAll(() => {
-  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
-    this.open = true;
-  };
-  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement, value?: string) {
-    if (value !== undefined) this.returnValue = value;
-    this.open = false;
-    this.dispatchEvent(new Event('close'));
-  };
-});
+beforeAll(installDialogPolyfill);
 
 beforeEach(() => {
   loadPageDom();
@@ -139,6 +130,6 @@ describe('showWindowSelectionDialog', () => {
     const fake = installFakeChrome([{ id: 1 }]);
     (fake.windows.getAll as jest.Mock).mockRejectedValue(new Error('boom'));
     await expect(new DialogPrompts().showWindowSelectionDialog()).resolves.toBeNull();
-    expect(document.querySelector('dialog')).toBeNull();
+    expect(document.querySelector('dialog:not(.popup-content)')).toBeNull(); // the popups stay
   });
 });

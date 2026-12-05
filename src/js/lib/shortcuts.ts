@@ -26,11 +26,12 @@ export function hasCommandModifier(e: KeyboardEvent): boolean {
 }
 
 /**
- * Tells whether a modal dialog or a popup is open; the page behind it takes no shortcuts.
- * Only `document`-level listeners need this: the tabs container never receives events from a dialog or popup.
+ * Tells whether a modal dialog or popup (both are `<dialog>`) is open; the page behind it takes no shortcuts.
+ * The browser already makes the page behind a modal dialog inert (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/dialog#usage_notes);
+ * this is the second line of defence, for the tab actions, navigation and drag entry.
  */
 export function isModalOpen(): boolean {
-  return document.querySelector('dialog[open], #modal-overlay.active') !== null;
+  return document.querySelector('dialog[open]') !== null;
 }
 
 /**

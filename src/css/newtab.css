@@ -320,27 +320,6 @@ li {
   pointer-events: none;
 }
 
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: var(--modal-bg);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.3s ease;
-  z-index: 9999;
-
-  &.active {
-    opacity: 1;
-    visibility: visible;
-  }
-}
-
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -360,6 +339,7 @@ li {
   padding: 30px;
   max-width: 860px;
   width: 80%;
+  border: 0;
   transform: translateY(-20px);
   opacity: 0;
   transition:
@@ -367,6 +347,18 @@ li {
     opacity 0.3s ease;
   font-size: 1rem;
   line-height: 1.6em;
+
+  /* The page behind a popup (a modal <dialog>) is blurred and dimmed by its backdrop, which fades with the popup. */
+  &::backdrop {
+    background: var(--modal-bg);
+    backdrop-filter: blur(5px);
+    opacity: 0;
+    transition: opacity 0.3s ease;
+  }
+
+  &.active::backdrop {
+    opacity: 1;
+  }
 
   &.active {
     transform: translateY(0);
@@ -396,7 +388,7 @@ li {
   width: 32px;
 }
 
-dialog:modal {
+dialog:modal:not(.popup-content) {
   border-radius: var(--border-radius);
   border: 0;
   box-shadow: 0 2px 20px 1px rgb(0 0 0 / 30%);
@@ -653,7 +645,8 @@ dialog input[type='radio']:checked + .group-option {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::backdrop {
     transition: none !important;
     animation: none !important;
   }
@@ -704,11 +697,6 @@ dialog input[type='radio']:checked + .group-option {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.modal-blur {
-  transition: filter 0.1s ease;
-  filter: blur(5px);
 }
 
 .favicon-container-image {

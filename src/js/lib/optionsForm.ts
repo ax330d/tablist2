@@ -3,20 +3,8 @@
  * tooltips and the theme CSS variables.
  * Does not own the options or talk to Chrome storage (see optionsPage.ts).
  */
-import { type Options, type SelectedStyle, type ThemeSwitch, DEFAULT_OPTIONS } from './constants';
+import { type Options, DEFAULT_OPTIONS } from './constants';
 import { logError } from './logging';
-
-export const CHECKBOX_KEYS = [
-  'show-full-url',
-  'show-full-title',
-  'hide-tablist',
-  'keep-one-tablist',
-  'sync-group-folding',
-] as const;
-
-export type CheckboxKey = (typeof CHECKBOX_KEYS)[number];
-
-type BooleanKeys = 'show_full_url' | 'show_full_title' | 'hide_tablist' | 'keep_one_tablist' | 'sync_group_folding';
 
 /**
  * Sets the theme styles on the document's root element by applying CSS variables and a color mode.
@@ -39,19 +27,6 @@ export function convertIdToKey(elementId: string): string {
 
 export function convertUnderscoresToHyphens(text: string): string {
   return text.replace(/_/g, '-');
-}
-
-export function isBooleanKey(key: keyof Options): key is BooleanKeys {
-  const booleanKeys: BooleanKeys[] = CHECKBOX_KEYS.map((k) => convertIdToKey(k) as BooleanKeys);
-  return booleanKeys.includes(key as BooleanKeys);
-}
-
-export function getSelectedRadioValue(radioName: string): SelectedStyle | ThemeSwitch | null {
-  const radios = document.getElementsByName(radioName) as NodeListOf<HTMLInputElement>;
-  for (const radio of radios) {
-    if (radio.checked) return radio.value as SelectedStyle | ThemeSwitch;
-  }
-  return null;
 }
 
 export function setRadioCheckedByValue(radioName: string, value: string): void {

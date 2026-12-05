@@ -31,6 +31,27 @@ afterEach(() => {
   expect(JSON.stringify(DEFAULT_OPTIONS)).toBe(defaultsBefore);
 });
 
+describe('the theme mirror when the new tab page starts (finding 15)', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('copies the stored theme', async () => {
+    installFakeChrome([{ id: 1 }]);
+    loadPageDom();
+    await chrome.storage.sync.set({ theme_switch: 'dark_mode' });
+    await startPage();
+    expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+  });
+
+  it('is left alone when the settings cannot be read', async () => {
+    installFakeChrome([{ id: 1 }]);
+    loadPageDom();
+    localStorage.setItem('theme_switch', 'dark_mode');
+    (chrome.storage.sync.get as jest.Mock).mockRejectedValueOnce(new Error('sync is unavailable'));
+    await startPage();
+    expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+  });
+});
+
 describe('the new tab page starts with bad stored data', () => {
   it('renders the tabs when storage.session cannot be read', async () => {
     const fake = installFakeChrome([{ id: 1 }, { id: 2 }]);

@@ -163,3 +163,46 @@ describe("N10: the echo of this page's own theme save", () => {
     expect(page.debounceRender).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('the theme mirror in localStorage on the new tab page (finding 15, docs/design.md §3.2)', () => {
+  beforeEach(() => localStorage.clear());
+
+  function pageWithThemeRadio() {
+    const page = buildPage();
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<input type="radio" name="theme_switch" id="dark_mode" value="dark_mode" />',
+    );
+    page.uiManager.initializeToggleButton();
+    const radio = document.getElementById('dark_mode') as HTMLInputElement;
+    const choose = async () => {
+      radio.checked = true;
+      radio.dispatchEvent(new Event('change'));
+      await flushPromises();
+    };
+    return { page, choose };
+  }
+
+  it('is written once the save was accepted', async () => {
+    const { choose } = pageWithThemeRadio();
+    await choose();
+    expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+  });
+
+  it('is left at the confirmed value when the save is rejected', async () => {
+    localStorage.setItem('theme_switch', 'light_mode');
+    const { choose } = pageWithThemeRadio();
+    (chrome.storage.sync.set as jest.Mock).mockRejectedValueOnce(new Error('quota'));
+    await choose();
+    expect(localStorage.getItem('theme_switch')).toBe('light_mode');
+  });
+
+  it('follows a theme change from another page', () => {
+    const page = buildPage();
+    page.fake.emit.storageChanged.emit(
+      { theme_switch: { newValue: 'dark_mode' } } as Record<string, chrome.storage.StorageChange>,
+      'sync',
+    );
+    expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+  });
+});

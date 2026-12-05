@@ -5,7 +5,7 @@
  */
 import { GroupManager } from './GroupManager';
 import { logError, DEBUG, logInfo } from './logging';
-import { shortcutKey } from './shortcuts';
+import { isModalOpen, shortcutKey } from './shortcuts';
 
 import { DragPlaceholder } from './DragPlaceholder';
 import { DropHandler } from './DropHandler';
@@ -109,6 +109,10 @@ export class DragDropManager {
    * @param e - The dragstart event.
    */
   private handleDragStart(e: DragEvent): void {
+    if (isModalOpen()) {
+      e.preventDefault(); // second line of defence: no drag starts behind a popup or dialog
+      return;
+    }
     this.dragPlaceholder.initialScrolY = window.scrollY;
     const target = e.target as HTMLElement;
     const dragHandle = target.closest('.drag-handle') as HTMLElement | null;
@@ -226,7 +230,7 @@ export class DragDropManager {
     const element = (target.closest('.data-container') || target.closest('.tab-group-container')) as HTMLElement;
     if (!element) return;
 
-    if (shortcutKey(e) === 'd' && !this.isKeyboardDragging) {
+    if (shortcutKey(e) === 'd' && !this.isKeyboardDragging && !isModalOpen()) {
       e.preventDefault();
       this.startKeyboardDrag(element);
     } else if (this.isKeyboardDragging && this.dragState.draggedElement === element) {

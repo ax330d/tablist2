@@ -5,7 +5,9 @@
  */
 import { DialogManager } from '../../../src/js/lib/DialogManager';
 import { DragDropManager } from '../../../src/js/lib/DragDropManager';
+import { showPopup } from '../../../src/js/lib/popup';
 import { buildPage } from '../../helpers/page';
+import { installDialogPolyfill } from '../../helpers/dialogPolyfill';
 import { flushPromises } from '../../helpers/deferred';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
@@ -59,6 +61,10 @@ async function setup() {
   const dialogManager = new DialogManager(page.container);
   dialogManager.setupTabSelection();
   await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  const opener = document.createElement('a');
+  opener.id = 'footer-help';
+  opener.tabIndex = 0;
+  document.body.appendChild(opener);
   const dialog = document.createElement('dialog');
   dialog.innerHTML = '<input type="text" id="group-name-input" />';
   document.body.appendChild(dialog);
@@ -109,10 +115,11 @@ async function enter(page: Page, context: Context): Promise<{ target: Element; s
       expect(page.container.classList.contains('no-select')).toBe(true);
       return { target: one, selecting: true };
     case 'lineWithPopupOpen': {
-      const overlay = document.createElement('div');
-      overlay.id = 'modal-overlay';
-      overlay.className = 'active';
-      document.body.appendChild(overlay);
+      // The real popup, opened the real way. jsdom does not make the page behind a modal inert, so this tests
+      // the guard that is the second line of defence; the first (inertness) is in the Chrome smoke test.
+      showPopup('menu-help', document.getElementById('footer-help')!);
+      await jest.advanceTimersByTimeAsync(400);
+      expect((document.getElementById('menu-help') as HTMLDialogElement).open).toBe(true);
       return { target: one, selecting: false };
     }
   }
@@ -169,9 +176,12 @@ const ROWS: Array<[Context, string, Mods, Action | null]> = [
   ['lineInSelectionMode', 'x', {}, 'close'],
   ['lineInSelectionMode', 'm', {}, 'discard'],
   ['lineInSelectionMode', 's', {}, 'select-end'],
-  // Behind an open popup nothing starts.
-  ['lineWithPopupOpen', 's', {}, null],
+  // Behind an open popup nothing starts or runs: not one of the letters, not Enter on a button.
+  ...LETTERS.map(([k]) => ['lineWithPopupOpen', k, {}, null] as [Context, string, Mods, Action | null]),
+  ['lineWithPopupOpen', 'Enter', {}, null],
 ];
+
+beforeAll(installDialogPolyfill);
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -289,5 +299,37 @@ describe('selection mode', () => {
     await settle();
 
     expect(group).toHaveBeenCalledWith({ tabIds: [2], groupId: 5 });
+  });
+});
+
+describe('with a popup open, navigation and drag entry also do nothing', () => {
+  const arrow = (target: Element, key: string, shift = false) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: shift, bubbles: true, cancelable: true }));
+
+  it.each([
+    ['Shift+ArrowDown moves focus to the next line', 'ArrowDown', true],
+    ['ArrowRight opens the options of the line', 'ArrowRight', false],
+  ])('%s only without the popup', async (_name, key, shift) => {
+    const page = await setup();
+    page.line(1).focus();
+    arrow(page.line(1), key, shift);
+    const normal = [document.activeElement === page.line(2), page.line(1).querySelector('.options-open') !== null];
+    expect(normal).toContain(true); // the control: without a popup the key does its job
+
+    const second = await setup();
+    await enter(second, 'lineWithPopupOpen');
+    second.line(1).focus();
+    arrow(second.line(1), key, shift);
+    expect(document.activeElement).toBe(second.line(1));
+    expect(second.line(1).querySelector('.options-open')).toBeNull();
+  });
+
+  it('does not start a mouse drag', async () => {
+    const page = await setup();
+    await enter(page, 'lineWithPopupOpen');
+    const start = new Event('dragstart', { bubbles: true, cancelable: true });
+    page.line(1).querySelector('.drag-handle')!.dispatchEvent(start);
+    expect(page.container.querySelector('.dragging')).toBeNull();
+    expect(start.defaultPrevented).toBe(true);
   });
 });

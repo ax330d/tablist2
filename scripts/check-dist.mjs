@@ -23,6 +23,10 @@
  *    Parcel adds one (an import map) for `url:` imports.
  * 5. Font licence: `assets/fonts/Ubuntu/UFL-LICENSE.txt` is in the build and the new tab page links to it
  *    (Ubuntu Font Licence 1.0, condition 1: each copy of the fonts comes with the licence text).
+ * 6. Slider thumb: no built CSS rule gives `::-webkit-slider-thumb` or `::-webkit-slider-runnable-track`
+ *    `-webkit-appearance: none`. Users have always seen the browser's own thumb on the options page; a rule that
+ *    removes it leaves a slider with no handle (found after M3 part 3, where a merge of two CSS blocks changed which
+ *    selectors the minifier kept). A narrow check: it pins this one look, not CSS in general.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -171,9 +175,19 @@ const linksLicence =
   );
 if (!linksLicence) errors.push(`${newTabPage} has no link to ${FONT_LICENCE}`);
 
+// 6. Slider thumb. Matches the minified, possibly nested form: a block whose selector ends in the pseudo-element.
+const SLIDER_APPEARANCE_NONE =
+  /::-webkit-slider-(?:thumb|runnable-track)(?::[\w-]+)*\s*\{[^{}]*-webkit-appearance:\s*none/;
+for (const file of listFiles(dist).filter((f) => f.endsWith('.css'))) {
+  if (SLIDER_APPEARANCE_NONE.test(readFileSync(file, 'utf8')))
+    errors.push(
+      `${file}: a rule removes the native look of the range slider thumb or track (-webkit-appearance: none)`,
+    );
+}
+
 for (const message of errors) console.error(message);
 if (errors.length > 0) process.exit(1);
 console.log(
   `Build in ${dist} matches the source: page names, manifest files, file paths in code, ` +
-    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped and linked.`,
+    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped and linked, native slider thumb kept.`,
 );

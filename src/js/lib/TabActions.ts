@@ -39,8 +39,10 @@ async function closeTab(tabLine: HTMLElement, tabId: number, onGone: (tabId: num
   } catch (err) {
     try {
       await chrome.tabs.get(tabId);
-    } catch {
-      // The tab is gone (the message text is not relied on): there is nothing left to show.
+    } catch (getErr) {
+      // The tab is gone (the message text is not relied on): there is nothing left to show. Both errors are logged.
+      logError(E_TYPE, `Failed to close tab ${tabId}; it is gone`, err);
+      logError(E_TYPE, `Tab ${tabId} could not be read after the failed close`, getErr);
       onGone(tabId);
       return;
     }

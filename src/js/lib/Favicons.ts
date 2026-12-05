@@ -1,3 +1,8 @@
+/**
+ * Favicon addresses (Chrome's `_favicon` endpoint) and the colour check that inverts a favicon that would blend
+ * with the background.
+ * Does not put favicons on the page (see TabManager).
+ */
 import { logError } from './logging';
 import fallbackIconUrl from 'data-url:../../assets/icons/broken_image_24dp_UNDEFINED_FILL0_wght400_GRAD0_opsz24.png';
 

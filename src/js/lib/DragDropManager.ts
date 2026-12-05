@@ -80,10 +80,6 @@ export class DragDropManager {
     return this.keyboard.cancelIfOriginGone();
   }
 
-  public getDragState(): DragState {
-    return this.dragState;
-  }
-
   /**
    * Sets up event listeners on the container for drag-and-drop events, including keyboard support.
    */

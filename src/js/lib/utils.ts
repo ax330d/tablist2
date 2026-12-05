@@ -1,3 +1,7 @@
+/**
+ * Small shared helpers: secure-URL test, hex colour conversion, line index numbering, time units.
+ * Not a place for new code; a function belongs in the module of its domain.
+ */
 import { logError } from './logging';
 
 /**

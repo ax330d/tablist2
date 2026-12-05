@@ -1,3 +1,9 @@
+/**
+ * Colour helpers and the table of Chrome's tab group colours.
+ * Does not touch the DOM.
+ */
+import { logError } from './logging';
+
 // Type definitions for color objects and maps
 interface RgbColor {
   r: number;
@@ -38,7 +44,7 @@ function hexToRgb(hex: string): RgbColor {
     b = parseInt(cleanHex.substring(4, 6), 16);
   } else {
     // Fallback for invalid hex, though not expected with COLOR_MAP
-    console.warn(`Invalid hex color input: ${hex}. Returning black.`);
+    logError('colors', `Invalid hex color input: ${hex}. Returning black.`);
     return { r: 0, g: 0, b: 0 };
   }
 

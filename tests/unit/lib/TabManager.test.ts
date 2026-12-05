@@ -173,7 +173,69 @@ describe('automatic discard of old tabs (discard_old_tabs)', () => {
     page.fake.vanish(1);
     await page.tabManager.renderTabs(tabs, page.groupManager);
     await flushPromises();
-    expect(logError).toHaveBeenCalled();
+    expect(logError).toHaveBeenCalledWith('TabManager', expect.stringContaining('auto-discard'), expect.any(Error));
     expect(page.container.querySelector('[data-tab-id="1"]')).not.toBeNull();
+  });
+});
+
+describe('keep_one_tablist closes the extra new tab pages of this window (finding 18: what the docs say)', () => {
+  const NEWTAB = 'chrome://newtab/';
+
+  async function render(tabs: Array<Partial<chrome.tabs.Tab> & { id: number }>, keep = true) {
+    getManifest.mockReturnValue(manifestWithNewTab());
+    const page = buildPage({ options: { keep_one_tablist: keep }, tabs: tabs.map((t, index) => ({ index, ...t })) });
+    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await flushPromises();
+    return page;
+  }
+  const closed = (page: Awaited<ReturnType<typeof render>>) =>
+    (page.fake.tabs.remove as jest.Mock).mock.calls.map((c) => c[0]);
+
+  it('closes all new tab pages but the last in the strip, and never an active one', async () => {
+    const page = await render([
+      { id: 1, url: NEWTAB },
+      { id: 2, url: NEWTAB, active: true },
+      { id: 3, url: NEWTAB },
+      { id: 4, url: 'https://example.com/' },
+    ]);
+    expect(closed(page)).toEqual([1]);
+  });
+
+  it('leaves other pages alone, and does nothing when the setting is off or there is one page', async () => {
+    expect(
+      closed(
+        await render([
+          { id: 1, url: 'https://a/' },
+          { id: 2, url: 'https://b/' },
+        ]),
+      ),
+    ).toEqual([]);
+    expect(
+      closed(
+        await render(
+          [
+            { id: 1, url: NEWTAB },
+            { id: 2, url: NEWTAB },
+          ],
+          false,
+        ),
+      ),
+    ).toEqual([]);
+    expect(closed(await render([{ id: 1, url: NEWTAB }]))).toEqual([]);
+  });
+
+  it('logs with the tab id when a close fails', async () => {
+    getManifest.mockReturnValue(manifestWithNewTab());
+    const page = buildPage({
+      options: { keep_one_tablist: true },
+      tabs: [
+        { id: 1, index: 0, url: NEWTAB },
+        { id: 2, index: 1, url: NEWTAB },
+      ],
+    });
+    (page.fake.tabs.remove as jest.Mock).mockRejectedValueOnce(new Error('boom'));
+    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await flushPromises();
+    expect(logError).toHaveBeenCalledWith('TabManager', expect.stringContaining('1'), expect.any(Error));
   });
 });

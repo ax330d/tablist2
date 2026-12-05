@@ -1,3 +1,7 @@
+/**
+ * The settings type `Options`, its defaults and the lists of keys (docs/design.md §3).
+ * Holds no logic; reading and checking stored values is in settings.ts.
+ */
 export type SelectedStyle = 'square_style' | 'round_style';
 export type ThemeSwitch = 'follow_os' | 'dark_mode' | 'light_mode';
 

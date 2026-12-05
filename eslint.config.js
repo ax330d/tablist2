@@ -50,8 +50,9 @@ module.exports = [
       // Catch empty block statements
       'no-empty': 'warn',
 
-      // Allow console (useful for debugging)
-      'no-console': 'off',
+      // No direct console calls in the shipped code: `logError` and `logInfo` (logging.ts) are the one place, so what
+      // is logged, and whether page data is, can be reviewed in one file.
+      'no-console': 'error',
 
       // Allow any type (sometimes necessary)
       '@typescript-eslint/no-explicit-any': 'off',
@@ -60,6 +61,11 @@ module.exports = [
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
     },
+  },
+  {
+    // logging.ts is the one module for the console; theme-preload.ts is a classic script that cannot import it.
+    files: ['tests/**/*.ts', 'src/js/lib/logging.ts', 'src/js/theme-preload.ts'],
+    rules: { 'no-console': 'off' },
   },
   {
     ignores: ['node_modules/**', 'dist/**', 'out/**', 'build/**', '**/*.js'],

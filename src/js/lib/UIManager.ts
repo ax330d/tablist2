@@ -1,3 +1,8 @@
+/**
+ * Page-level UI of the new tab page: theme and style from the settings, the theme buttons, the footer buttons and
+ * popups, scrolling and "go to the most recent tab".
+ * Does not render tab lines (see TabManager).
+ */
 import type { Options } from './constants';
 import { DEBUG, logError, logInfo } from './logging';
 import { showPopup } from './popup';
@@ -78,8 +83,10 @@ export class UIManager {
 
   /**
    * Tells whether a `storage.onChanged` event is only the echo of this page's own theme save (N10): the theme
-   * is applied already and nothing needs a re-render. A save that failed or changed nothing leaves no echo behind
-   * that could swallow a later change from another page.
+   * is applied already and nothing needs a re-render. The expected echo is used up by the first event of any kind:
+   * a save that failed or changed nothing (Chrome sends no event for it) is forgotten as soon as another event
+   * arrives, so it cannot swallow a later change from another page. An echo that arrives after some other event is
+   * treated as foreign: one more, harmless, re-render.
    * @param changes - The changed keys of a `sync` event.
    */
   public consumeOwnThemeEcho(changes: Record<string, chrome.storage.StorageChange>): boolean {
@@ -89,7 +96,7 @@ export class UIManager {
       keys.length === 1 &&
       keys[0] === 'theme_switch' &&
       changes['theme_switch']?.newValue === this.pendingThemeSave;
-    if (isEcho) this.pendingThemeSave = null;
+    this.pendingThemeSave = null;
     return isEcho;
   }
 

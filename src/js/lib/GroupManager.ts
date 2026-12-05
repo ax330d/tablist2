@@ -1,3 +1,8 @@
+/**
+ * Tab groups in the list: group containers and headers, folding, the fold state saved in `storage.session`, and
+ * putting tab lines into their group.
+ * Does not react to `chrome.tabGroups` events (see GroupEventHandlers) and does not place ungrouped lines (see TabPlacement).
+ */
 import { hexToRGBA, updateDomIndices } from './utils';
 import type { Options } from './constants';
 import { DEBUG, logError, logInfo } from './logging';

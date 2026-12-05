@@ -21,14 +21,29 @@ export function setThemeStyles(fromColor: string, toColor: string, radius: numbe
   root.setAttribute('color-mode', colorMode);
 }
 
+/**
+ * The settings key of a form element id (`show-full-url` becomes `show_full_url`).
+ * @param elementId - The id of the input.
+ * @returns The key, with underscores.
+ */
 export function convertIdToKey(elementId: string): string {
   return elementId.replace(/-/g, '_');
 }
 
+/**
+ * The element id of a settings key (the reverse of `convertIdToKey`).
+ * @param text - A settings key.
+ * @returns The text with hyphens.
+ */
 export function convertUnderscoresToHyphens(text: string): string {
   return text.replace(/_/g, '-');
 }
 
+/**
+ * Checks the radio button of a group whose value matches, and unchecks the others.
+ * @param radioName - The `name` of the radio group.
+ * @param value - The value to check.
+ */
 export function setRadioCheckedByValue(radioName: string, value: string): void {
   const radios = document.getElementsByName(radioName) as NodeListOf<HTMLInputElement>;
   for (const radio of radios) {
@@ -36,6 +51,12 @@ export function setRadioCheckedByValue(radioName: string, value: string): void {
   }
 }
 
+/**
+ * Shows a stored value in its input: `checked` for a checkbox, the number or text as the value otherwise.
+ * Logs an unknown id or input type and changes nothing.
+ * @param elementId - The id of the input.
+ * @param value - The setting's value.
+ */
 export function setChecked(elementId: string, value: any): void {
   const element = document.getElementById(elementId) as HTMLInputElement | null;
   if (!element) {
@@ -60,6 +81,10 @@ export function setChecked(elementId: string, value: any): void {
   }
 }
 
+/**
+ * Shows the current value of a range input next to the pointer while it is over the slider.
+ * @param elementId - The id of the range input; an unknown id is logged and ignored.
+ */
 export function createSliderTooltip(elementId: string): void {
   const slider = document.getElementById(elementId) as HTMLInputElement | null;
   if (!slider) {
@@ -84,6 +109,12 @@ export function createSliderTooltip(elementId: string): void {
   });
 }
 
+/**
+ * Reads the value of an options input as the setting's type; a missing element, an unknown input type or a number
+ * that is not finite gives the default and is logged where it is a fault.
+ * @param elementId - The id of the input (its settings key with hyphens).
+ * @returns The value, or the setting's default.
+ */
 export function getOptionValue<K extends keyof Options>(elementId: string): Options[K] {
   const key = convertIdToKey(elementId) as K;
   const elem = document.getElementById(elementId) as HTMLInputElement | null;

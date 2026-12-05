@@ -1,3 +1,7 @@
+/**
+ * The one place that writes to the console: `logError` and `logInfo` (`no-console` is on everywhere else).
+ * `DEBUG` is `false` in every commit.
+ */
 export const DEBUG = false;
 
 /** Logs an error to the console with a consistent prefix. */

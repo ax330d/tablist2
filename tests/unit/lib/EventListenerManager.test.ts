@@ -165,6 +165,31 @@ describe("N10: the echo of this page's own theme save", () => {
   });
 });
 
+describe('N10: a save that changed nothing leaves no echo waiting (finding 20)', () => {
+  it('a later foreign change to the same theme is applied, after a foreign change to another one', async () => {
+    const page = buildPage();
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<input type="radio" name="theme_switch" id="dark_mode" value="dark_mode" />',
+    );
+    page.uiManager.initializeToggleButton();
+    const radio = document.getElementById('dark_mode') as HTMLInputElement;
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change'));
+    await flushPromises(); // the stored theme was dark already: Chrome sends no event for this save
+
+    const themeEvent = (theme: string) =>
+      page.fake.emit.storageChanged.emit(
+        { theme_switch: { newValue: theme } } as Record<string, chrome.storage.StorageChange>,
+        'sync',
+      );
+    themeEvent('light_mode');
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+    themeEvent('dark_mode');
+    expect(page.debounceRender).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('the theme mirror in localStorage on the new tab page (finding 15, docs/design.md §3.2)', () => {
   beforeEach(() => localStorage.clear());
 

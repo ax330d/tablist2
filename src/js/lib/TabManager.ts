@@ -1,4 +1,8 @@
-// tabManager.ts
+/**
+ * Tab lines in the list: builds and updates a line from a tab, renders the whole list, and owns the bookkeeping of
+ * removed lines (count, most recently used tab).
+ * Does not decide where a created line goes (see TabPlacement) or react to events (see TabEventHandlers).
+ */
 import type { Options } from './constants';
 import { FaviconHandler } from './Favicons';
 import { GroupManager } from './GroupManager';
@@ -76,7 +80,9 @@ export class TabManager {
     const timestamp = Date.now();
     if (this.options.discard_old_tabs > 0 && !tab.discarded && tab.lastAccessed) {
       if (timestamp - days(this.options.discard_old_tabs) > tab.lastAccessed) {
-        chrome.tabs.discard(tab.id).catch((err) => logError(E_TYPE, err));
+        chrome.tabs
+          .discard(tab.id)
+          .catch((err) => logError(E_TYPE, `Failed to auto-discard the old tab ${tab.id}`, err));
         logInfo(E_TYPE, `Auto discarded old tab: ${tab.lastAccessed} - ${tab.url}`);
       }
     }
@@ -225,7 +231,9 @@ export class TabManager {
         // Remove all newtab instances except the last one
         newtabInstances.slice(0, -1).forEach((tab) => {
           if (tab.id && !tab.active) {
-            chrome.tabs.remove(tab.id).catch((err) => logError(E_TYPE, err));
+            chrome.tabs
+              .remove(tab.id)
+              .catch((err) => logError(E_TYPE, `Failed to close the extra TabList tab ${tab.id}`, err));
           }
         });
       }

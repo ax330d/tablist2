@@ -1,3 +1,8 @@
+/**
+ * Entry point of the new tab page: reads the settings and the saved fold state once, builds the managers, renders the
+ * tabs and re-renders when asked (debounced).
+ * Holds no tab, group or drag logic of its own (see lib/).
+ */
 import { TabManager } from './lib/TabManager';
 import { GroupManager, parseGroupStates } from './lib/GroupManager';
 import { DragDropManager } from './lib/DragDropManager';

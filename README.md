@@ -12,17 +12,17 @@ TabList is available on the Chrome Web Store: https://chromewebstore.google.com/
 
 1. **Install the extension** - Once installed, TabList automatically replaces your new tab page
 2. **Open a new tab** - You'll see all your open tabs organized in a clean list
-3. **Navigate with ease** - Click any tab to switch to it, or use keyboard shortcuts
-4. **Organize with groups** - Create and manage tab groups directly from the interface
+3. **Navigate with ease** - Click a tab's favicon to switch to it, or use keyboard shortcuts
+4. **Organize with groups** - Put selected tabs into groups, and move tabs between groups, directly from the interface
 5. **Customize your experience** - Access Options to personalize themes and behavior
 
 ## 🎯 Key Features
 
 ### **Complete Tab Overview**
-See all your open tabs in one place, no matter how many you have. Each tab shows its favicon, title, URL, and status indicators for pinned, audible, or incognito tabs.
+See all your open tabs in one place, no matter how many you have. Each tab shows its favicon, title, URL, and status indicators for insecure, pinned, muted, audible, or frozen tabs.
 
 ### **Tab Group Management**
-- Create, rename, and color-code tab groups
+- Create groups from selected tabs; groups show the name and color they have in Chrome (rename and recolor them in Chrome)
 - Collapse and expand groups to reduce clutter
 - Sync group states between your browser and TabList
 - Drag and drop tabs between groups effortlessly
@@ -51,7 +51,7 @@ Navigate entirely with your keyboard for maximum efficiency.
 | Action | Shortcut |
 |--------|----------|
 | Navigate between tabs | `Shift + ↑/↓` or `Tab` |
-| Switch to tab | `← then Enter` |
+| Switch to tab | `←` (focuses the favicon), then `Enter` (switches only; it does not select the tab) |
 | Open tab options | `→` |
 | Close tab | `x` |
 | Discard tab | `m` |
@@ -59,8 +59,8 @@ Navigate entirely with your keyboard for maximum efficiency.
 | Pin tab | `p` |
 | Mute tab | `a` |
 | Toggle group | `Enter` (on group header) |
-| Start drag mode | `d` (on a tab or a group header; `↑/↓` to move, `Enter` to drop, `Esc` to cancel; other shortcuts are off meanwhile) |
-| Multi-select mode | `s` to start, `s` again to finish and open the action dialog, `Esc` to cancel (or hold `Shift` and click) |
+| Start drag mode | `d` (on a tab or a group header; `↑/↓` to move, `Enter` to drop, `Esc` to cancel; these work wherever the focus is, except in a text field; other shortcuts are off meanwhile) |
+| Multi-select mode | `s` to start, `s` again to finish and open the action dialog, `Esc` to cancel (or hold `Shift` and click); `Esc` in an open popup or dialog only closes it and keeps the selection |
 | Change theme | `←/→` (on theme buttons) |
 
 Single-letter shortcuts work on a focused tab line, and not while you type in a field, with `Ctrl`, `Cmd` or `Alt` held, or during a keyboard drag. `←`/`→` with `Ctrl`, `Cmd` or `Alt` are left to the browser.
@@ -77,7 +77,7 @@ Single-letter shortcuts work on a focused tab line, and not while you type in a 
 
 ### Behavior Settings
 - **Hide TabList tabs** from the list to reduce clutter
-- **Keep one TabList** open to prevent tab multiplication
+- **Keep one TabList**: when this window has several tabs showing the new tab page (`chrome://newtab/`), all but the last of them in the tab strip are closed, except the tab you are on; other windows and pages with other addresses are never touched
 - **Sync group folding** between browser and TabList interface
 - **Display options** for URLs, titles, and tab information
 

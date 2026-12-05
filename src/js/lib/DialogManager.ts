@@ -1,3 +1,8 @@
+/**
+ * Selection mode (mouse with Shift, keyboard with `s`) and what follows it: the action dialog, moving the selected
+ * tabs and groups to a group or a window.
+ * Does not build the dialogs (see DialogPrompts) and does not move windows itself (see WindowMover).
+ */
 import { logError } from './logging';
 import { hasCommandModifier, isDragActive, isModalOpen, shortcutKey } from './shortcuts';
 import { DialogPrompts } from './DialogPrompts';

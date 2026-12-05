@@ -50,6 +50,17 @@ describe('closing a tab from its line', () => {
     expect(page.line.isConnected).toBe(false);
   });
 
+  it('logs both errors when the close fails and the tab cannot be read either', async () => {
+    const page = await setup();
+    (page.fake.tabs.remove as jest.Mock).mockRejectedValueOnce(new Error('close failed'));
+    (page.fake.tabs.get as jest.Mock).mockRejectedValueOnce(new Error('get failed'));
+    page.close();
+    await page.settle();
+    expect(page.line.isConnected).toBe(false);
+    const messages = (logError as jest.Mock).mock.calls.map((c) => (c[2] as Error).message);
+    expect(messages).toEqual(['close failed', 'get failed']);
+  });
+
   it('restores the line and logs when the close fails but the tab still exists', async () => {
     const page = await setup();
     (page.fake.tabs.remove as jest.Mock).mockRejectedValueOnce(new Error('Tabs cannot be edited right now.'));

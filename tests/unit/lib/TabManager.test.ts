@@ -2,6 +2,8 @@ import type { Options } from '../../../src/js/lib/constants';
 import { DEFAULT_OPTIONS } from '../../../src/js/lib/constants';
 import { TabManager } from '../../../src/js/lib/TabManager';
 // LINE_TEMPLATE is the real tab line template, so the tests fail when its class names and the code drift apart.
+import { buildPage } from '../../helpers/page';
+import { flushPromises } from '../../helpers/deferred';
 import LINE_TEMPLATE from '../../../src/html/newtab-template.html';
 
 jest.mock('../../../src/js/lib/logging', () => ({
@@ -84,5 +86,55 @@ describe('TabManager hides its own new tab page (hide_tablist)', () => {
     for (let id = 1; id <= 20; id++) await manager.createTabLine(makeTab(id, `https://example.com/${id}`));
 
     expect(getManifest).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TabManager.resetActiveTabId (N1)', () => {
+  const NEW_TAB = 'chrome://newtab/';
+
+  async function setup(tabs: Array<Partial<chrome.tabs.Tab> & { id: number }>) {
+    getManifest.mockReturnValue(manifestWithNewTab());
+    const page = buildPage({ tabs });
+    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    return page;
+  }
+
+  it('moves to the newest remaining tab when the most recent one is closed', async () => {
+    const page = await setup([
+      { id: 1, lastAccessed: 100 },
+      { id: 2, lastAccessed: 300 },
+      { id: 3, lastAccessed: 200 },
+    ]);
+    expect(page.tabManager.recentActiveTabId).toBe(2);
+
+    page.fake.vanish(2);
+    page.tabManager.resetActiveTabId(2);
+    await flushPromises();
+
+    expect(page.tabManager.recentActiveTabId).toBe(3);
+  });
+
+  it("skips the extension's own page, and leaves the id alone when another tab is closed", async () => {
+    const page = await setup([
+      { id: 1, lastAccessed: 100 },
+      { id: 2, lastAccessed: 300 },
+      { id: 3, lastAccessed: 400, url: NEW_TAB },
+    ]);
+    page.tabManager.resetActiveTabId(1);
+    await flushPromises();
+    expect(page.tabManager.recentActiveTabId).toBe(2);
+
+    page.fake.vanish(2);
+    page.tabManager.resetActiveTabId(2);
+    await flushPromises();
+    expect(page.tabManager.recentActiveTabId).toBe(1);
+  });
+
+  it('ends at 0 when no other tab is left', async () => {
+    const page = await setup([{ id: 1, lastAccessed: 100 }]);
+    page.fake.vanish(1);
+    page.tabManager.resetActiveTabId(1);
+    await flushPromises();
+    expect(page.tabManager.recentActiveTabId).toBe(0);
   });
 });

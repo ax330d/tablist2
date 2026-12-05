@@ -1,4 +1,5 @@
 import { DialogManager } from '../../../src/js/lib/DialogManager';
+import DIALOG_TEMPLATES from '../../../src/html/dialog-templates.html';
 import type { DialogPrompts } from '../../../src/js/lib/DialogPrompts';
 
 jest.mock('../../../src/js/lib/logging', () => ({
@@ -49,5 +50,27 @@ describe('DialogManager moves the selected tabs into a group', () => {
 
     expect(group).not.toHaveBeenCalled();
     expect(groupNameDialog).not.toHaveBeenCalled();
+  });
+});
+
+describe('DialogManager keeps its state when a dialog step fails (N6)', () => {
+  it('resets inDialog when the action dialog fails', async () => {
+    const { internals } = setup();
+    internals.selectionState.selectedTabIds = new Set(['4']);
+    jest.spyOn(internals.prompts, 'showActionDialog').mockRejectedValue(new Error('dialog failed'));
+
+    await expect(internals.endSelection()).rejects.toThrow('dialog failed');
+
+    expect((internals as unknown as { selectionState: { inDialog: boolean } }).selectionState.inDialog).toBe(false);
+  });
+
+  it('removes the group dialog it created when the window lookup fails, and answers "no group"', async () => {
+    const { internals } = setup();
+    document.body.innerHTML = DIALOG_TEMPLATES;
+    chrome.windows = { getCurrent: jest.fn().mockRejectedValue(new Error('No window with id: 1.')) } as never;
+
+    await expect(internals.prompts.showGroupNameDialog()).resolves.toBeNull();
+
+    expect(document.querySelector('dialog')).toBeNull();
   });
 });

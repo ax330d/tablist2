@@ -426,7 +426,7 @@ dialog p {
   font-weight: 200;
 }
 
-dialog input[type='text'] {
+dialog .dialog-name-input {
   padding: 8px;
   border: none;
   border-radius: var(--inputs-border-radius);

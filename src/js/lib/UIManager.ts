@@ -25,11 +25,11 @@ export class UIManager {
   private options: Options;
   private container: HTMLElement | null = null;
   private tabManager: TabManager | null = null;
-  public localChange = false;
+  /** The theme this page has just saved, until the matching `storage.onChanged` echo arrives (or the save fails). */
+  private pendingThemeSave: string | null = null;
 
   constructor(options: Options) {
     this.options = options;
-    this.localChange = false;
 
     // Re-apply styles whenever theme_switch changes in sync storage :contentReference[oaicite:5]{index=5}
     chrome.storage.onChanged.addListener((changes, area) => {
@@ -74,15 +74,33 @@ export class UIManager {
     document.body.classList.remove('preload');
   }
 
+  /**
+   * Tells whether a `storage.onChanged` event is only the echo of this page's own theme save (N10): the theme
+   * is applied already and nothing needs a re-render. A save that failed or changed nothing leaves no echo behind
+   * that could swallow a later change from another page.
+   * @param changes - The changed keys of a `sync` event.
+   */
+  public consumeOwnThemeEcho(changes: Record<string, chrome.storage.StorageChange>): boolean {
+    const keys = Object.keys(changes);
+    const isEcho =
+      this.pendingThemeSave !== null &&
+      keys.length === 1 &&
+      keys[0] === 'theme_switch' &&
+      changes['theme_switch']?.newValue === this.pendingThemeSave;
+    if (isEcho) this.pendingThemeSave = null;
+    return isEcho;
+  }
+
   public initializeToggleButton(): void {
     document.querySelectorAll<HTMLInputElement>('input[name="theme_switch"]').forEach((radio) =>
       radio.addEventListener('change', () => {
         if (!radio.checked) return;
         // the onChanged handler will pick this up and re-apply styles/UI
-        chrome.storage.sync
-          .set({ theme_switch: radio.value })
-          .catch((err) => logError(E_TYPE, 'Failed to save the theme', err));
-        this.localChange = true;
+        this.pendingThemeSave = radio.value;
+        chrome.storage.sync.set({ theme_switch: radio.value }).catch((err) => {
+          this.pendingThemeSave = null;
+          logError(E_TYPE, 'Failed to save the theme', err);
+        });
         localStorage.setItem('theme_switch', radio.value);
       }),
     );
@@ -242,37 +260,41 @@ export class UIManager {
    */
   private checkIntegrity(): void {
     if (!this.container || !this.tabManager) throw new Error('Container or TabManager not set');
-    chrome.tabs.query({ currentWindow: true }, (tabs) => {
-      const errors: string[] = [];
-      const domElements = Array.from(this.container!.querySelectorAll('.data-container')) as HTMLElement[];
+    // https://developer.chrome.com/docs/extensions/reference/api/tabs#method-query
+    chrome.tabs
+      .query({ currentWindow: true })
+      .then((tabs) => {
+        const errors: string[] = [];
+        const domElements = Array.from(this.container!.querySelectorAll('.data-container')) as HTMLElement[];
 
-      tabs
-        .sort((a, b) => a.index - b.index)
-        .forEach((tab, i) => {
-          const tabElement = domElements.find((el) => el.dataset['tabId'] === String(tab.id));
-          const domTabIndex = tabElement?.dataset['tabIndex'];
-          if (parseInt(domTabIndex || '', 10) !== tab.index) {
-            errors.push(`Tab ${tab.id} has wrong DOM tabindex: ${domTabIndex} vs ${tab.index}`);
-          }
+        tabs
+          .sort((a, b) => a.index - b.index)
+          .forEach((tab, i) => {
+            const tabElement = domElements.find((el) => el.dataset['tabId'] === String(tab.id));
+            const domTabIndex = tabElement?.dataset['tabIndex'];
+            if (parseInt(domTabIndex || '', 10) !== tab.index) {
+              errors.push(`Tab ${tab.id} has wrong DOM tabindex: ${domTabIndex} vs ${tab.index}`);
+            }
 
-          if (!tabElement) {
-            errors.push(`Tab ${tab.id} not found in DOM. URL: ${tab.url}`);
-          } else if (domElements.indexOf(tabElement) !== i) {
-            errors.push(
-              `Tab ${tab.id} index mismatch: DOM index = ${domElements.indexOf(tabElement)}, expected = ${i}`,
-            );
-          }
-        });
+            if (!tabElement) {
+              errors.push(`Tab ${tab.id} not found in DOM. URL: ${tab.url}`);
+            } else if (domElements.indexOf(tabElement) !== i) {
+              errors.push(
+                `Tab ${tab.id} index mismatch: DOM index = ${domElements.indexOf(tabElement)}, expected = ${i}`,
+              );
+            }
+          });
 
-      const footerCheck = document.querySelector('#footer-check') as HTMLElement | null;
-      if (errors.length > 0) {
-        logError('[checkIntegrity]', 'Integrity check errors:', errors);
-        if (footerCheck) footerCheck.style.color = 'red';
-        alert('IC Error!');
-      } else {
-        logInfo('[checkIntegrity]', 'Integrity check passed.');
-        if (footerCheck) footerCheck.style.color = 'green';
-      }
-    });
+        const footerCheck = document.querySelector('#footer-check') as HTMLElement | null;
+        if (errors.length > 0) {
+          logError('[checkIntegrity]', 'Integrity check errors:', errors);
+          if (footerCheck) footerCheck.style.color = 'red';
+          alert('IC Error!');
+        } else {
+          logInfo('[checkIntegrity]', 'Integrity check passed.');
+          if (footerCheck) footerCheck.style.color = 'green';
+        }
+      })
+      .catch((err: unknown) => logError('[checkIntegrity]', 'Failed to read the tabs:', err));
   }
 }

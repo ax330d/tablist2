@@ -14,6 +14,9 @@ const E_TYPE = 'TabEventHandlers';
 
 /** Reacts to `chrome.tabs` events by updating the tab list. */
 export class TabEventHandlers {
+  /** Tabs whose line is being built, so a second `onCreated` for the same tab is ignored. */
+  private creating = new Set<number>();
+
   /**
    * @param {HTMLElement} tabContainer - Holds reference to the tab container element.
    * @param {TabManager} tabManager - Manages tab-related operations and DOM updates.
@@ -67,24 +70,78 @@ export class TabEventHandlers {
 
   /**
    * Handles the creation of a new tab.
+   * Events for the tab that arrive while its line is being built find no line and are dropped, so afterwards the
+   * tab is read again (N4, N4b); a tab that already has a line, from the first render or an earlier `onCreated`, gets
+   * no second one (N4c).
    * @param {chrome.tabs.Tab} tab - The newly created tab.
    * @returns {Promise<void>} Resolves when the tab is inserted into the DOM.
    */
   public async handleTabCreated(tab: chrome.tabs.Tab): Promise<void> {
     const win = await chrome.windows.getCurrent();
     if (tab.windowId !== win.id) return;
+    if (tab.id === undefined || this.creating.has(tab.id) || this.hasLine(tab.id)) return;
 
     if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onCreated');
 
-    const newTabLine = await this.tabManager.createTabLine(tab);
-    if (!newTabLine) return;
+    this.creating.add(tab.id);
+    try {
+      const newTabLine = await this.tabManager.createTabLine(tab);
+      if (!newTabLine) return;
+      if (this.hasLine(tab.id)) {
+        // A full render showed the tab while this line was being built.
+        this.tabManager.tabCount--;
+        return;
+      }
 
-    if (tab.groupId !== undefined && tab.groupId !== -1) {
-      this.groupManager.appendToGroup(tab, newTabLine, this.tabContainer);
-    } else {
-      await this.placement.insertTabInOrderNew(newTabLine, tab, this.tabContainer);
+      if (tab.groupId !== undefined && tab.groupId !== -1) {
+        this.groupManager.appendToGroup(tab, newTabLine, this.tabContainer);
+      } else {
+        await this.placement.insertTabInOrderNew(newTabLine, tab, this.tabContainer);
+      }
+      updateDomIndices(this.tabContainer);
+    } finally {
+      this.creating.delete(tab.id);
     }
+    await this.syncCreatedLine(tab);
+  }
 
+  /** Whether a line for the tab is in the list. */
+  private hasLine(tabId: number): boolean {
+    return this.tabContainer.querySelector(`[data-tab-id="${tabId}"]`) !== null;
+  }
+
+  /**
+   * Brings a line that was just built up to date with its tab: updates and removals that arrived while the line
+   * was being built found no line. A tab that cannot be read is treated as gone.
+   */
+  private async syncCreatedLine(created: chrome.tabs.Tab): Promise<void> {
+    const tabId = created.id as number;
+    const tabLine = this.tabContainer.querySelector<HTMLElement>(`[data-tab-id="${tabId}"]`);
+    if (!tabLine) return;
+    let fresh: chrome.tabs.Tab;
+    try {
+      fresh = await chrome.tabs.get(tabId);
+    } catch (err) {
+      logError(E_TYPE, `Tab ${tabId} is gone, removing its line`, err);
+      this.removeLine(tabId);
+      return;
+    }
+    await this.tabManager.updateTabContent(tabLine, fresh);
+    if (fresh.groupId !== created.groupId) {
+      if (fresh.groupId === -1) this.placement.handleUngroup(tabLine, fresh);
+      else this.placement.handleGroupChange(tabLine, fresh);
+      updateDomIndices(this.tabContainer);
+    }
+  }
+
+  /** Removes the line of a tab, if there is one. */
+  private removeLine(tabId: number): void {
+    const tabLine = this.tabContainer.querySelector(`[data-tab-id="${tabId}"]`);
+    if (tabLine) {
+      this.tabManager.tabCount--;
+      this.tabManager.resetActiveTabId(tabId);
+      tabLine.remove();
+    }
     updateDomIndices(this.tabContainer);
   }
 
@@ -100,14 +157,7 @@ export class TabEventHandlers {
 
     if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onRemoved', tabId);
 
-    const tabLine = document.querySelector(`[data-tab-id="${tabId}"]`) as HTMLElement | null;
-    if (tabLine) {
-      this.tabManager.tabCount--;
-      this.tabManager.resetActiveTabId(tabId);
-      tabLine.remove();
-    }
-
-    updateDomIndices(this.tabContainer);
+    this.removeLine(tabId);
   }
 
   /**

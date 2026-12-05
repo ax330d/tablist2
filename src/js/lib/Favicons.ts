@@ -202,8 +202,8 @@ export class FaviconHandler {
     // Validate and normalize URL
     let pageUrl: string;
     try {
-      // Add protocol if missing
-      if (!/^https?:\/\//i.test(urlStr)) {
+      // Add https:// only when there is no scheme: chrome://, file:// and other schemes stay as they are.
+      if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(urlStr)) {
         pageUrl = `https://${urlStr}`;
       } else {
         pageUrl = urlStr;

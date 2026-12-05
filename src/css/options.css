@@ -68,7 +68,7 @@ input[type='number'] {
 }
 
 input[type='number'],
-input[type='text'] {
+.hex-input {
   border-radius: 5px;
   transition:
     border-color 0.2s ease,

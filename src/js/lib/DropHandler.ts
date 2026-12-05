@@ -82,8 +82,11 @@ export class DropHandler {
     const newIndex = firstTab ? tabNodes.indexOf(firstTab) : -1;
 
     if (!isNaN(groupId) && newIndex !== -1) {
-      chrome.tabGroups.move(groupId, { index: newIndex }, () => {
-        if (chrome.runtime.lastError) logError(E_TYPE, `Failed to move group ${groupId}:`, chrome.runtime.lastError);
+      // https://developer.chrome.com/docs/extensions/reference/api/tabGroups#method-move
+      chrome.tabGroups.move(groupId, { index: newIndex }).catch((err: unknown) => {
+        logError(E_TYPE, `Failed to move group ${groupId}:`, err);
+        // The tabs will not move, so no onMoved events will arrive to clear them.
+        this.dragState.tabIdsInMove = [];
       });
       if (DEBUG) logInfo(E_TYPE, 'Moved group:', `${groupId}, to index: ${newIndex}`);
     }
@@ -102,14 +105,15 @@ export class DropHandler {
     const newIndex = tabNodes.indexOf(element);
 
     this.suppressOnMoved = true;
-    chrome.tabs.move(tabId, { index: newIndex }, (movedTab) => {
-      if (chrome.runtime.lastError) {
-        logError(E_TYPE, 'Error moving tab:', chrome.runtime.lastError);
-        return;
-      }
-      if (movedTab) this.updateTabGroup(tabId, targetContainer, movedTab.groupId);
-      setTimeout(() => (this.suppressOnMoved = false), 500);
-    });
+    // https://developer.chrome.com/docs/extensions/reference/api/tabs#method-move
+    chrome.tabs
+      .move(tabId, { index: newIndex })
+      .then((movedTab) => {
+        if (movedTab) this.updateTabGroup(tabId, targetContainer, movedTab.groupId);
+      })
+      .catch((err: unknown) => logError(E_TYPE, 'Error moving tab:', err))
+      // N2: whether the move worked or not, onMoved is only ignored for 500 ms.
+      .finally(() => setTimeout(() => (this.suppressOnMoved = false), 500));
     if (DEBUG) logInfo(E_TYPE, 'Moved tab:', `${tabId} to index: ${newIndex}`);
   }
 

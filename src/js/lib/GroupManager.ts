@@ -228,15 +228,17 @@ export class GroupManager {
       if (e.key === 'Enter') groupHeader.click();
     });
 
-    chrome.tabGroups.get(tabGroupId, (group) => {
-      if (group) {
+    // https://developer.chrome.com/docs/extensions/reference/api/tabGroups#method-get
+    chrome.tabGroups
+      .get(tabGroupId)
+      .then((group) => {
         this.updateInfo(group, groupContainer);
         if (this.groupStates[group.id] === undefined) {
           this.groupStates[group.id] = group.collapsed;
         }
-        this.firstToggleGroupCollapse(groupContainer, group.id);
-      }
-    });
+        return this.firstToggleGroupCollapse(groupContainer, group.id);
+      })
+      .catch((err: unknown) => logError(E_TYPE, `Failed to read group ${tabGroupId}:`, err));
   }
 
   public updateInfo(group: chrome.tabGroups.TabGroup, groupContainer: HTMLDivElement) {
@@ -259,7 +261,7 @@ export class GroupManager {
       logError(E_TYPE, 'Group content not found');
       return;
     }
-    if (group.title) groupHeaderTitle.textContent = group.title || `Group ${group.id}`;
+    groupHeaderTitle.textContent = group.title || `Group ${group.id}`;
     const initColor = hexToRGBA(baseColor, 0.4);
     groupHeader.style.backgroundColor = initColor;
     //groupContent.style.backgroundColor = hexToRGBA(baseColor, 0.4);
@@ -329,11 +331,11 @@ export class GroupManager {
    * @param groupId - The ID of the group.
    * @private
    */
-  private firstToggleGroupCollapse(groupContainer: HTMLElement, groupId: number): void {
+  private async firstToggleGroupCollapse(groupContainer: HTMLElement, groupId: number): Promise<void> {
     if (this.options.sync_group_folding) {
-      chrome.tabGroups.get(groupId, (tabGroup) => {
-        tabGroup.collapsed ? this.collapseGroup(groupContainer, groupId) : this.expandGroup(groupContainer, groupId);
-      });
+      // A group closed since the first lookup rejects; the caller logs it.
+      const tabGroup = await chrome.tabGroups.get(groupId);
+      tabGroup.collapsed ? this.collapseGroup(groupContainer, groupId) : this.expandGroup(groupContainer, groupId);
     } else {
       this.groupStates[groupId]
         ? this.collapseGroup(groupContainer, groupId)

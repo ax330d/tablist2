@@ -39,4 +39,17 @@ describe('FaviconHandler.faviconURL', () => {
     expect(url.pathname).toBe('/_favicon/');
     expect(url.searchParams.get('pageUrl')).toBe('https://example.com/a');
   });
+
+  it.each(['chrome://extensions/', 'chrome-extension://abc/page.html', 'file:///tmp/a.html', 'ftp://host/a'])(
+    'keeps the scheme of %s (A6)',
+    async (page) => {
+      const url = new URL(await new FaviconHandler().faviconURL(page));
+      expect(url.searchParams.get('pageUrl')).toBe(page);
+    },
+  );
+
+  it('adds https:// to an address without a scheme', async () => {
+    const url = new URL(await new FaviconHandler().faviconURL('example.com/a'));
+    expect(url.searchParams.get('pageUrl')).toBe('https://example.com/a');
+  });
 });

@@ -100,3 +100,66 @@ describe('UIManager theme change', () => {
     expect(page.options.theme_switch).toBe(DEFAULT_OPTIONS.theme_switch);
   });
 });
+
+describe("N10: the echo of this page's own theme save", () => {
+  function pageWithThemeRadio() {
+    const page = buildPage();
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<input type="radio" name="theme_switch" id="dark_mode" value="dark_mode" />',
+    );
+    page.uiManager.initializeToggleButton();
+    const radio = document.getElementById('dark_mode') as HTMLInputElement;
+    const choose = () => {
+      radio.checked = true;
+      radio.dispatchEvent(new Event('change'));
+    };
+    const foreign = () =>
+      page.fake.emit.storageChanged.emit(
+        { show_full_url: { newValue: true } } as Record<string, chrome.storage.StorageChange>,
+        'sync',
+      );
+    return { page, choose, foreign };
+  }
+
+  it('does not re-render for its own theme save, and only once', async () => {
+    const { page, choose } = pageWithThemeRadio();
+    choose();
+    await flushPromises();
+    const echo = { theme_switch: { newValue: 'dark_mode' } } as Record<string, chrome.storage.StorageChange>;
+    page.fake.emit.storageChanged.emit(echo, 'sync');
+    expect(page.debounceRender).not.toHaveBeenCalled();
+    page.fake.emit.storageChanged.emit(echo, 'sync');
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('still applies a change from another page when the save failed', async () => {
+    const { page, choose, foreign } = pageWithThemeRadio();
+    (chrome.storage.sync.set as jest.Mock).mockRejectedValueOnce(new Error('quota'));
+    choose();
+    await flushPromises();
+    foreign();
+    expect(page.options.show_full_url).toBe(true);
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies a theme change from another page after the save failed', async () => {
+    const { page, choose } = pageWithThemeRadio();
+    (chrome.storage.sync.set as jest.Mock).mockRejectedValueOnce(new Error('quota'));
+    choose();
+    await flushPromises();
+    page.fake.emit.storageChanged.emit(
+      { theme_switch: { newValue: 'dark_mode' } } as Record<string, chrome.storage.StorageChange>,
+      'sync',
+    );
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('still applies a change from another page when the save changed nothing (no echo)', async () => {
+    const { page, choose, foreign } = pageWithThemeRadio();
+    choose();
+    await flushPromises();
+    foreign();
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+});

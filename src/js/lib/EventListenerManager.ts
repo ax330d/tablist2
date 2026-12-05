@@ -136,11 +136,7 @@ export class EventListenerManager {
     if (DEBUG) logInfo(E_TYPE, 'chrome.storage.onChanged');
 
     if (areaName === 'sync') {
-      const localChange = this.uiManager.localChange;
-      if (localChange) {
-        this.uiManager.localChange = false;
-        return;
-      }
+      if (this.uiManager.consumeOwnThemeEcho(changes)) return;
 
       const { applied, unknown } = applyOptionChanges(this.options, changes);
       unknown.forEach((key) => logError(E_TYPE, `Such option does not exist: ${key}!`));

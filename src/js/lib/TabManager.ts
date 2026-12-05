@@ -30,6 +30,8 @@ export class TabManager {
   private container: HTMLElement;
   private options: Options;
   public tabCount: number = 0;
+  /** Number of the latest `renderTabs` call; an older call that finishes later gives up (N5). */
+  private renderGeneration = 0;
   public recentActiveTabId: number;
   private recentActiveTime: number;
   /** The manifest never changes while the page is open, so the URL is worked out once. */
@@ -149,7 +151,7 @@ export class TabManager {
     if (pinIcon) {
       const spanIcon = tabLine.querySelector('.options-container-pin') as HTMLElement | null;
       if (spanIcon) {
-        tab.pinned ? (spanIcon.innerText = 'keep_off') : (spanIcon.innerText = 'keep');
+        tab.pinned ? (spanIcon.textContent = 'keep_off') : (spanIcon.textContent = 'keep');
       }
       pinIcon.style.display = tab.pinned ? 'initial' : 'none';
     }
@@ -158,7 +160,7 @@ export class TabManager {
     if (muteIcon) {
       const spanIcon = tabLine.querySelector('.options-container-mute') as HTMLElement | null;
       if (spanIcon) {
-        tab.mutedInfo?.muted ? (spanIcon.innerText = 'music_note') : (spanIcon.innerText = 'music_off');
+        tab.mutedInfo?.muted ? (spanIcon.textContent = 'music_note') : (spanIcon.textContent = 'music_off');
       }
       muteIcon.style.display = tab.mutedInfo?.muted ? 'initial' : 'none';
     }
@@ -197,10 +199,7 @@ export class TabManager {
    * @param groupManager - The GroupManager instance for handling tab groups.
    */
   public async renderTabs(tabs: chrome.tabs.Tab[], groupManager: GroupManager): Promise<void> {
-    this.container.innerHTML = '';
-    this.tabCount = 0;
-    groupManager.resetGroupContainers();
-
+    const generation = ++this.renderGeneration;
     const fragment = document.createDocumentFragment();
     const sortedTabs = tabs.sort((a, b) => a.index - b.index);
     // Find all newtab instances
@@ -222,6 +221,15 @@ export class TabManager {
     });
 
     const tabLines = await Promise.all(tabLinePromises);
+    // N5: a newer render has started while the lines were built; it will fill the list, this one must not.
+    if (generation !== this.renderGeneration) {
+      this.tabCount -= tabLines.filter(Boolean).length; // createTabLine counted these lines
+      return;
+    }
+    this.container.innerHTML = '';
+    groupManager.resetGroupContainers();
+    // createTabLine counted every line, also those of a render that gave up: count again from the result.
+    this.tabCount = tabLines.filter(Boolean).length;
 
     tabLines.forEach((tabLine, index) => {
       const tab = sortedTabs[index];
@@ -272,8 +280,8 @@ export class TabManager {
 
   /**
    * Adds the favicon's click and Enter handlers once, on the container, for every favicon now and later (`click` and
-   * `keydown` bubble). The favicon switches to its tab. `stopImmediatePropagation` keeps the selection handler, which
-   * is added to the container later, from also treating a Shift+click on a favicon as a selection.
+   * `keydown` bubble). The favicon switches to its tab. The selection handler (DialogManager) skips clicks on a
+   * favicon by the same selector, so a Shift+click there is not also a selection.
    */
   private setupFaviconActions(): void {
     const faviconOf = (e: Event): Element | null =>
@@ -287,8 +295,9 @@ export class TabManager {
     };
 
     this.container.addEventListener('click', (e: MouseEvent) => {
+      // DialogManager's selection click ignores favicon clicks by the same selector, so a Shift+click here only
+      // switches the tab; no dependence on the order in which the listeners were added.
       if (!faviconOf(e)) return;
-      e.stopImmediatePropagation();
       activate(e);
     });
 
@@ -296,7 +305,6 @@ export class TabManager {
       const favicon = faviconOf(e);
       if (!favicon) return;
       if (isPlainEnter(e)) {
-        e.stopImmediatePropagation();
         activate(e);
       }
       if (e.key === 'Tab') {
@@ -305,25 +313,26 @@ export class TabManager {
     });
   }
 
-  public resetActiveTabId(removedTabId: number) {
-    const tabLine = document.querySelector(`[data-tab-id="${removedTabId}"]`) as HTMLElement | null;
-    if (tabLine) {
-      this.recentActiveTabId = 0;
-      if (this.recentActiveTabId === removedTabId) {
-        chrome.tabs
-          .query({ currentWindow: true })
-          .then((tabs) => {
-            tabs
-              .sort((a, b) => a.index - b.index)
-              .forEach((tab) => {
-                if (tab.lastAccessed && tab.lastAccessed > this.recentActiveTime) {
-                  this.recentActiveTime = tab.lastAccessed;
-                }
-              });
-          })
-          .catch((err) => logError(E_TYPE, 'Failed to query the tabs of the current window', err));
-      }
-    }
+  /**
+   * Called when a tab line is removed: if it was the most recently used tab, finds the newest of the others
+   * (not this page itself), so "scroll to the active tab" keeps working.
+   * @param removedTabId - The id of the closed tab.
+   */
+  public resetActiveTabId(removedTabId: number): void {
+    if (this.recentActiveTabId !== removedTabId) return;
+    this.recentActiveTabId = 0;
+    this.recentActiveTime = 0;
+    chrome.tabs
+      .query({ currentWindow: true })
+      .then((tabs) => {
+        for (const tab of tabs) {
+          if (tab.id === undefined || tab.id === removedTabId || !tab.lastAccessed) continue;
+          if (this.isOwnUrl(tab.url || '') || tab.lastAccessed <= this.recentActiveTime) continue;
+          this.recentActiveTime = tab.lastAccessed;
+          this.recentActiveTabId = tab.id;
+        }
+      })
+      .catch((err) => logError(E_TYPE, 'Failed to query the tabs of the current window', err));
   }
 
   /**

@@ -222,7 +222,7 @@ class OptionsManager {
         });
       });
 
-    document.querySelectorAll<HTMLInputElement>("input[type='text']").forEach((input) => {
+    document.querySelectorAll<HTMLInputElement>('.hex-input').forEach((input) => {
       input.addEventListener('input', () => {
         if (input.id.endsWith('-hex')) {
           const colorId = input.id.substring(0, input.id.length - 4);

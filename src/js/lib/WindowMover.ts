@@ -21,53 +21,16 @@ export class WindowMover {
 
   /**
    * Moves selected tabs and/or groups to a new window.
+   * https://developer.chrome.com/docs/extensions/reference/api/windows#method-create
    */
   public async moveToNewWindow(): Promise<void> {
     try {
-      // Create new window first
-      const newWindow = await new Promise<chrome.windows.Window>((resolve, reject) => {
-        chrome.windows.create({}, (window) => {
-          if (chrome.runtime.lastError || !window) {
-            reject(chrome.runtime.lastError || new Error('Failed to create window'));
-          } else {
-            resolve(window);
-          }
-        });
-      });
-
-      if (!newWindow.id) {
-        throw new Error('Failed to get new window ID');
+      const newWindow = await chrome.windows.create({});
+      // windows.create can resolve with undefined when the window could not be created.
+      if (!newWindow?.id) {
+        throw new Error('Failed to create window');
       }
-
-      // Move selected groups
-      for (const groupIdStr of this.selectionState.selectedGroupIds) {
-        const groupId = parseInt(groupIdStr, 10);
-        if (!isNaN(groupId)) {
-          await new Promise<void>((resolve, reject) => {
-            chrome.tabGroups.move(groupId, { windowId: newWindow.id!, index: -1 }, () => {
-              if (chrome.runtime.lastError) {
-                reject(chrome.runtime.lastError);
-              } else {
-                resolve();
-              }
-            });
-          });
-        }
-      }
-
-      // Move selected individual tabs
-      if (this.selectionState.selectedTabIds.size > 0) {
-        const tabIds = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10));
-        await new Promise<void>((resolve, reject) => {
-          chrome.tabs.move(tabIds, { windowId: newWindow.id!, index: -1 }, () => {
-            if (chrome.runtime.lastError) {
-              reject(chrome.runtime.lastError);
-            } else {
-              resolve();
-            }
-          });
-        });
-      }
+      await this.moveSelectionTo(newWindow.id);
     } catch (error) {
       logError(E_TYPE, 'Failed to move tabs/groups to a new window:', error);
       alert('Failed to move tabs/groups to a new window. Please try again.');
@@ -84,38 +47,29 @@ export class WindowMover {
     }
 
     try {
-      // Move selected groups
-      for (const groupIdStr of this.selectionState.selectedGroupIds) {
-        const groupId = parseInt(groupIdStr, 10);
-        if (!isNaN(groupId)) {
-          await new Promise<void>((resolve, reject) => {
-            chrome.tabGroups.move(groupId, { windowId: targetWindowId, index: -1 }, () => {
-              if (chrome.runtime.lastError) {
-                reject(chrome.runtime.lastError);
-              } else {
-                resolve();
-              }
-            });
-          });
-        }
-      }
-
-      // Move selected individual tabs
-      if (this.selectionState.selectedTabIds.size > 0) {
-        const tabIds = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10));
-        await new Promise<void>((resolve, reject) => {
-          chrome.tabs.move(tabIds, { windowId: targetWindowId, index: -1 }, () => {
-            if (chrome.runtime.lastError) {
-              reject(chrome.runtime.lastError);
-            } else {
-              resolve();
-            }
-          });
-        });
-      }
+      await this.moveSelectionTo(targetWindowId);
     } catch (error) {
       logError(E_TYPE, 'Failed to move tabs/groups to the other window:', error);
       alert('Failed to move tabs/groups to the other window. Please try again.');
+    }
+  }
+
+  /**
+   * Moves the selected groups, one after the other (a later move may depend on an earlier one), then the tabs.
+   * Rejects when a group or tab is already gone; the caller reports it.
+   * https://developer.chrome.com/docs/extensions/reference/api/tabGroups#method-move
+   * https://developer.chrome.com/docs/extensions/reference/api/tabs#method-move
+   */
+  private async moveSelectionTo(windowId: number): Promise<void> {
+    for (const groupIdStr of this.selectionState.selectedGroupIds) {
+      const groupId = parseInt(groupIdStr, 10);
+      if (!isNaN(groupId)) {
+        await chrome.tabGroups.move(groupId, { windowId, index: -1 });
+      }
+    }
+    if (this.selectionState.selectedTabIds.size > 0) {
+      const tabIds = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10));
+      await chrome.tabs.move(tabIds, { windowId, index: -1 });
     }
   }
 }

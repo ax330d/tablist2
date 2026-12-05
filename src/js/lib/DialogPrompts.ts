@@ -1,6 +1,7 @@
 /**
  * The dialogs of the new tab page (choose an action, name a group, pick a group, pick a window).
  * Each returns the user's answer as a promise. Does not know which tabs are selected (see DialogManager).
+ * The markup is in src/html/dialog-templates.html; page text (tab titles, group names) is only set with textContent.
  */
 import { COLOR_MAP } from './colors';
 import { logError } from './logging';
@@ -8,74 +9,122 @@ import { hexToRGBA } from './utils';
 
 const E_TYPE = 'DialogPrompts';
 
+/** One button of the action dialog. */
+interface ActionChoice {
+  value: string;
+  icon: string;
+  title: string;
+  label: string;
+}
+
+const MOVE_TO_OTHER_WINDOW: ActionChoice = {
+  value: 'window',
+  icon: 'open_in_browser',
+  title: 'Move to other window',
+  label: 'Move to other window',
+};
+const MOVE_TO_NEW_WINDOW: ActionChoice = {
+  value: 'new-window',
+  icon: 'open_in_new',
+  title: 'Move to new window',
+  label: 'Move to new window',
+};
+
+/** Offered when groups are selected (with or without tabs). */
+const GROUP_ACTIONS: readonly ActionChoice[] = [
+  { ...MOVE_TO_OTHER_WINDOW, icon: 'window' },
+  { ...MOVE_TO_NEW_WINDOW, icon: 'window' },
+];
+
+/** Offered when only tabs are selected. */
+const TAB_ACTIONS: readonly ActionChoice[] = [
+  { value: 'create', icon: 'create_new_folder', title: 'Create group', label: 'Move to new group' },
+  { value: 'move', icon: 'group_add', title: 'Move to existing group', label: 'Move to existing group' },
+  MOVE_TO_OTHER_WINDOW,
+  MOVE_TO_NEW_WINDOW,
+];
+
+/** Clones the content of a `<template>` of newtab.html; throws when the page lacks it (a packaging error). */
+function cloneTemplate(id: string): DocumentFragment {
+  const template = document.getElementById(id);
+  if (!(template instanceof HTMLTemplateElement)) throw new Error(`Template ${id} is missing`);
+  return template.content.cloneNode(true) as DocumentFragment;
+}
+
+/** Clones a dialog template, adds the dialog to the page and returns it. */
+function openDialogElement(templateId: string): HTMLDialogElement {
+  const dialog = cloneTemplate(templateId).querySelector('dialog') as HTMLDialogElement;
+  document.body.appendChild(dialog);
+  return dialog;
+}
+
+/** Escape closes the dialog as "cancel" (the browser's own Escape would leave the return value empty). */
+function cancelOnEscape(dialog: HTMLDialogElement): void {
+  dialog.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      dialog.close('cancel');
+    }
+  });
+}
+
+/** What the user did in a dialog that has closed. */
+interface DialogAnswer {
+  /** Value of the button pressed; '' when the dialog was closed without one. */
+  returnValue: string;
+  /** Value of the checked radio button, '' when none. */
+  checked: string;
+  /** Text in the name field, '' when there is none. */
+  typed: string;
+}
+
+/** Resolves with the answer when the dialog closes, and removes the dialog from the page. */
+function whenClosed(dialog: HTMLDialogElement): Promise<DialogAnswer> {
+  return new Promise((resolve) => {
+    dialog.addEventListener(
+      'close',
+      () => {
+        const answer = {
+          returnValue: dialog.returnValue,
+          checked: dialog.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.value ?? '',
+          typed: dialog.querySelector<HTMLInputElement>('.dialog-name-input')?.value ?? '',
+        };
+        dialog.remove();
+        resolve(answer);
+      },
+      { once: true },
+    );
+  });
+}
+
 /** Shows the dialogs and returns the choices. */
 export class DialogPrompts {
   /**
    * Shows a dialog to select target window for moving tabs/groups.
+   * @returns The chosen window id, or null when canceled or when the windows could not be read.
    */
   public async showWindowSelectionDialog(): Promise<number | null> {
-    const dialog = document.createElement('dialog');
-    dialog.id = 'window-selection-dialog';
-    document.body.appendChild(dialog);
-
+    const dialog = openDialogElement('tpl-window-dialog');
     try {
       const windows = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
       const currentWindow = await chrome.windows.getCurrent();
-      console.log(windows);
-      // Filter out current window and get window info
       const otherWindows = windows.filter((w) => w.id !== currentWindow.id);
 
-      let windowOptions = '';
-      if (otherWindows.length > 0) {
-        windowOptions = await Promise.all(
-          otherWindows.map(async (window, index) => {
-            const tabCount = window.tabs ? window.tabs.length : 0;
-            let incognito = '';
-            if (window.incognito) {
-              incognito = ' <span class="inline-symbol material-symbols-rounded">domino_mask</span>';
-            }
-            const groups = await chrome.tabGroups.query({ windowId: window.id });
-            const groupTabCount = groups.length;
-            const windowTitle =
-              window.tabs && window.tabs.length > 0 && window.tabs[0]!.title
-                ? window.tabs[0]!.title
-                : `Window ${window.id}`;
-            return `
-            <input tabindex="0" type="radio" name="target-window" id="window-${window.id}" value="${window.id}" ${index === 0 ? 'checked' : ''}/>
-            <label for="window-${window.id}" class="window-option">
-                <div class="dialog-window-name">
-                  ${incognito}
-                  ${windowTitle}
-                </div>
-                <div class="group-count-badge">${groupTabCount} groups</div>
-                <div class="tab-count-badge">${tabCount} tabs</div>
-              </label>
-              <br/>
-            `;
-          }),
-        ).then((options) => options.join(''));
+      const list = dialog.querySelector('.radio-group') as HTMLElement;
+      const groupCounts = await Promise.all(
+        otherWindows.map(async (w) => (await chrome.tabGroups.query({ windowId: w.id })).length),
+      );
+      otherWindows.forEach((w, index) => {
+        list.appendChild(this.windowOption(w, groupCounts[index] ?? 0, index === 0));
+      });
+      if (otherWindows.length === 0) {
+        const none = document.createElement('p');
+        none.textContent = 'No other windows available.';
+        list.appendChild(none);
+        (dialog.querySelector('button.confirm') as HTMLButtonElement).disabled = true;
       }
 
-      dialog.innerHTML = `
-        <form method="dialog">
-          <p class="dialog-title">Select the target window:</p>
-          <div class="radio-group">
-            ${windowOptions || '<p>No other windows available.</p>'}
-          </div>
-          <menu>
-            <button class="confirm" value="confirm" ${otherWindows.length === 0 ? 'disabled' : ''}>Ok</button>
-            <button class="cancel" value="cancel" formnovalidate>Cancel</button>
-          </menu>
-        </form>
-      `;
-
-      dialog.addEventListener('keydown', (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          dialog.close('cancel');
-        }
-      });
-
+      cancelOnEscape(dialog);
       dialog.showModal();
     } catch (error) {
       logError(E_TYPE, 'Failed to get windows:', error);
@@ -83,23 +132,8 @@ export class DialogPrompts {
       return null;
     }
 
-    return new Promise<number | null>((resolve) => {
-      dialog.addEventListener(
-        'close',
-        () => {
-          if (dialog.returnValue === 'confirm') {
-            const selectedOption = (dialog.querySelector('input[name="target-window"]:checked') as HTMLInputElement)
-              ?.value;
-            resolve(selectedOption ? parseInt(selectedOption, 10) : null);
-            dialog.remove();
-          } else {
-            resolve(null);
-            dialog.remove();
-          }
-        },
-        { once: true },
-      );
-    });
+    const answer = await whenClosed(dialog);
+    return answer.returnValue === 'confirm' && answer.checked ? parseInt(answer.checked, 10) : null;
   }
 
   /**
@@ -109,52 +143,28 @@ export class DialogPrompts {
    * @returns A promise resolving to the chosen action or null if canceled.
    */
   public async showActionDialog(hasGroups: boolean, hasTabs: boolean): Promise<string | null> {
-    return new Promise((resolve) => {
-      let dialog = document.getElementById('action-dialog') as HTMLDialogElement | null;
-      if (!dialog) {
-        dialog = document.createElement('dialog');
-        dialog.id = 'action-dialog';
-        document.body.appendChild(dialog);
-      }
+    const dialog = openDialogElement('tpl-action-dialog');
+    const choices = hasGroups ? GROUP_ACTIONS : hasTabs ? TAB_ACTIONS : [];
+    const menu = dialog.querySelector('menu') as HTMLElement;
+    for (const choice of choices) {
+      const option = cloneTemplate('tpl-action-option');
+      const button = option.querySelector('button') as HTMLButtonElement;
+      button.value = choice.value;
+      const icon = button.querySelector('.inline-symbol') as HTMLElement;
+      icon.textContent = choice.icon;
+      icon.title = choice.title;
+      (button.querySelector('.dialog-option-label') as HTMLElement).textContent = choice.label;
+      menu.appendChild(option);
+    }
+    const cancel = document.createElement('button');
+    cancel.className = 'cancel';
+    cancel.value = 'cancel';
+    cancel.textContent = 'Cancel';
+    menu.appendChild(cancel);
 
-      let buttons = '';
-      if (hasGroups || (hasGroups && hasTabs)) {
-        // Groups selected (with or without tabs) - show window move options
-        buttons = `
-          <button tabindex="0" class="option main-dialog-option" value="window"><span title="Move to other window" class="inline-symbol material-symbols-rounded">window</span>Move to other window</button><br/>
-          <button tabindex="0" class="option main-dialog-option" value="new-window"><span title="Move to new window" class="inline-symbol material-symbols-rounded">window</span>Move to new window</button><br/>
-          <button class="cancel" value="cancel">Cancel</button>
-        `;
-      } else if (hasTabs && !hasGroups) {
-        // Only tabs selected - show all options
-        buttons = `
-          <button tabindex="0" class="option main-dialog-option" value="create"><span title="Create group" class="inline-symbol material-symbols-rounded">create_new_folder</span>Move to new group</button><br/>
-          <button tabindex="0" class="option main-dialog-option" value="move"><span title="Move to existing group" class="inline-symbol material-symbols-rounded">group_add</span>Move to existing group</button><br/>
-          <button tabindex="0" class="option main-dialog-option" value="window"><span title="Move to other window" class="inline-symbol material-symbols-rounded">open_in_browser</span>Move to other window</button><br/>
-          <button tabindex="0" class="option main-dialog-option" value="new-window"><span title="Move to new window" class="inline-symbol material-symbols-rounded">open_in_new</span>Move to new window</button><br/>
-          <button class="cancel" value="cancel">Cancel</button>
-        `;
-      }
-
-      dialog.innerHTML = `
-        <form method="dialog">
-          <p class="dialog-title">Please choose an action:</p>
-          <menu>
-            ${buttons}
-          </menu>
-        </form>
-      `;
-
-      dialog.returnValue = '';
-      dialog.showModal();
-      dialog.addEventListener(
-        'close',
-        () => {
-          resolve(dialog!.returnValue === 'cancel' ? null : dialog!.returnValue);
-        },
-        { once: true },
-      );
-    });
+    dialog.showModal();
+    const answer = await whenClosed(dialog);
+    return answer.returnValue === 'cancel' || answer.returnValue === '' ? null : answer.returnValue;
   }
 
   /**
@@ -162,45 +172,11 @@ export class DialogPrompts {
    * @returns A promise resolving to the entered group name or null if canceled.
    */
   public async showNameDialog(): Promise<string | null> {
-    return new Promise((resolve) => {
-      let dialog = document.getElementById('name-create-dialog') as HTMLDialogElement | null;
-      if (!dialog) {
-        dialog = document.createElement('dialog');
-        dialog.id = 'name-create-dialog';
-        document.body.appendChild(dialog);
-      }
-      dialog.innerHTML = `
-        <form method="dialog">
-          <p class="dialog-title">Please enter the group name:</p>
-          <p>
-            <input tabindex="0" placeholder="Group name" type="text" id="group-name-input" required />
-          </p>
-          <menu>
-            <button class="confirm" value="confirm">Ok</button>
-            <button class="cancel" value="cancel" formnovalidate>Cancel</button>
-          </menu>
-        </form>
-      `;
-      const input = dialog.querySelector('#group-name-input') as HTMLInputElement;
-      input.value = '';
-      dialog.returnValue = '';
-      dialog.showModal();
-
-      dialog.addEventListener('keydown', (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          dialog!.close('cancel');
-        }
-      });
-
-      dialog.addEventListener(
-        'close',
-        () => {
-          resolve(dialog!.returnValue === 'cancel' ? null : input.value);
-        },
-        { once: true },
-      );
-    });
+    const dialog = openDialogElement('tpl-name-create-dialog');
+    cancelOnEscape(dialog);
+    dialog.showModal();
+    const answer = await whenClosed(dialog);
+    return answer.returnValue === 'confirm' ? answer.typed : null;
   }
 
   /**
@@ -208,80 +184,71 @@ export class DialogPrompts {
    * @returns A promise resolving to the selected group ID (as a string) or null if canceled.
    */
   public async showGroupNameDialog(): Promise<string | null> {
-    const dialog = document.createElement('dialog');
-    dialog.id = 'name-move-dialog';
-    document.body.appendChild(dialog);
+    const dialog = openDialogElement('tpl-name-move-dialog');
+    try {
+      const currentWindow = await chrome.windows.getCurrent();
+      if (!currentWindow.id) {
+        dialog.remove();
+        return null;
+      }
+      const groups = await chrome.tabGroups.query({ windowId: currentWindow.id });
+      const tabs = await chrome.tabs.query({ windowId: currentWindow.id });
 
-    const currentWindow = await chrome.windows.getCurrent();
-    if (!currentWindow.id) {
+      const firstIndex = (id: number) => tabs.find((tab) => tab.groupId === id)?.index ?? Infinity;
+      const ordered = [...groups].sort((a, b) => firstIndex(a.id) - firstIndex(b.id));
+      const list = dialog.querySelector('.radio-group') as HTMLElement;
+      ordered.forEach((group, index) => {
+        const count = tabs.filter((tab) => tab.groupId === group.id).length;
+        list.appendChild(this.groupOption(group, count, index === 0));
+      });
+      if (ordered.length === 0) {
+        const none = document.createElement('p');
+        none.textContent = 'No existing groups found.';
+        list.appendChild(none);
+      }
+    } catch (error) {
+      // N6: do not leave an empty dialog element behind.
+      logError(E_TYPE, 'Failed to read the groups:', error);
       dialog.remove();
       return null;
     }
 
-    const groups = await chrome.tabGroups.query({ windowId: currentWindow.id });
-    const tabs = await chrome.tabs.query({ windowId: currentWindow.id });
+    cancelOnEscape(dialog);
+    dialog.showModal();
+    const answer = await whenClosed(dialog);
+    return answer.returnValue === 'confirm' && answer.checked ? answer.checked : null;
+  }
 
-    const groupTabCountMap = new Map<number, number>();
-    const groupOrderMap = new Map<number, number>();
-    groups.forEach((group) => {
-      const firstTab = tabs.find((tab) => tab.groupId === group.id);
-      groupOrderMap.set(group.id, firstTab ? firstTab.index : Infinity);
-      groupTabCountMap.set(group.id, tabs.filter((tab) => tab.groupId === group.id).length);
-    });
+  /** One radio line of the window list. */
+  private windowOption(w: chrome.windows.Window, groupCount: number, checked: boolean): DocumentFragment {
+    const option = cloneTemplate('tpl-window-option');
+    const input = option.querySelector('input') as HTMLInputElement;
+    input.id = `window-${w.id}`;
+    input.value = String(w.id);
+    input.checked = checked;
+    (option.querySelector('label') as HTMLLabelElement).htmlFor = input.id;
+    if (!w.incognito) option.querySelector('.window-incognito-icon')?.remove();
+    const firstTitle = w.tabs?.[0]?.title;
+    (option.querySelector('.dialog-window-title') as HTMLElement).textContent = ` ${firstTitle || `Window ${w.id}`}`;
+    (option.querySelector('.group-count-badge') as HTMLElement).textContent = `${groupCount} groups`;
+    (option.querySelector('.tab-count-badge') as HTMLElement).textContent = `${w.tabs?.length ?? 0} tabs`;
+    return option;
+  }
 
-    const orderedGroups = groups.sort((a, b) => {
-      const aIndex = groupOrderMap.get(a.id) ?? Infinity;
-      const bIndex = groupOrderMap.get(b.id) ?? Infinity;
-      return aIndex - bIndex;
-    });
-
-    const groupOptions = orderedGroups
-      .map(
-        (group, index) => `
-      <input tabindex="0" type="radio" name="group-name" id="group-${group.id}" value="${group.id}" ${index === 0 ? 'checked' : ''}/>
-      <label for="group-${group.id}" class="group-option">
-          <span style="color: ${hexToRGBA(COLOR_MAP[group.color] || group.color, 0.7)};" class="material-symbols-rounded dialog-tab-icon">tab</span>
-          <div class="dialog-group-name">${group.title || `Group ${group.id}`}</div>
-          <div class="tab-count-badge">${groupTabCountMap.get(group.id) || 0} tabs</div>
-        </label>
-      `,
-      )
-      .join('');
-
-    dialog.innerHTML = `
-      <form method="dialog">
-        <p class="dialog-title">Select a group to move the tabs to:</p>
-        <div class="radio-group">
-          ${groupOptions || '<p>No existing groups found.</p>'}
-        </div>
-        <menu>
-          <button class="confirm" value="confirm">Ok</button>
-          <button class="cancel" value="cancel" formnovalidate>Cancel</button>
-        </menu>
-      </form>
-    `;
-
-    dialog.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        dialog.close('cancel');
-      }
-    });
-
-    return new Promise((resolve) => {
-      dialog.showModal();
-      dialog.addEventListener(
-        'close',
-        () => {
-          const selectedGroupId =
-            dialog.returnValue === 'confirm'
-              ? (dialog.querySelector('input[name="group-name"]:checked') as HTMLInputElement)?.value
-              : null;
-          resolve(selectedGroupId);
-          dialog.remove();
-        },
-        { once: true },
-      );
-    });
+  /** One radio line of the group list. */
+  private groupOption(group: chrome.tabGroups.TabGroup, tabCount: number, checked: boolean): DocumentFragment {
+    const option = cloneTemplate('tpl-group-option');
+    const input = option.querySelector('input') as HTMLInputElement;
+    input.id = `group-${group.id}`;
+    input.value = String(group.id);
+    input.checked = checked;
+    (option.querySelector('label') as HTMLLabelElement).htmlFor = input.id;
+    (option.querySelector('.dialog-tab-icon') as HTMLElement).style.color = hexToRGBA(
+      COLOR_MAP[group.color] || group.color,
+      0.7,
+    );
+    (option.querySelector('.dialog-group-name') as HTMLElement).textContent = group.title || `Group ${group.id}`;
+    (option.querySelector('.tab-count-badge') as HTMLElement).textContent = `${tabCount} tabs`;
+    return option;
   }
 }

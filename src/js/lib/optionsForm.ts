@@ -121,7 +121,7 @@ export function getOptionValue<K extends keyof Options>(elementId: string): Opti
       return elem.checked as Options[K];
     case 'number':
     case 'range':
-      return (parseFloat(elem.value) || DEFAULT_OPTIONS[key]) as Options[K];
+      return (Number.isFinite(parseFloat(elem.value)) ? parseFloat(elem.value) : DEFAULT_OPTIONS[key]) as Options[K];
     case 'color':
     case 'text':
     case 'radio':

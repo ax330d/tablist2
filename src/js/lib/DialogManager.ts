@@ -20,6 +20,8 @@ export interface SelectionState {
  * Manages dialog interactions for tab selection and group management.
  */
 export class DialogManager {
+  /** Owner of the document and container listeners of the selection mode. */
+  private listeners: AbortController | null = null;
   private tabContainer: HTMLElement;
   private selectionState: SelectionState;
   private prompts = new DialogPrompts();
@@ -86,71 +88,117 @@ export class DialogManager {
    * Sets up tab selection mode using Shift + click or 's' key to select and group tabs.
    */
   public setupTabSelection() {
+    // One owner for all listeners: a second call replaces the first instead of doubling it.
+    this.listeners?.abort();
+    this.listeners = new AbortController();
+    const { signal } = this.listeners;
+
     // Event listeners for keyboard selection with Enter
-    this.tabContainer.addEventListener('keyup', (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' || !this.selectionState.isKbdMode || !this.selectionState.isSelecting) return;
-      // Enter on an action button already ran that button's action on keydown: one press, one action.
-      if (hasCommandModifier(e) || (e.target as Element | null)?.closest('.options-container')) return;
-      this.selectTabForGroup(e);
-    });
+    this.tabContainer.addEventListener(
+      'keyup',
+      (e: KeyboardEvent) => {
+        if (e.key !== 'Enter' || !this.selectionState.isKbdMode || !this.selectionState.isSelecting) return;
+        // Enter on an action button already ran that button's action on keydown: one press, one action.
+        if (hasCommandModifier(e) || (e.target as Element | null)?.closest('.options-container')) return;
+        this.selectTabForGroup(e);
+      },
+      { signal },
+    );
 
     // Event listeners for mouse selection with Shift + Click
-    this.tabContainer.addEventListener('click', (e: MouseEvent) => {
-      if (!this.selectionState.isSelecting || !e.shiftKey) return;
-      this.selectTabForGroup(e);
-    });
+    this.tabContainer.addEventListener(
+      'click',
+      (e: MouseEvent) => {
+        if (!this.selectionState.isSelecting || !e.shiftKey) return;
+        // A click on a favicon switches to that tab (TabManager.setupFaviconActions); it is not a selection.
+        if (e.target instanceof Element && e.target.closest('.favicon-container-image')) return;
+        this.selectTabForGroup(e);
+      },
+      { signal },
+    );
 
     // Start selection with Shift press or 's' key
-    document.addEventListener('keydown', (e: KeyboardEvent) => {
-      const letter = shortcutKey(e);
-      if (isModalOpen() || isDragActive()) return;
-      if (letter === 's' && !this.selectionState.isSelecting) {
-        this.selectionState.isKbdMode = true;
-        this.selectionState.isSelecting = true;
-        this.setSelectionStyle();
-      } else if (letter === 's' && this.selectionState.isSelecting) {
-        this.selectionState.isKbdMode = false;
-        this.selectionState.isSelecting = false;
-        this.endSelection().catch((err) => logError(E_TYPE, 'Failed to end selection', err));
-      } else if (
-        e.key === 'Shift' &&
-        !this.selectionState.isKbdMode &&
-        !this.selectionState.isSelecting &&
-        !this.selectionState.inDialog
-      ) {
-        this.selectionState.selectedTabIds.clear();
-        this.selectionState.selectedGroupIds.clear();
-        this.selectionState.isSelecting = true;
-        this.setSelectionStyle(false);
-      } else if (e.key === 'Escape' && this.selectionState.isSelecting) {
-        this.selectionState.isSelecting = false;
-        this.clearSelection();
-      }
-    });
+    document.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        const letter = shortcutKey(e);
+        if (isModalOpen() || isDragActive()) return;
+        if (letter === 's' && !this.selectionState.isSelecting) {
+          this.selectionState.isKbdMode = true;
+          this.selectionState.isSelecting = true;
+          this.setSelectionStyle();
+        } else if (letter === 's' && this.selectionState.isSelecting) {
+          this.selectionState.isKbdMode = false;
+          this.selectionState.isSelecting = false;
+          this.endSelection().catch((err) => logError(E_TYPE, 'Failed to end selection', err));
+        } else if (
+          e.key === 'Shift' &&
+          !this.selectionState.isKbdMode &&
+          !this.selectionState.isSelecting &&
+          !this.selectionState.inDialog
+        ) {
+          this.selectionState.selectedTabIds.clear();
+          this.selectionState.selectedGroupIds.clear();
+          this.selectionState.isSelecting = true;
+          this.setSelectionStyle(false);
+        } else if (e.key === 'Escape' && this.selectionState.isSelecting) {
+          this.selectionState.isSelecting = false;
+          this.clearSelection();
+        }
+      },
+      { signal },
+    );
 
     // Detect Shift release for mouse mode
-    document.addEventListener('keyup', (e: KeyboardEvent) => {
-      if (this.selectionState.inDialog) {
-        return;
-      }
-      if (e.key === 'Shift' && this.selectionState.isSelecting && !this.selectionState.isKbdMode) {
-        this.selectionState.isSelecting = false;
-        this.endSelection().catch((err) => logError(E_TYPE, 'Failed to end selection', err));
-      } else if (e.key === 'Escape' && this.selectionState.isSelecting) {
-        this.selectionState.isSelecting = false;
-        this.clearSelection();
-      }
-    });
+    document.addEventListener(
+      'keyup',
+      (e: KeyboardEvent) => {
+        if (this.selectionState.inDialog) {
+          return;
+        }
+        if (e.key === 'Shift' && this.selectionState.isSelecting && !this.selectionState.isKbdMode) {
+          this.selectionState.isSelecting = false;
+          this.endSelection().catch((err) => logError(E_TYPE, 'Failed to end selection', err));
+        } else if (e.key === 'Escape' && this.selectionState.isSelecting) {
+          this.selectionState.isSelecting = false;
+          this.clearSelection();
+        }
+      },
+      { signal },
+    );
 
     // Ensure Shift release triggers dialog even if focus shifts
-    this.tabContainer.addEventListener('mousedown', (e: MouseEvent) => {
-      if (e.shiftKey && !this.selectionState.isSelecting) {
-        this.selectionState.isSelecting = true;
-        this.selectionState.selectedTabIds.clear();
-        this.selectionState.selectedGroupIds.clear();
-        this.setSelectionStyle(false);
-      }
-    });
+    this.tabContainer.addEventListener(
+      'mousedown',
+      (e: MouseEvent) => {
+        if (e.shiftKey && !this.selectionState.isSelecting) {
+          this.selectionState.isSelecting = true;
+          this.selectionState.selectedTabIds.clear();
+          this.selectionState.selectedGroupIds.clear();
+          this.setSelectionStyle(false);
+        }
+      },
+      { signal },
+    );
+
+    // The Shift key-up goes to another tab when the user switches tabs with Shift held (Ctrl+Shift+Tab,
+    // Cmd+Shift+[ ]): without this, mouse selection mode would stay on and header clicks would be ignored.
+    window.addEventListener('blur', () => this.cancelMouseSelection(), { signal });
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.visibilityState === 'hidden') this.cancelMouseSelection();
+      },
+      { signal },
+    );
+  }
+
+  /** Ends mouse selection mode (Shift held) without a dialog. Keyboard selection mode (`s`) is not touched. */
+  private cancelMouseSelection(): void {
+    const state = this.selectionState;
+    if (!state.isSelecting || state.isKbdMode || state.inDialog) return;
+    state.isSelecting = false;
+    this.clearSelection();
   }
 
   /**
@@ -178,8 +226,12 @@ export class DialogManager {
       return;
     }
     this.selectionState.inDialog = true;
-    await this.processSelectedTabs();
-    this.selectionState.inDialog = false;
+    try {
+      await this.processSelectedTabs();
+    } finally {
+      // N6: a failing dialog must not leave Shift and the shortcuts blocked.
+      this.selectionState.inDialog = false;
+    }
     this.clearSelection();
   }
 

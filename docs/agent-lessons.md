@@ -68,5 +68,7 @@ Lessons marked "(cds2)" come from another project of the owner's and apply here 
 - **A late asynchronous result must prove it is still current.** (cds2) A tab or group may be gone by the time a Chrome call returns.
 - **A failure must leave the safe default in place.** (cds2)
 - **Match IDs exactly; never by prefix.** (cds2)
+- **A settings save writes only the key the user changed.** The options page wrote a snapshot of the whole form on every change. A setting synced from another device while the page was open got reverted, and stored values the controls can't show (an angle of 400) were rewritten as 360. This has been in 2.0.1 all along. The M3 review (Astra) reproduced it in Chrome on 2026-12-05.
+- **A modal must make the page behind it inert (native `<dialog>` with `showModal()`), not just cover it.** The Help popup is a `<div>` overlay. Tab moved focus out of it to a tab line, and `x` closed a real tab while Help was still visible. Found by the M3 review on 2026-12-05.
 - **A mode a key press starts must also end when the page loses focus.** If a key goes down on the page and comes up after a tab switch, the keyup arrives somewhere else. TabList's Shift-started selection mode stayed on after Ctrl+Shift+Tab, and group headers stopped responding to clicks. Found by Arthur on 2026-12-04, present since the first version.
 - **Name what you own, and remove only that.** (cds2)

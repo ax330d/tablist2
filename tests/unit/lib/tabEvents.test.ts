@@ -186,8 +186,7 @@ describe('tabs.onMoved', () => {
     expect(page.debounceRender).not.toHaveBeenCalled();
 
     page.dragDropManager.dragState.tabIdsInMove = [];
-    (page.dragDropManager as unknown as { dropHandler: { suppressOnMoved: boolean } }).dropHandler.suppressOnMoved =
-      true;
+    jest.spyOn(page.dragDropManager, 'consumeExpectedMove').mockImplementation((id) => id === 3);
     await page.fire(page.fake.emit.tabMoved.emit(3, moved));
     expect(page.debounceRender).not.toHaveBeenCalled();
   });
@@ -253,13 +252,13 @@ describe('tabs.onReplaced', () => {
 });
 
 describe('tabGroups.onCreated', () => {
-  it('remembers the group as expanded and re-renders', async () => {
+  it('remembers the group as expanded in this page only, writes nothing, and re-renders', async () => {
     const page = await setup();
     const save = chrome.storage.session.set as jest.Mock;
     save.mockClear();
     await page.fire(page.fake.emit.groupCreated.emit({ id: 9, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup));
     expect(page.groupManager.groupStates[9]).toBe(false);
-    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
     expect(page.debounceRender).toHaveBeenCalledTimes(1);
   });
 
@@ -335,16 +334,21 @@ describe('tabGroups.onUpdated', () => {
     expect(synced.container.querySelector('.tab-group-container')!.classList.contains('collapsed')).toBe(true);
   });
 
-  it('does not undo a fold the user just made on this page (userInitiatedFold)', async () => {
+  it('does not undo a fold the user just made on this page, but follows a later change', async () => {
     const synced = buildPage({ tabs: [{ id: 3, groupId: 5 }], options: { sync_group_folding: true } });
     synced.fake.addGroup({ id: 5 });
     await synced.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), synced.groupManager);
     await flushPromises();
-    synced.groupManager.userInitiatedFold = true;
+    const folded = () => synced.container.querySelector('.tab-group-container')!.classList.contains('collapsed');
+    synced.container.querySelector<HTMLElement>('.tab-group-header')!.click();
+    await flushPromises();
+    expect(folded()).toBe(true);
     await Promise.all(synced.fake.emit.groupUpdated.emit(group({ collapsed: true })));
     await flushPromises();
-    expect(synced.container.querySelector('.tab-group-container')!.classList.contains('collapsed')).toBe(false);
-    expect(synced.groupManager.userInitiatedFold).toBe(false);
+    expect(folded()).toBe(true);
+    await Promise.all(synced.fake.emit.groupUpdated.emit(group({ collapsed: false })));
+    await flushPromises();
+    expect(folded()).toBe(false);
   });
 
   it('ignores another window and a group without a container (already gone)', async () => {

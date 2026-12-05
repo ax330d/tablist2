@@ -542,6 +542,7 @@ input[type='number']::-webkit-outer-spin-button {
   line-height: 1.6em;
 
   /* The page behind a popup (a modal <dialog>) is blurred and dimmed by its backdrop, which fades with the popup. */
+  /* Relies on ::backdrop inheriting custom properties (checked in Chrome 158 on 2026-12-05; MDN says it inherits nothing: https://developer.mozilla.org/en-US/docs/Web/CSS/::backdrop; not checked in Chrome 132, the minimum). */
   &::backdrop {
     background: var(--modal-bg);
     backdrop-filter: blur(5px);

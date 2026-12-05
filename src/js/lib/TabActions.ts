@@ -28,20 +28,20 @@ const ACTION_KEYS: Record<string, ActionName> = { x: 'close', m: 'discard', r: '
 const CLOSE_DELAY_MS = 400;
 
 /**
- * Closes the tab of a line and removes the line once Chrome closed it, or once Chrome says the tab is already gone.
+ * Closes the tab of a line and reports it gone (`onGone`) once Chrome closed it, or once Chrome says the tab is already gone.
  * If the close fails and the tab still exists, the line is restored and the error is logged.
  * https://developer.chrome.com/docs/extensions/reference/api/tabs#method-remove
  */
-async function closeTab(tabLine: HTMLElement, tabId: number): Promise<void> {
+async function closeTab(tabLine: HTMLElement, tabId: number, onGone: (tabId: number) => void): Promise<void> {
   try {
     await chrome.tabs.remove(tabId);
-    tabLine.remove();
+    onGone(tabId);
   } catch (err) {
     try {
       await chrome.tabs.get(tabId);
     } catch {
       // The tab is gone (the message text is not relied on): there is nothing left to show.
-      tabLine.remove();
+      onGone(tabId);
       return;
     }
     tabLine.classList.remove('disintegrate');
@@ -52,9 +52,10 @@ async function closeTab(tabLine: HTMLElement, tabId: number): Promise<void> {
 /**
  * Sets up actions (discard, close, reload, pin, mute) for a tab line, including keyboard shortcuts.
  * @param tabLine - The tab line element to configure actions for.
+ * @param onGone - Called with the tab id when the tab is closed or found gone; it removes the line and its bookkeeping.
  * @throws {Error} Throws an error if an action button is not found.
  */
-export async function setupTabActions(tabLine: HTMLElement, _tab: chrome.tabs.Tab): Promise<void> {
+export function setupTabActions(tabLine: HTMLElement, onGone: (tabId: number) => void): void {
   const run: Record<ActionName, (tabId: number) => void> = {
     pin: (tabId) => {
       chrome.tabs
@@ -75,7 +76,7 @@ export async function setupTabActions(tabLine: HTMLElement, _tab: chrome.tabs.Ta
       if (tabLine.classList.contains('disintegrate')) return;
       tabLine.classList.add('disintegrate');
       setTimeout(() => {
-        closeTab(tabLine, tabId).catch((err) => logError(E_TYPE, `Failed to close tab ${tabId}`, err));
+        closeTab(tabLine, tabId, onGone).catch((err) => logError(E_TYPE, `Failed to close tab ${tabId}`, err));
       }, CLOSE_DELAY_MS);
     },
     reload: (tabId) => {

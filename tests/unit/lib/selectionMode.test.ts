@@ -5,6 +5,9 @@
 import { DialogManager } from '../../../src/js/lib/DialogManager';
 import { buildPage } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
+import { installDialogPolyfill } from '../../helpers/dialogPolyfill';
+import { showPopup } from '../../../src/js/lib/popup';
+import { logError } from '../../../src/js/lib/logging';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helpers/faviconsMock').faviconsMock());
@@ -14,6 +17,8 @@ interface Internals {
   prompts: { showActionDialog: (...args: unknown[]) => Promise<string | null> };
   listeners: AbortController | null;
 }
+
+beforeAll(installDialogPolyfill);
 
 const managers: DialogManager[] = [];
 afterEach(() => {
@@ -129,6 +134,154 @@ describe('a click on a favicon switches to the tab, also in selection mode', () 
 
     expect(page.fake.tabs.update).toHaveBeenCalledWith(1, { active: true });
     expect(lineOf(page.container, 1).classList.contains('selected')).toBe(false);
+    expect(dialogManager.isSelecting()).toBe(true);
+  });
+});
+
+const press = (target: Element | Document, type: 'keydown' | 'keyup', k: string) =>
+  target.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true, cancelable: true }));
+const shiftMousedown = (el: Element) =>
+  el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true }));
+const openHelp = () => showPopup('menu-help', document.body);
+
+describe('N7: cancelling ends both selection modes (finding 7)', () => {
+  it('s, Escape, then Shift+mousedown and Shift release ends the new mouse selection', async () => {
+    const { page, dialogManager } = await setup();
+    key('keydown', 's');
+    key('keydown', 'Escape');
+    expect(dialogManager.isSelecting()).toBe(false);
+
+    shiftMousedown(lineOf(page.container, 1));
+    expect(dialogManager.isSelecting()).toBe(true);
+    key('keyup', 'Shift');
+
+    expect(dialogManager.isSelecting()).toBe(false);
+    expect(page.container.classList.contains('no-select')).toBe(false);
+  });
+
+  it('s, Escape, then Shift+mousedown ends on blur as well', async () => {
+    const { page, dialogManager } = await setup();
+    key('keydown', 's');
+    key('keydown', 'Escape');
+    shiftMousedown(lineOf(page.container, 1));
+    window.dispatchEvent(new Event('blur'));
+    expect(dialogManager.isSelecting()).toBe(false);
+  });
+
+  it('s, Escape, then s starts keyboard selection again', async () => {
+    const { page, dialogManager } = await setup();
+    key('keydown', 's');
+    key('keydown', 'Escape');
+    key('keydown', 's');
+    expect(dialogManager.isSelecting()).toBe(true);
+    expect(page.container.classList.contains('no-select')).toBe(true);
+  });
+});
+
+describe('one key press, one owner (findings 9 and the Escape collision)', () => {
+  /** Keyboard selection mode with the focus on a line. */
+  async function selecting() {
+    const ctx = await setup();
+    key('keydown', 's');
+    return ctx;
+  }
+  const enter = (el: Element) => {
+    press(el, 'keydown', 'Enter');
+    press(el, 'keyup', 'Enter');
+  };
+
+  it('Enter on a favicon switches tabs and does not also select the row', async () => {
+    const { page } = await selecting();
+    const favicon = lineOf(page.container, 1).querySelector('.favicon-container-image') as HTMLElement;
+    enter(favicon);
+    await flushPromises();
+    expect(page.fake.tabs.update).toHaveBeenCalledTimes(1);
+    expect(lineOf(page.container, 1).classList.contains('selected')).toBe(false);
+  });
+
+  it('Enter on a line selects it, once', async () => {
+    const { page } = await selecting();
+    enter(lineOf(page.container, 1));
+    expect(lineOf(page.container, 1).classList.contains('selected')).toBe(true);
+  });
+
+  it('Enter that drops a keyboard drag moves the tab and does not also select the row', async () => {
+    const { page } = await selecting();
+    const line = lineOf(page.container, 1);
+    press(line, 'keydown', 'd');
+    expect(line.classList.contains('dragging')).toBe(true);
+
+    enter(line);
+    await flushPromises();
+
+    expect(line.classList.contains('dragging')).toBe(false);
+    expect(page.fake.tabs.move).toHaveBeenCalled();
+    expect(line.classList.contains('selected')).toBe(false);
+  });
+
+  it('a later plain Enter on a line still selects it (the owner is per key press)', async () => {
+    const { page } = await selecting();
+    enter(lineOf(page.container, 1).querySelector('.favicon-container-image')!);
+    enter(lineOf(page.container, 2));
+    expect(lineOf(page.container, 2).classList.contains('selected')).toBe(true);
+  });
+
+  it('Escape that closes a popup does not also cancel the selection', async () => {
+    const { page, dialogManager } = await selecting();
+    enter(lineOf(page.container, 1));
+    openHelp();
+
+    key('keydown', 'Escape');
+    key('keyup', 'Escape');
+
+    expect(dialogManager.isSelecting()).toBe(true);
+    expect(lineOf(page.container, 1).classList.contains('selected')).toBe(true);
+  });
+
+  it('Escape without a popup still cancels, on the key press', async () => {
+    const { page, dialogManager } = await selecting();
+    enter(lineOf(page.container, 1));
+    key('keydown', 'Escape');
+    expect(dialogManager.isSelecting()).toBe(false);
+    expect(lineOf(page.container, 1).classList.contains('selected')).toBe(false);
+  });
+
+  it('releasing Shift over an open popup drops the selection and opens no second dialog', async () => {
+    const { page, showAction } = await setup();
+    key('keydown', 'Shift');
+    shiftClick(lineOf(page.container, 1));
+    openHelp();
+
+    key('keyup', 'Shift');
+    await flushPromises();
+
+    expect(showAction).not.toHaveBeenCalled();
+    expect(lineOf(page.container, 1).classList.contains('selected')).toBe(false);
+    expect(page.container.classList.contains('no-select')).toBe(false);
+  });
+});
+
+describe('N6: a dialog that fails to open ends the selection cleanly (finding 14)', () => {
+  it('removes the dialog, clears the selection, and the next selection works', async () => {
+    const { page, dialogManager, showAction } = await setup();
+    showAction.mockRestore(); // the real prompts, with a showModal that fails once
+    (HTMLDialogElement.prototype.showModal as jest.Mock).mockImplementationOnce(() => {
+      throw new DOMException('not connected', 'InvalidStateError');
+    });
+    (logError as jest.Mock).mockClear();
+    key('keydown', 's');
+    press(lineOf(page.container, 1), 'keyup', 'Enter');
+    expect(lineOf(page.container, 1).classList.contains('selected')).toBe(true);
+
+    key('keydown', 's');
+    await flushPromises();
+
+    expect(document.getElementById('action-dialog')).toBeNull();
+    expect(lineOf(page.container, 1).classList.contains('selected')).toBe(false);
+    expect(page.container.classList.contains('no-select')).toBe(false);
+    expect(logError).toHaveBeenCalled();
+
+    key('keydown', 's');
     expect(dialogManager.isSelecting()).toBe(true);
   });
 });

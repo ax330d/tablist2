@@ -16,8 +16,9 @@ afterEach(() => {
 });
 
 describe('tabGroups.onRemoved', () => {
-  it('forgets the fold state of the removed group (A10)', async () => {
+  it('forgets the fold state of the removed group, in the stored map too (A10)', async () => {
     const page = buildPage({ groupStates: { 5: true, 6: false } });
+    await chrome.storage.session.set({ groupStates: { 5: true, 6: false } });
     const save = chrome.storage.session.set as jest.Mock;
 
     page.fake.emit.groupRemoved.emit({ id: 5, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup);

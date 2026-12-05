@@ -36,7 +36,7 @@ export class EventListenerManager {
   constructor(
     tabContainer: HTMLElement,
     tabManager: TabManager,
-    groupManager: GroupManager,
+    private groupManager: GroupManager,
     dragDropManager: DragDropManager,
     private uiManager: UIManager,
     private options: Options,
@@ -50,6 +50,7 @@ export class EventListenerManager {
       new TabPlacement(tabContainer),
       debounceRenderTabs,
     );
+    dragDropManager.setReconcile(debounceRenderTabs);
     this.groupHandlers = new GroupEventHandlers(groupManager, dragDropManager, options, debounceRenderTabs);
     this.attachListeners();
   }
@@ -130,7 +131,7 @@ export class EventListenerManager {
   /**
    * Handles changes in Chrome storage, updating options if applicable.
    * @param {{ [key: string]: chrome.storage.StorageChange }} changes - The storage changes.
-   * @param {string} areaName - The storage area (e.g., 'sync').
+   * @param {string} areaName - The storage area (e.g., 'sync' or 'session').
    */
   private handleStorageChanged(changes: { [key: string]: chrome.storage.StorageChange }, areaName: string): void {
     if (DEBUG) logInfo(E_TYPE, 'chrome.storage.onChanged');
@@ -143,6 +144,9 @@ export class EventListenerManager {
       if (applied.length === 0) return;
 
       this.debounceRenderTabs();
+    } else if (areaName === 'session' && changes['groupStates']) {
+      // Another new tab page folded or unfolded a group; this page shows the same state.
+      this.groupManager.applyStoredStates(changes['groupStates'].newValue);
     }
   }
 }

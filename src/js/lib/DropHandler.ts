@@ -12,7 +12,13 @@ const E_TYPE = 'DropHandler';
 
 /** Applies a drop to the DOM and to Chrome. */
 export class DropHandler {
-  public suppressOnMoved: boolean = false; // Suppresses moved events during tab repositioning
+  /**
+   * Tabs this page asked Chrome to move whose `onMoved` echo has not arrived: the timer that gives the entry up
+   * (null while the move is still running).
+   */
+  private expectedMoves = new Map<number, ReturnType<typeof setTimeout> | null>();
+  /** Re-reads the tabs after a change that did not work, so the list shows what Chrome has. */
+  private reconcile: () => void = () => {};
 
   /**
    * @param container - The root container element (#tabs-container).
@@ -28,6 +34,30 @@ export class DropHandler {
     private dragPlaceholder: DragPlaceholder,
     private resetDragState: (element: HTMLElement) => void,
   ) {}
+
+  /**
+   * @param reconcile - Called when a drop failed in Chrome: it schedules a render of the real tab order.
+   */
+  public setReconcile(reconcile: () => void): void {
+    this.reconcile = reconcile;
+  }
+
+  /**
+   * Tells whether an `onMoved` of a tab is the echo of this page's own move of that tab, and uses it up.
+   * @param tabId - The moved tab.
+   * @returns `true` once per expected move; a move of any other tab, or a second move of this one, is foreign.
+   */
+  public consumeExpectedMove(tabId: number): boolean {
+    if (!this.expectedMoves.has(tabId)) return false;
+    this.forgetExpectedMove(tabId);
+    return true;
+  }
+
+  private forgetExpectedMove(tabId: number): void {
+    const timer = this.expectedMoves.get(tabId);
+    if (timer) clearTimeout(timer);
+    this.expectedMoves.delete(tabId);
+  }
 
   /**
    * Processes drop logic based on whether a group or tab was dropped.
@@ -87,6 +117,7 @@ export class DropHandler {
         logError(E_TYPE, `Failed to move group ${groupId}:`, err);
         // The tabs will not move, so no onMoved events will arrive to clear them.
         this.dragState.tabIdsInMove = [];
+        this.reconcile();
       });
       if (DEBUG) logInfo(E_TYPE, 'Moved group:', `${groupId}, to index: ${newIndex}`);
     }
@@ -104,16 +135,27 @@ export class DropHandler {
     const tabNodes = Array.from(document.querySelectorAll('.data-container')) as HTMLElement[];
     const newIndex = tabNodes.indexOf(element);
 
-    this.suppressOnMoved = true;
+    this.forgetExpectedMove(tabId);
+    this.expectedMoves.set(tabId, null);
     // https://developer.chrome.com/docs/extensions/reference/api/tabs#method-move
     chrome.tabs
       .move(tabId, { index: newIndex })
       .then((movedTab) => {
+        // N2: the echo is expected for 500 ms after the move; if it came already the entry is gone.
+        if (this.expectedMoves.has(tabId)) {
+          this.expectedMoves.set(
+            tabId,
+            setTimeout(() => this.expectedMoves.delete(tabId), 500),
+          );
+        }
         if (movedTab) this.updateTabGroup(tabId, targetContainer, movedTab.groupId);
       })
-      .catch((err: unknown) => logError(E_TYPE, 'Error moving tab:', err))
-      // N2: whether the move worked or not, onMoved is only ignored for 500 ms.
-      .finally(() => setTimeout(() => (this.suppressOnMoved = false), 500));
+      .catch((err: unknown) => {
+        logError(E_TYPE, `Error moving tab ${tabId}:`, err);
+        // No move happened, so no echo will come; the list shows a drop that Chrome did not make.
+        this.forgetExpectedMove(tabId);
+        this.reconcile();
+      });
     if (DEBUG) logInfo(E_TYPE, 'Moved tab:', `${tabId} to index: ${newIndex}`);
   }
 
@@ -127,13 +169,17 @@ export class DropHandler {
     if (targetContainer.classList.contains('tab-group-content')) {
       const groupId = parseInt(targetContainer.parentElement!.dataset['groupId'] || '', 10);
       if (!isNaN(groupId) && currentGroupId !== groupId) {
-        chrome.tabs
-          .group({ tabIds: [tabId], groupId })
-          .catch((err) => logError(E_TYPE, `Failed to group tab ${tabId} into group ${groupId}`, err));
+        chrome.tabs.group({ tabIds: [tabId], groupId }).catch((err) => {
+          logError(E_TYPE, `Failed to group tab ${tabId} into group ${groupId}`, err);
+          this.reconcile();
+        });
         if (DEBUG) logInfo(E_TYPE, 'Grouped tab:', `${tabId} into group: ${groupId}`);
       }
     } else if (currentGroupId !== -1) {
-      chrome.tabs.ungroup(tabId).catch((err) => logError(E_TYPE, `Failed to ungroup tab ${tabId}`, err));
+      chrome.tabs.ungroup(tabId).catch((err) => {
+        logError(E_TYPE, `Failed to ungroup tab ${tabId}`, err);
+        this.reconcile();
+      });
       if (DEBUG) logInfo(E_TYPE, 'Ungrouped tab:', tabId);
     }
   }

@@ -3,6 +3,7 @@ import type { Options } from './constants';
 import { DEBUG, logError, logInfo } from './logging';
 import { COLOR_MAP } from './colors';
 import { DialogManager } from './DialogManager';
+import { isPlainEnter } from './shortcuts';
 
 const E_TYPE = 'GroupManager';
 
@@ -10,9 +11,15 @@ interface GroupStates {
   [key: number]: boolean;
 }
 
+/** Whether a storage key is the canonical form of a safe, non-negative integer (a group id): "7", not "07" or "1e3". */
+function isGroupIdKey(key: string): boolean {
+  return /^(0|[1-9]\d*)$/.test(key) && Number.isSafeInteger(Number(key));
+}
+
 /**
  * Reads the fold state saved in `chrome.storage.session['groupStates']` (docs/design.md §3.3): a map from group id
- * to `true` (collapsed) or `false`. Anything else, and every entry that is not such a pair, is dropped.
+ * to `true` (collapsed) or `false`. Anything else, and every entry that is not such a pair (a key that is not the
+ * canonical form of a safe integer id), is dropped.
  * @param raw - What storage returned for the key; anything.
  * @returns A new, valid map (empty when `raw` is not an object).
  */
@@ -20,7 +27,7 @@ export function parseGroupStates(raw: unknown): GroupStates {
   const states: GroupStates = {};
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return states;
   for (const [key, value] of Object.entries(raw)) {
-    if (/^-?\d+$/.test(key) && typeof value === 'boolean') states[Number(key)] = value;
+    if (isGroupIdKey(key) && typeof value === 'boolean') states[Number(key)] = value;
   }
   return states;
 }
@@ -39,7 +46,10 @@ interface GroupContainerData {
 export class GroupManager {
   public groupStates: GroupStates;
   private groupContainers: { [key: string]: GroupContainerData } = {};
-  public userInitiatedFold: boolean;
+  /** Folds this page asked Chrome for whose `tabGroups.onUpdated` echo has not arrived, by group id. */
+  private foldEchoes = new Map<number, boolean>();
+  /** Writes of fold state to `storage.session`, one after the other (each is read, change, write). */
+  private persistQueue: Promise<void> = Promise.resolve();
   private tabContainer: HTMLElement;
   private options: Options;
   private dialogManager: DialogManager | null = null;
@@ -53,7 +63,6 @@ export class GroupManager {
     this.tabContainer = tabContainer;
     this.options = options;
     this.groupStates = groupStates || {};
-    this.userInitiatedFold = false;
   }
   /**
    * Sets the DialogManager reference to check selection state.
@@ -71,26 +80,66 @@ export class GroupManager {
   }
 
   /**
-   * Saves the current group states (collapsed/expanded) to local storage.
+   * Writes the fold state of one group to `chrome.storage.session['groupStates']` (docs/design.md §3.3): the stored
+   * map is read, only this group's entry is changed, and the map is written back, so folds made on another new tab
+   * page are not overwritten by this page's older copy. Writes run one after the other. A failed read writes nothing.
+   * https://developer.chrome.com/docs/extensions/reference/api/storage#property-session
+   * @param groupId - The group.
+   * @param collapsed - The new state, or `null` to remove the group's entry (the group is gone).
    */
-  public saveGroupStates(): void {
-    chrome.storage.session
-      .set({ groupStates: this.groupStates })
-      .catch((err) => logError(E_TYPE, 'Failed to save group states', err));
+  public persistFold(groupId: number, collapsed: boolean | null): void {
+    const run = async (): Promise<void> => {
+      let states: GroupStates;
+      try {
+        states = parseGroupStates((await chrome.storage.session.get('groupStates'))['groupStates']);
+      } catch (err) {
+        logError(E_TYPE, `Failed to read the group states to save group ${groupId}`, err);
+        return;
+      }
+      if (collapsed === null) {
+        if (!(groupId in states)) return;
+        delete states[groupId];
+      } else {
+        states[groupId] = collapsed;
+      }
+      try {
+        await chrome.storage.session.set({ groupStates: states });
+      } catch (err) {
+        logError(E_TYPE, `Failed to save the fold state of group ${groupId}`, err);
+      }
+    };
+    this.persistQueue = this.persistQueue.then(run);
   }
 
   /**
-   * Checks if a group is collapsed.
-   * @param groupId - The ID of the group to check.
-   * @returns `true` if the group is collapsed, `false` otherwise.
-   * @throws {Error} Throws an error if the group state is not found.
+   * Applies fold states that another page saved (`chrome.storage.onChanged`, area `session`). Without sync folding
+   * only; with it Chrome's own group state is the truth and arrives by `tabGroups.onUpdated`.
+   * @param raw - The new value of `groupStates`; anything.
    */
-  public isCollapsed(groupId: number): boolean {
-    const strGroup = groupId;
-    if (this.groupStates[strGroup] === undefined) {
-      throw new Error('Unexpected!');
+  public applyStoredStates(raw: unknown): void {
+    if (this.options.sync_group_folding) return;
+    for (const [key, collapsed] of Object.entries(parseGroupStates(raw))) {
+      const groupId = Number(key);
+      if (this.groupStates[groupId] === collapsed) continue;
+      const container = this.groupContainers[key]?.container;
+      if (!container) this.groupStates[groupId] = collapsed;
+      else if (collapsed) this.collapseGroup(container, groupId);
+      else this.expandGroup(container, groupId);
     }
-    return this.groupStates[strGroup];
+  }
+
+  /**
+   * Tells whether a group's `onUpdated` is the echo of this page's own fold of that group, and uses it up. A change
+   * to the other value (someone else folded it meanwhile) is not an echo and is applied.
+   * @param groupId - The group.
+   * @param collapsed - Its collapsed state in the event.
+   * @returns `true` if the event only repeats what this page did.
+   */
+  public consumeFoldEcho(groupId: number, collapsed: boolean): boolean {
+    const expected = this.foldEchoes.get(groupId);
+    if (expected === undefined) return false;
+    this.foldEchoes.delete(groupId);
+    return expected === collapsed;
   }
 
   /**
@@ -115,7 +164,7 @@ export class GroupManager {
   }
 
   /**
-   * Expands a group, making its tab lines visible.
+   * Expands a group, making its tab lines visible. Changes the view and this page's map only; nothing is saved.
    * @param groupContainer - The group container element.
    * @param groupId - The ID of the group.
    */
@@ -127,12 +176,11 @@ export class GroupManager {
     // Restore tabindex for tab lines
     const tabLines = content.querySelectorAll('.data-container') as NodeListOf<HTMLElement>;
     tabLines.forEach((tabLine) => tabLine.setAttribute('tabindex', '0'));
-    this.saveGroupStates();
     if (DEBUG) logInfo(E_TYPE, 'Expanded group:', groupId);
   }
 
   /**
-   * Collapses a group, hiding its tab lines.
+   * Collapses a group, hiding its tab lines. Changes the view and this page's map only; nothing is saved.
    * @param groupContainer - The group container element.
    * @param groupId - The ID of the group.
    */
@@ -147,7 +195,6 @@ export class GroupManager {
     // Remove tabindex for tab lines
     const tabLines = content.querySelectorAll('.data-container') as NodeListOf<HTMLElement>;
     tabLines.forEach((tabLine) => tabLine.setAttribute('tabindex', '-1'));
-    this.saveGroupStates();
     if (DEBUG) logInfo(E_TYPE, 'Collapsed group:', groupId);
   }
 
@@ -172,23 +219,6 @@ export class GroupManager {
    * @private
    */
   private createGroupContainer(groupId: string, container: HTMLElement | DocumentFragment, tabGroupId: number): void {
-    /* const groupContainer = document.createElement('div');
-    groupContainer.classList.add('tab-group-container');
-    groupContainer.dataset['groupId'] = groupId;
-
-    const groupHeader = document.createElement('div');
-    groupHeader.classList.add('tab-group-header');
-    groupHeader.textContent = `Group ${groupId}`;
-    groupHeader.setAttribute('tabindex', '0');
-    groupHeader.setAttribute('draggable', 'true'); // Enable dragging
-
-    const groupContent = document.createElement('div');
-    groupContent.classList.add('tab-group-content');
-
-    groupContainer.appendChild(groupHeader);
-    groupContainer.appendChild(groupContent);
-    container.appendChild(groupContainer); */
-
     const template = document.querySelector('#group-template') as HTMLTemplateElement | null;
     if (!template) {
       logError(E_TYPE, 'Template not found');
@@ -223,7 +253,7 @@ export class GroupManager {
     });
 
     groupHeader.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key === 'Enter') groupHeader.click();
+      if (isPlainEnter(e)) groupHeader.click();
     });
 
     // https://developer.chrome.com/docs/extensions/reference/api/tabGroups#method-get
@@ -296,23 +326,18 @@ export class GroupManager {
    * @private
    */
   private toggleGroupCollapse(groupContainer: HTMLElement, groupId: number): void {
-    const isCollapsed = this.groupStates[groupId];
-    if (this.options.sync_group_folding) {
-      this.userInitiatedFold = true;
-      if (isCollapsed) {
-        this.expandGroup(groupContainer, groupId);
-        chrome.tabGroups
-          .update(groupId, { collapsed: false })
-          .catch((err) => logError(E_TYPE, `Failed to expand group ${groupId}`, err));
-      } else {
-        this.collapseGroup(groupContainer, groupId);
-        chrome.tabGroups
-          .update(groupId, { collapsed: true })
-          .catch((err) => logError(E_TYPE, `Failed to collapse group ${groupId}`, err));
-      }
-    } else {
-      isCollapsed ? this.expandGroup(groupContainer, groupId) : this.collapseGroup(groupContainer, groupId);
-    }
+    const collapse = !this.groupStates[groupId];
+    if (collapse) this.collapseGroup(groupContainer, groupId);
+    else this.expandGroup(groupContainer, groupId);
+    this.persistFold(groupId, collapse);
+    if (!this.options.sync_group_folding) return;
+    this.foldEchoes.set(groupId, collapse);
+    // https://developer.chrome.com/docs/extensions/reference/api/tabGroups#method-update
+    chrome.tabGroups.update(groupId, { collapsed: collapse }).catch((err) => {
+      // No echo will come; it must not swallow a later, foreign change of this group.
+      if (this.foldEchoes.get(groupId) === collapse) this.foldEchoes.delete(groupId);
+      logError(E_TYPE, `Failed to ${collapse ? 'collapse' : 'expand'} group ${groupId}`, err);
+    });
   }
 
   /**

@@ -57,6 +57,7 @@ export class NewTabPage {
       .then(async (tabs) => {
         this.uiManager.setObserver(this.container);
         await this.tabManager.renderTabs(tabs, this.groupManager);
+        this.dragDropManager.cancelIfOriginGone();
         this.uiManager.checkUserTheme();
         this.uiManager.checkStyles();
       })

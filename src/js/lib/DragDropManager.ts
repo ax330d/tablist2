@@ -5,10 +5,11 @@
  */
 import { GroupManager } from './GroupManager';
 import { logError, DEBUG, logInfo } from './logging';
-import { isModalOpen, shortcutKey } from './shortcuts';
+import { isModalOpen } from './shortcuts';
 
 import { DragPlaceholder } from './DragPlaceholder';
 import { DropHandler } from './DropHandler';
+import { KeyboardDrag } from './KeyboardDrag';
 export interface DragState {
   draggedElement: HTMLElement | null;
   isGroupDrag: boolean;
@@ -26,12 +27,11 @@ export class DragDropManager {
   // Drag operation state and configuration
   private container: HTMLDivElement; // Root container element (#tabs-container)
   private lastMouseY: number = 0; // Tracks last mouse Y to reduce unnecessary updates
-  private isKeyboardDragging: boolean = false; // Indicates if keyboard dragging is active
-  private currentDragIndex: number = -1; // Index of the current keyboard drag position
 
   // Other instance properties
   private readonly dragPlaceholder: DragPlaceholder;
   private readonly dropHandler: DropHandler;
+  private readonly keyboard: KeyboardDrag;
   public dragState: DragState = {
     draggedElement: null,
     isGroupDrag: false,
@@ -52,23 +52,32 @@ export class DragDropManager {
   constructor(container: HTMLDivElement, groupManager: GroupManager) {
     this.container = container;
     this.dragPlaceholder = new DragPlaceholder(container, this.dragState);
-    this.dropHandler = new DropHandler(
+    this.dropHandler = new DropHandler(container, groupManager, this.dragState, this.dragPlaceholder, (element) =>
+      this.keyboard.resetDragState(element),
+    );
+    this.keyboard = new KeyboardDrag(
       container,
-      groupManager,
       this.dragState,
       this.dragPlaceholder,
-      this.resetDragState.bind(this),
+      this.dropHandler,
+      this.initializeDrag.bind(this),
     );
     this.setupEventListeners();
   }
 
-  /**
-   * Retrieves the current drag state.
-   * @returns The current state of the drag operation.
-   */
-  /** Suppresses `onMoved` handling while a dropped tab is being repositioned (see DropHandler). */
-  public get suppressOnMoved(): boolean {
-    return this.dropHandler.suppressOnMoved;
+  /** Whether an `onMoved` is the echo of this page's own move of that tab, and uses it up (see DropHandler). */
+  public consumeExpectedMove(tabId: number): boolean {
+    return this.dropHandler.consumeExpectedMove(tabId);
+  }
+
+  /** Sets what happens when a drop failed in Chrome (see DropHandler). */
+  public setReconcile(reconcile: () => void): void {
+    this.dropHandler.setReconcile(reconcile);
+  }
+
+  /** Ends a keyboard drag whose row has left the page (after a render). See KeyboardDrag. */
+  public cancelIfOriginGone(): boolean {
+    return this.keyboard.cancelIfOriginGone();
   }
 
   public getDragState(): DragState {
@@ -87,7 +96,7 @@ export class DragDropManager {
     this.container.addEventListener('dragover', (e) => e.preventDefault());
     this.container.addEventListener('drop', this.handleDrop.bind(this));
     this.container.addEventListener('dragend', this.handleDragEnd.bind(this));
-    this.container.addEventListener('keydown', this.handleKeyboardDrag.bind(this), true);
+    this.container.addEventListener('keydown', (e) => this.keyboard.handleKeyDown(e), true);
   }
 
   /**
@@ -213,152 +222,11 @@ export class DragDropManager {
     this.dragPlaceholder.removePlaceholder();
     this.dragPlaceholder.dragPositions = [];
     this.dragPlaceholder.currentDropZone = null;
-    this.isKeyboardDragging = false;
-    this.currentDragIndex = -1;
+    this.keyboard.clearState();
     this.dragState.draggedElement = null;
     if (DEBUG) logInfo(E_TYPE, 'Mouse drag operation ended');
   }
 
-  /**
-   * Handles keyboard events to initiate and control dragging.
-   * @param e - The keydown event.
-   */
-  private handleKeyboardDrag(e: KeyboardEvent): void {
-    if (e.code === 'Tab') return; // Allow default tab navigation
-
-    const target = e.target as HTMLElement;
-    const element = (target.closest('.data-container') || target.closest('.tab-group-container')) as HTMLElement;
-    if (!element) return;
-
-    if (shortcutKey(e) === 'd' && !this.isKeyboardDragging && !isModalOpen()) {
-      e.preventDefault();
-      this.startKeyboardDrag(element);
-    } else if (this.isKeyboardDragging && this.dragState.draggedElement === element) {
-      e.preventDefault();
-      e.stopPropagation();
-      switch (e.key) {
-        case 'ArrowUp':
-          this.moveKeyboardDrag(-1);
-          break;
-        case 'ArrowDown':
-          this.moveKeyboardDrag(1);
-          break;
-        case 'Enter':
-          this.dropKeyboardDrag();
-          break;
-        case 'Escape':
-          this.cancelKeyboardDrag();
-          break;
-      }
-    }
-  }
-
-  /**
-   * Initiates a keyboard-based drag operation on the specified element.
-   * @param element - The element to start dragging.
-   */
-  private startKeyboardDrag(element: HTMLElement): void {
-    if (this.isKeyboardDragging) return;
-
-    this.isKeyboardDragging = true;
-    const isGroupDrag = element.classList.contains('tab-group-container');
-    this.initializeDrag(element, isGroupDrag);
-
-    // Find the initial index based on the element's 'after' position
-    this.currentDragIndex = this.dragPlaceholder.dragPositions.findIndex(
-      (pos) => pos.element === element && pos.position === 'after',
-    );
-    if (this.currentDragIndex === -1) {
-      // Fallback to closest position
-      const elementRect = element.getBoundingClientRect();
-      const elementY = elementRect.bottom + this.container.scrollTop;
-      this.currentDragIndex = this.dragPlaceholder.dragPositions.reduce((closestIdx, pos, idx) => {
-        const currentPos = this.dragPlaceholder.dragPositions[closestIdx];
-        // If currentPos is null or undefined, treat it as "infinitely far" so idx wins if pos is valid
-        if (currentPos == null) return idx;
-        return Math.abs(pos.y - elementY) < Math.abs(currentPos.y - elementY) ? idx : closestIdx;
-      }, 0);
-    }
-
-    this.moveToCurrentIndex();
-    element.focus();
-    if (DEBUG) {
-      const info = `${isGroupDrag ? 'group' : 'tab'}, ${element.dataset['groupId'] || element.dataset['tabId']}, at index ${this.currentDragIndex}`;
-      logInfo(E_TYPE, 'Keyboard drag started on:', info);
-    }
-  }
-
-  /**
-   * Moves the placeholder up or down during keyboard dragging.
-   * @param direction - Direction to move (-1 for up, 1 for down).
-   */
-  private moveKeyboardDrag(direction: number): void {
-    if (!this.dragState.draggedElement || !this.dragPlaceholder.placeholder) return;
-
-    this.currentDragIndex = this.wrapIndex(
-      this.currentDragIndex + direction,
-      this.dragPlaceholder.dragPositions.length,
-    );
-    this.moveToCurrentIndex();
-    if (DEBUG) logInfo(E_TYPE, 'Keyboard moved to index:', this.currentDragIndex);
-  }
-
-  /**
-   * Drops the dragged element at the current keyboard position.
-   */
-  private dropKeyboardDrag(): void {
-    const draggedElement = this.dragState.draggedElement;
-    const dropPlaceholder = this.dragPlaceholder.placeholder;
-    if (!draggedElement || !dropPlaceholder) return;
-
-    const targetContainer = dropPlaceholder.parentNode as HTMLElement;
-    targetContainer.insertBefore(draggedElement, dropPlaceholder);
-    this.dropHandler.handleDropLogic(draggedElement, targetContainer);
-    this.dropHandler.finalizeDrop(targetContainer);
-    if (DEBUG) logInfo(E_TYPE, 'Keyboard drop completed');
-  }
-
-  /**
-   * Cancels the keyboard drag operation, resetting state.
-   */
-  private cancelKeyboardDrag(): void {
-    const draggedElement = this.dragState.draggedElement;
-    const dropPlaceholder = this.dragPlaceholder.placeholder;
-    if (!draggedElement || !dropPlaceholder) return;
-
-    dropPlaceholder.remove();
-    this.resetDragState(draggedElement);
-    if (DEBUG) logInfo(E_TYPE, 'Keyboard drag canceled');
-  }
-
-  /**
-   * Moves the placeholder to the current keyboard drag index.
-   */
-  private moveToCurrentIndex(): void {
-    const position = this.dragPlaceholder.dragPositions[this.currentDragIndex];
-    if (!position) {
-      logError(E_TYPE, 'Invalid drag position index:', this.currentDragIndex);
-      return;
-    }
-
-    this.dragPlaceholder.currentDropZone = position;
-    if (DEBUG) {
-      const info = `${position.position} of element ${position.element.dataset['tabId'] || position.element.dataset['groupId']}`;
-      logInfo(E_TYPE, 'Moving to position:', info);
-    }
-
-    this.dragPlaceholder.updatePlaceholderPosition(undefined, true);
-  }
-
-  /**
-   * Wraps the index around the array bounds for circular navigation.
-   * @param index - The current index.
-   * @param length - The length of the positions array.
-   * @returns The wrapped index.
-   */
-  private wrapIndex(index: number, length: number): number {
-    return (index + length) % length;
-  }
   /**
    * Initializes the drag state for a new drag operation.
    * @param element - The element being dragged.
@@ -368,18 +236,5 @@ export class DragDropManager {
     this.dragState.lastHoveredGroup = null;
     if (DEBUG)
       logInfo(E_TYPE, 'Drag state initialized for element:', element.dataset['groupId'] || element.dataset['tabId']);
-  }
-
-  /**
-   * Resets the drag state after a keyboard drag operation ends.
-   * @param element - The element that was dragged.
-   */
-  private resetDragState(element: HTMLElement): void {
-    this.isKeyboardDragging = false;
-    this.currentDragIndex = -1;
-    element.classList.remove(this.dragState.isGroupDrag ? 'dragging-group' : 'dragging');
-    element.style.opacity = '1';
-    element.focus();
-    if (DEBUG) logInfo(E_TYPE, 'Drag state reset after keyboard operation');
   }
 }

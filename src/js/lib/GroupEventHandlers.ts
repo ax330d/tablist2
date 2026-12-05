@@ -37,10 +37,8 @@ export class GroupEventHandlers {
 
     const groupId = group.id;
     const groupStates = this.groupManager.groupStates;
-    if (!(groupId in groupStates)) {
-      groupStates[groupId] = false;
-      this.groupManager.saveGroupStates();
-    }
+    // Only this page's view; the stored map gets an entry when someone folds the group.
+    if (!(groupId in groupStates)) groupStates[groupId] = false;
     this.debounceRenderTabs();
   }
 
@@ -82,15 +80,11 @@ export class GroupEventHandlers {
       const groupHeader = groupContainer.querySelector('.tab-group-header') as HTMLDivElement | null;
       if (groupHeader) {
         if (this.options.sync_group_folding) {
-          const userInitiatedFold = this.groupManager.userInitiatedFold;
-          if (!userInitiatedFold) {
+          if (!this.groupManager.consumeFoldEcho(group.id, group.collapsed)) {
             group.collapsed
               ? this.groupManager.collapseGroup(groupContainer, group.id)
               : this.groupManager.expandGroup(groupContainer, group.id);
-            this.groupManager.saveGroupStates();
-          }
-          if (userInitiatedFold) {
-            this.groupManager.userInitiatedFold = false;
+            this.groupManager.persistFold(group.id, group.collapsed);
           }
         }
 
@@ -114,7 +108,7 @@ export class GroupEventHandlers {
     const groupStates = this.groupManager.groupStates;
     if (groupId in groupStates) {
       delete groupStates[groupId];
-      this.groupManager.saveGroupStates();
+      this.groupManager.persistFold(groupId, null);
     }
     this.debounceRenderTabs();
   }

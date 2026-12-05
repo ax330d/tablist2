@@ -6,7 +6,7 @@ import { logError, logInfo } from './logging';
 import { isPlainEnter } from './shortcuts';
 import { getTabId, setupTabActions } from './TabActions';
 import { TabKeyboardNavigation } from './TabKeyboardNavigation';
-import { isSecureUrl, days } from './utils';
+import { isSecureUrl, days, updateDomIndices } from './utils';
 
 const E_TYPE = 'TabManager';
 
@@ -32,6 +32,8 @@ export class TabManager {
   public tabCount: number = 0;
   /** Number of the latest `renderTabs` call; an older call that finishes later gives up (N5). */
   private renderGeneration = 0;
+  /** Renders that have started and not yet put their lines in the list. */
+  private pendingRenders = 0;
   public recentActiveTabId: number;
   private recentActiveTime: number;
   /** The manifest never changes while the page is open, so the URL is worked out once. */
@@ -86,11 +88,7 @@ export class TabManager {
 
     tabLine.querySelector('.drag-handle')?.setAttribute('draggable', 'true');
     await this.updateTabContent(tabLine, tab);
-    await setupTabActions(tabLine, tab);
-
-    if (this.options.hide_tablist && tab.url && this.isOwnUrl(tab.url)) {
-      tabLine.classList.add('hidden');
-    }
+    setupTabActions(tabLine, (id) => this.removeTabLine(id));
     if (!this.options.show_full_title) {
       tabLine.querySelector('.text-container-title')?.classList.add('hide-text-overflow');
     }
@@ -187,6 +185,8 @@ export class TabManager {
       }
     }
 
+    // Every update decides again, in both directions: a tab that opens the new tab page later, or leaves it, follows.
+    tabLine.classList.toggle('hidden', !!this.options.hide_tablist && !!tab.url && this.isOwnUrl(tab.url));
     tabLine.classList.toggle('discarded-tab', !!tab.discarded);
     tabLine.dataset['tabIndex'] = tab.index.toString();
   }
@@ -197,6 +197,20 @@ export class TabManager {
    * @param groupManager - The GroupManager instance for handling tab groups.
    */
   public async renderTabs(tabs: chrome.tabs.Tab[], groupManager: GroupManager): Promise<void> {
+    this.pendingRenders++;
+    try {
+      await this.render(tabs, groupManager);
+    } finally {
+      this.pendingRenders--;
+    }
+  }
+
+  /** Whether a render is building lines that are not in the list yet; a created tab must not add its own then. */
+  public isRendering(): boolean {
+    return this.pendingRenders > 0;
+  }
+
+  private async render(tabs: chrome.tabs.Tab[], groupManager: GroupManager): Promise<void> {
     const generation = ++this.renderGeneration;
     // Cleared before the lines are built, not after: building 500 lines next to 500 old ones is 8 times slower in jsdom.
     this.container.innerHTML = '';
@@ -298,6 +312,21 @@ export class TabManager {
         favicon.removeAttribute('tabindex');
       }
     });
+  }
+
+  /**
+   * Takes the line of a tab out of the list and does the bookkeeping that goes with it: the count of lines and the
+   * most recently used tab. The one owner of that, whichever of "the close finished", `onRemoved` and `onDetached`
+   * comes first; the second one finds no line and does nothing.
+   * @param tabId - The id of the tab that is gone from this window.
+   */
+  public removeTabLine(tabId: number): void {
+    const tabLine = this.container.querySelector(`[data-tab-id="${tabId}"]`);
+    if (!tabLine) return;
+    tabLine.remove();
+    this.tabCount--;
+    this.resetActiveTabId(tabId);
+    updateDomIndices(this.container);
   }
 
   /**

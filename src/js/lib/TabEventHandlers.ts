@@ -6,16 +6,21 @@
 import { TabManager } from './TabManager';
 import { GroupManager } from './GroupManager';
 import { DragDropManager } from './DragDropManager';
-import { TabPlacement } from './TabPlacement';
+import { TabPlacement, type TabOrder } from './TabPlacement';
 import { updateDomIndices } from './utils';
 import { DEBUG, logError, logInfo } from './logging';
 
 const E_TYPE = 'TabEventHandlers';
 
+/** A tab whose line is being built; `cancelled` is set when the tab goes away meanwhile. */
+interface PendingCreate {
+  cancelled: boolean;
+}
+
 /** Reacts to `chrome.tabs` events by updating the tab list. */
 export class TabEventHandlers {
-  /** Tabs whose line is being built, so a second `onCreated` for the same tab is ignored. */
-  private creating = new Set<number>();
+  /** Tabs whose line is being built: a second `onCreated` for the same tab is ignored, and a removal cancels it. */
+  private creating = new Map<number, PendingCreate>();
 
   /**
    * @param {HTMLElement} tabContainer - Holds reference to the tab container element.
@@ -57,21 +62,17 @@ export class TabEventHandlers {
     await this.tabManager.updateTabContent(tabLine, tab, changeInfo);
 
     if (typeof changeInfo.groupId !== 'number') return;
-
-    if (changeInfo.groupId === -1) {
-      this.placement.handleUngroup(tabLine, tab);
-    } else if (changeInfo.groupId >= 0) {
-      this.placement.handleGroupChange(tabLine, tab);
-    }
-
-    updateDomIndices(this.tabContainer);
+    // The line may have left the list while its content was updated.
+    if (tabLine.isConnected) this.placement.place(tabLine, tab);
   }
 
   /**
    * Handles the creation of a new tab.
    * Events for the tab that arrive while its line is being built find no line and are dropped, so afterwards the
    * tab is read again (N4, N4b); a tab that already has a line, from the first render or an earlier `onCreated`, gets
-   * no second one (N4c).
+   * no second one (N4c). The line is put in the list in one synchronous step after the last `await`, where it is
+   * checked again whether the tab is still wanted: not removed, replaced or detached meanwhile, not already shown by
+   * a render, and no render under way that is about to show it.
    * @param {chrome.tabs.Tab} tab - The newly created tab.
    * @returns {Promise<void>} Resolves when the tab is inserted into the DOM.
    */
@@ -82,24 +83,48 @@ export class TabEventHandlers {
 
     if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onCreated');
 
-    this.creating.add(tab.id);
+    const pending: PendingCreate = { cancelled: false };
+    this.creating.set(tab.id, pending);
     try {
       const newTabLine = await this.tabManager.createTabLine(tab);
       if (!newTabLine) return;
-      // A full render showed the tab while this line was being built.
-      if (this.hasLine(tab.id)) return;
-
-      if (tab.groupId !== undefined && tab.groupId !== -1) {
-        this.groupManager.appendToGroup(tab, newTabLine, this.tabContainer);
-      } else {
-        await this.placement.insertTabInOrderNew(newTabLine, tab, this.tabContainer);
-      }
-      this.tabManager.tabCount++;
-      updateDomIndices(this.tabContainer);
+      const grouped = tab.groupId !== undefined && tab.groupId !== -1;
+      const order = grouped ? undefined : await this.placement.readOrder();
+      if (!this.commitCreated(tab, newTabLine, pending, order)) return;
     } finally {
-      this.creating.delete(tab.id);
+      if (this.creating.get(tab.id) === pending) this.creating.delete(tab.id);
     }
     await this.syncCreatedLine(tab);
+  }
+
+  /**
+   * Puts the line of a created tab in the list, if the tab is still wanted. Synchronous: nothing can change between
+   * the checks and the insertion.
+   * @returns Whether the line was put in the list.
+   */
+  private commitCreated(
+    tab: chrome.tabs.Tab,
+    line: HTMLElement,
+    pending: PendingCreate,
+    order: TabOrder | undefined,
+  ): boolean {
+    const id = tab.id as number;
+    if (pending.cancelled || this.hasLine(id)) return false;
+    if (this.tabManager.isRendering()) {
+      // The render's own query may have been taken before this tab existed: let a later render decide.
+      this.debounceRenderTabs();
+      return false;
+    }
+    if (order) {
+      const index = order.get(id);
+      if (index === undefined) return false; // the tab is not in the window any more
+      this.placement.place(line, { ...tab, index }, order);
+    } else {
+      this.groupManager.appendToGroup(tab, line, this.tabContainer);
+    }
+    this.tabManager.tabCount++;
+    updateDomIndices(this.tabContainer);
+    return true;
   }
 
   /** Whether a line for the tab is in the list. */
@@ -109,37 +134,37 @@ export class TabEventHandlers {
 
   /**
    * Brings a line that was just built up to date with its tab: updates and removals that arrived while the line
-   * was being built found no line. A tab that cannot be read is treated as gone.
+   * was being built found no line. A tab that cannot be read is treated as gone, and one that now belongs to
+   * another window has no line here.
    */
   private async syncCreatedLine(created: chrome.tabs.Tab): Promise<void> {
     const tabId = created.id as number;
     const tabLine = this.tabContainer.querySelector<HTMLElement>(`[data-tab-id="${tabId}"]`);
     if (!tabLine) return;
     let fresh: chrome.tabs.Tab;
+    let windowId: number | undefined;
     try {
-      fresh = await chrome.tabs.get(tabId);
+      [fresh, windowId] = await Promise.all([chrome.tabs.get(tabId), chrome.windows.getCurrent().then((w) => w.id)]);
     } catch (err) {
       logError(E_TYPE, `Tab ${tabId} is gone, removing its line`, err);
-      this.removeLine(tabId);
+      this.tabManager.removeTabLine(tabId);
       return;
     }
-    await this.tabManager.updateTabContent(tabLine, fresh);
-    if (fresh.groupId !== created.groupId) {
-      if (fresh.groupId === -1) this.placement.handleUngroup(tabLine, fresh);
-      else this.placement.handleGroupChange(tabLine, fresh);
-      updateDomIndices(this.tabContainer);
+    if (fresh.windowId !== windowId) {
+      this.tabManager.removeTabLine(tabId);
+      return;
     }
+    if (!tabLine.isConnected) return;
+    await this.tabManager.updateTabContent(tabLine, fresh);
+    if (fresh.groupId !== created.groupId && tabLine.isConnected) this.placement.place(tabLine, fresh);
   }
 
-  /** Removes the line of a tab, if there is one. */
-  private removeLine(tabId: number): void {
-    const tabLine = this.tabContainer.querySelector(`[data-tab-id="${tabId}"]`);
-    if (tabLine) {
-      this.tabManager.tabCount--;
-      this.tabManager.resetActiveTabId(tabId);
-      tabLine.remove();
-    }
-    updateDomIndices(this.tabContainer);
+  /** Drops the unfinished creation of a tab, if there is one, so its line is never put in the list. */
+  private cancelPendingCreate(tabId: number): boolean {
+    const pending = this.creating.get(tabId);
+    if (!pending) return false;
+    pending.cancelled = true;
+    return true;
   }
 
   /**
@@ -154,7 +179,8 @@ export class TabEventHandlers {
 
     if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onRemoved', tabId);
 
-    this.removeLine(tabId);
+    this.cancelPendingCreate(tabId);
+    this.tabManager.removeTabLine(tabId);
   }
 
   /**
@@ -183,7 +209,8 @@ export class TabEventHandlers {
       }
     }
 
-    if (this.dragDropManager.suppressOnMoved) return;
+    // The echo of this page's own move of exactly this tab; a move of any other tab is a foreign change.
+    if (this.dragDropManager.consumeExpectedMove(tabId)) return;
 
     this.debounceRenderTabs();
   }
@@ -214,30 +241,36 @@ export class TabEventHandlers {
 
     if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onDetached');
 
-    const tabLine = document.querySelector(`[data-tab-id="${tabId}"]`) as HTMLElement | null;
-    if (tabLine) {
-      tabLine.remove();
-      this.tabManager.tabCount--;
-    }
-
-    updateDomIndices(this.tabContainer);
+    this.cancelPendingCreate(tabId);
+    this.tabManager.removeTabLine(tabId);
   }
 
   /**
-   * Handles a tab being replaced (e.g., due to prerendering).
+   * Handles a tab being replaced (e.g., due to prerendering). A line of the old id is relabelled and refreshed from
+   * the new tab; if the old tab's line was still being built, the new tab gets its line instead. A new tab that
+   * cannot be read leaves no line.
    * @param {number} addedTabId - The ID of the new tab.
    * @param {number} removedTabId - The ID of the replaced tab.
    */
   public handleTabReplaced(addedTabId: number, removedTabId: number): void {
     if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onReplaced');
 
+    const wasPending = this.cancelPendingCreate(removedTabId);
     const tabLine = document.querySelector(`[data-tab-id="${removedTabId}"]`) as HTMLElement | null;
     if (tabLine) {
       tabLine.dataset['tabId'] = addedTabId.toString();
       chrome.tabs
         .get(addedTabId)
         .then((tab) => this.tabManager.updateTabContent(tabLine, tab))
-        .catch((err) => logError(E_TYPE, `Failed to update replaced tab ${addedTabId}`, err));
+        .catch((err) => {
+          logError(E_TYPE, `Failed to update replaced tab ${addedTabId}`, err);
+          this.tabManager.removeTabLine(addedTabId);
+        });
+    } else if (wasPending) {
+      chrome.tabs
+        .get(addedTabId)
+        .then((tab) => this.handleTabCreated(tab))
+        .catch((err) => logError(E_TYPE, `Failed to read replaced tab ${addedTabId}`, err));
     }
 
     updateDomIndices(this.tabContainer);

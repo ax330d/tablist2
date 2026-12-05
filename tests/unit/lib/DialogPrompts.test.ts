@@ -3,6 +3,7 @@ import { DialogPrompts } from '../../../src/js/lib/DialogPrompts';
 import { installFakeChrome } from '../../helpers/fakeChrome';
 import { loadPageDom } from '../../helpers/dom';
 import { flushPromises } from '../../helpers/deferred';
+import { logError } from '../../../src/js/lib/logging';
 import { installDialogPolyfill } from '../../helpers/dialogPolyfill';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
@@ -131,5 +132,28 @@ describe('showWindowSelectionDialog', () => {
     (fake.windows.getAll as jest.Mock).mockRejectedValue(new Error('boom'));
     await expect(new DialogPrompts().showWindowSelectionDialog()).resolves.toBeNull();
     expect(document.querySelector('dialog:not(.popup-content)')).toBeNull(); // the popups stay
+  });
+});
+
+describe('N6: a dialog that cannot be opened leaves nothing behind', () => {
+  const failOnce = () =>
+    (HTMLDialogElement.prototype.showModal as jest.Mock).mockImplementationOnce(() => {
+      throw new DOMException('not connected', 'InvalidStateError');
+    });
+
+  it.each([
+    ['the action dialog', () => new DialogPrompts().showActionDialog(false, true)],
+    ['the name dialog', () => new DialogPrompts().showNameDialog()],
+    ['the group dialog', () => new DialogPrompts().showGroupNameDialog()],
+    ['the window dialog', () => new DialogPrompts().showWindowSelectionDialog()],
+  ])('%s answers null, logs, and removes its element', async (_name, open) => {
+    installFakeChrome([{ id: 1 }]);
+    (logError as jest.Mock).mockClear();
+    failOnce();
+
+    await expect(open()).resolves.toBeNull();
+
+    expect(document.querySelector('dialog:not(.popup-content)')).toBeNull();
+    expect(logError).toHaveBeenCalledWith('DialogPrompts', expect.any(String), expect.any(DOMException));
   });
 });

@@ -24,6 +24,11 @@ export class DialogManager {
   private listeners: AbortController | null = null;
   private tabContainer: HTMLElement;
   private selectionState: SelectionState;
+  /**
+   * Whether the Enter key that is down now was used by something else on its key-down (a favicon activating its tab,
+   * an action button, a keyboard drag dropping): its key-up then selects nothing. One key press, one owner.
+   */
+  private enterUsedElsewhere = false;
   private prompts = new DialogPrompts();
   private windowMover: WindowMover;
 
@@ -93,13 +98,28 @@ export class DialogManager {
     this.listeners = new AbortController();
     const { signal } = this.listeners;
 
+    // Who owns an Enter press is decided on its key-down, before the listeners that act on it run (capture phase on
+    // the document comes first): a favicon, an action button or a keyboard drag takes it, and the key-up selects nothing.
+    document.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        if (e.key !== 'Enter') return;
+        const target = e.target instanceof Element ? e.target : null;
+        this.enterUsedElsewhere =
+          isDragActive() || isModalOpen() || !!target?.closest('.options-container, .favicon-container-image');
+      },
+      { signal, capture: true },
+    );
+
     // Event listeners for keyboard selection with Enter
     this.tabContainer.addEventListener(
       'keyup',
       (e: KeyboardEvent) => {
-        if (e.key !== 'Enter' || !this.selectionState.isKbdMode || !this.selectionState.isSelecting) return;
-        // Enter on an action button already ran that button's action on keydown: one press, one action.
-        if (hasCommandModifier(e) || (e.target as Element | null)?.closest('.options-container')) return;
+        if (e.key !== 'Enter') return;
+        const usedElsewhere = this.enterUsedElsewhere;
+        this.enterUsedElsewhere = false;
+        if (usedElsewhere || !this.selectionState.isKbdMode || !this.selectionState.isSelecting) return;
+        if (hasCommandModifier(e)) return;
         this.selectTabForGroup(e);
       },
       { signal },
@@ -142,8 +162,9 @@ export class DialogManager {
           this.selectionState.isSelecting = true;
           this.setSelectionStyle(false);
         } else if (e.key === 'Escape' && this.selectionState.isSelecting) {
-          this.selectionState.isSelecting = false;
-          this.clearSelection();
+          // Escape is handled on the key press only, so the key-up of the Escape that closed a popup (the popup
+          // was open on the key-down) cannot also cancel the selection.
+          this.cancelSelection();
         }
       },
       { signal },
@@ -157,11 +178,13 @@ export class DialogManager {
           return;
         }
         if (e.key === 'Shift' && this.selectionState.isSelecting && !this.selectionState.isKbdMode) {
+          if (isModalOpen()) {
+            // A popup is open: no second dialog on top of it. The selection is dropped.
+            this.cancelSelection();
+            return;
+          }
           this.selectionState.isSelecting = false;
           this.endSelection().catch((err) => logError(E_TYPE, 'Failed to end selection', err));
-        } else if (e.key === 'Escape' && this.selectionState.isSelecting) {
-          this.selectionState.isSelecting = false;
-          this.clearSelection();
         }
       },
       { signal },
@@ -197,7 +220,13 @@ export class DialogManager {
   private cancelMouseSelection(): void {
     const state = this.selectionState;
     if (!state.isSelecting || state.isKbdMode || state.inDialog) return;
-    state.isSelecting = false;
+    this.cancelSelection();
+  }
+
+  /** Leaves selection mode, keyboard or mouse, and drops what was selected. */
+  private cancelSelection(): void {
+    this.selectionState.isSelecting = false;
+    this.selectionState.isKbdMode = false;
     this.clearSelection();
   }
 
@@ -229,10 +258,10 @@ export class DialogManager {
     try {
       await this.processSelectedTabs();
     } finally {
-      // N6: a failing dialog must not leave Shift and the shortcuts blocked.
+      // N6: a failing dialog must not leave Shift and the shortcuts blocked, or the tabs marked as selected.
       this.selectionState.inDialog = false;
+      this.clearSelection();
     }
-    this.clearSelection();
   }
 
   /**

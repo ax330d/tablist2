@@ -58,6 +58,23 @@ function openDialogElement(templateId: string): HTMLDialogElement {
   return dialog;
 }
 
+/**
+ * Opens a dialog as a modal. A failure (for example a dialog that is not in the document) is logged and the dialog
+ * is removed, so no dead element stays on the page.
+ * https://developer.mozilla.org/en-US/docs/Web/API/HTMLDialogElement/showModal
+ * @returns Whether the dialog is open.
+ */
+function openModal(dialog: HTMLDialogElement): boolean {
+  try {
+    dialog.showModal();
+    return true;
+  } catch (err) {
+    logError(E_TYPE, 'Failed to open a dialog', err);
+    dialog.remove();
+    return false;
+  }
+}
+
 /** Escape closes the dialog as "cancel" (the browser's own Escape would leave the return value empty). */
 function cancelOnEscape(dialog: HTMLDialogElement): void {
   dialog.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -125,7 +142,7 @@ export class DialogPrompts {
       }
 
       cancelOnEscape(dialog);
-      dialog.showModal();
+      if (!openModal(dialog)) return null;
     } catch (error) {
       logError(E_TYPE, 'Failed to get windows:', error);
       dialog.remove();
@@ -162,7 +179,7 @@ export class DialogPrompts {
     cancel.textContent = 'Cancel';
     menu.appendChild(cancel);
 
-    dialog.showModal();
+    if (!openModal(dialog)) return null;
     const answer = await whenClosed(dialog);
     return answer.returnValue === 'cancel' || answer.returnValue === '' ? null : answer.returnValue;
   }
@@ -174,7 +191,7 @@ export class DialogPrompts {
   public async showNameDialog(): Promise<string | null> {
     const dialog = openDialogElement('tpl-name-create-dialog');
     cancelOnEscape(dialog);
-    dialog.showModal();
+    if (!openModal(dialog)) return null;
     const answer = await whenClosed(dialog);
     return answer.returnValue === 'confirm' ? answer.typed : null;
   }
@@ -214,7 +231,7 @@ export class DialogPrompts {
     }
 
     cancelOnEscape(dialog);
-    dialog.showModal();
+    if (!openModal(dialog)) return null;
     const answer = await whenClosed(dialog);
     return answer.returnValue === 'confirm' && answer.checked ? answer.checked : null;
   }

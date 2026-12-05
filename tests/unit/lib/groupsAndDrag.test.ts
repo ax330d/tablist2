@@ -53,6 +53,7 @@ describe('group fold', () => {
     const save = chrome.storage.session.set as jest.Mock;
     save.mockClear();
     click(page.header());
+    await settle();
     expect(page.group().classList.contains('collapsed')).toBe(true);
     expect(page.groupManager.groupStates[5]).toBe(true);
     expect(save).toHaveBeenLastCalledWith({ groupStates: { 5: true } });
@@ -83,7 +84,7 @@ describe('group fold', () => {
     click(page.header());
     await settle();
     expect(page.fake.tabGroups.update).toHaveBeenCalledWith(5, { collapsed: true });
-    expect(page.groupManager.userInitiatedFold).toBe(true);
+    expect(page.groupManager.consumeFoldEcho(5, true)).toBe(true);
 
     page.fake.state.groups.delete(5);
     click(page.header());
@@ -137,7 +138,7 @@ describe('keyboard move', () => {
     keyboardMove(page, page.line(1), 1);
     await settle();
     expect(logError).toHaveBeenCalledWith('DropHandler', expect.any(String), expect.any(Error));
-    expect(page.dragDropManager.suppressOnMoved).toBe(false);
+    expect(page.dragDropManager.consumeExpectedMove(1)).toBe(false);
     keyboardMove(page, page.line(2), 1);
     await settle();
     expect(page.fake.tabs.move).toHaveBeenCalledTimes(2);

@@ -124,15 +124,15 @@ describe('DropHandler: dropping a tab or group', () => {
     return { fake, handler, dragState, container, tabLine };
   }
 
-  it('moves the dropped tab and suppresses onMoved for 500 ms', async () => {
+  it('moves the dropped tab and expects its onMoved echo, for that tab only, for 500 ms', async () => {
     jest.useFakeTimers();
     const { fake, handler, container, tabLine } = setup();
     handler.handleDropLogic(tabLine(1), container);
-    expect(handler.suppressOnMoved).toBe(true);
     await flushPromises();
     expect(fake.tabs.move).toHaveBeenCalledWith(1, { index: 0 });
+    expect(handler.consumeExpectedMove(2)).toBe(false);
     await jest.advanceTimersByTimeAsync(500);
-    expect(handler.suppressOnMoved).toBe(false);
+    expect(handler.consumeExpectedMove(1)).toBe(false);
   });
 
   it('groups a tab dropped into a group content', async () => {
@@ -145,23 +145,29 @@ describe('DropHandler: dropping a tab or group', () => {
     expect(fake.tabs.group).toHaveBeenCalledWith({ tabIds: [1], groupId: 5 });
   });
 
-  it('does not stay suppressed when the move fails (N2)', async () => {
+  it('expects no echo and asks for a re-render when the move fails (N2)', async () => {
     jest.useFakeTimers();
     const { fake, handler, container, tabLine } = setup();
+    const reconcile = jest.fn();
+    handler.setReconcile(reconcile);
     (fake.tabs.move as jest.Mock).mockRejectedValueOnce(new Error('Tabs cannot be edited right now.'));
     handler.handleDropLogic(tabLine(1), container);
-    await jest.advanceTimersByTimeAsync(600);
-    expect(handler.suppressOnMoved).toBe(false);
+    await flushPromises();
+    expect(handler.consumeExpectedMove(1)).toBe(false);
+    expect(reconcile).toHaveBeenCalledTimes(1);
     expect(logError).toHaveBeenCalledWith('DropHandler', expect.any(String), expect.any(Error));
   });
 
-  it('does not stay suppressed when the tab is already gone', async () => {
+  it('expects no echo and asks for a re-render when the tab is already gone', async () => {
     jest.useFakeTimers();
     const { fake, handler, container, tabLine } = setup();
+    const reconcile = jest.fn();
+    handler.setReconcile(reconcile);
     fake.vanish(1);
     handler.handleDropLogic(tabLine(1), container);
-    await jest.advanceTimersByTimeAsync(600);
-    expect(handler.suppressOnMoved).toBe(false);
+    await flushPromises();
+    expect(handler.consumeExpectedMove(1)).toBe(false);
+    expect(reconcile).toHaveBeenCalledTimes(1);
     expect(logError).toHaveBeenCalled();
   });
 

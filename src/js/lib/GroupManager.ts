@@ -128,7 +128,6 @@ export class GroupManager {
     const tabLines = content.querySelectorAll('.data-container') as NodeListOf<HTMLElement>;
     tabLines.forEach((tabLine) => tabLine.setAttribute('tabindex', '0'));
     this.saveGroupStates();
-    // this.adjustGroupHeight(content);
     if (DEBUG) logInfo(E_TYPE, 'Expanded group:', groupId);
   }
 
@@ -160,7 +159,6 @@ export class GroupManager {
   public adjustGroupHeight(content: HTMLElement): void {
     // Temporarily remove max-height to get accurate scrollHeight
     content.style.maxHeight = 'none';
-    // console.log(content.scrollHeight);
     content.style.maxHeight = `${content.scrollHeight + 100}px`;
     // Force reflow to ensure scrollHeight updates with new content
     void content.offsetHeight;
@@ -264,16 +262,8 @@ export class GroupManager {
     groupHeaderTitle.textContent = group.title || `Group ${group.id}`;
     const initColor = hexToRGBA(baseColor, 0.4);
     groupHeader.style.backgroundColor = initColor;
-    //groupContent.style.backgroundColor = hexToRGBA(baseColor, 0.4);
     const secondColor = hexToRGBA(baseColor, 0.7);
     groupContent.style.background = `linear-gradient(${initColor}, ${secondColor})`;
-    // background: linear-gradient(-45deg, #ee7752, #e73c7e, #23a6d5, #23d5ab);
-    //const lr = hexToRGBA(baseColor, 0.3);
-    //const rl = hexToRGBA(baseColor, 0.5);
-    //const cg = ColorMapGrad[group.color];
-    //groupContent.style.background = `linear-gradient(to right, ${cg?.at(1)} 20%, ${cg?.at(-2)} 80%)`;
-    // linear-gradient(90deg, rgba(66, 133, 244, 0.3), rgba(66, 133, 244, 0.4))
-    //groupContent.style.border = `1px solid ${hexToRGBA(baseColor, 0.7)}`;
   }
 
   /**

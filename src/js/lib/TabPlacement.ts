@@ -76,7 +76,11 @@ export class TabPlacement {
    * @param {HTMLElement} container - The main container to insert into.
    */
   public insertTabInOrder(tabLine: HTMLElement, tabIndex: number, container: HTMLElement): void {
-    const children = Array.from(container.querySelectorAll('.data-container')) as HTMLElement[];
+    // Only lines directly in the list: a line inside a group cannot be a neighbour of a line outside it, and
+    // `insertBefore` on it throws (NotFoundError), which lost the line of a tab ungrouped from the middle of a group.
+    const children = Array.from(container.children).filter((el) =>
+      el.classList.contains('data-container'),
+    ) as HTMLElement[];
     let inserted = false;
     for (const child of children) {
       const childIndex = parseInt(child.dataset['tabIndex']!, 10);
@@ -87,7 +91,6 @@ export class TabPlacement {
       }
     }
     if (!inserted) container.appendChild(tabLine);
-    // this.updateDomIndices();
     updateDomIndices(this.tabContainer);
   }
 

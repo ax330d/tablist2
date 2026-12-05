@@ -2,38 +2,19 @@ import { logError } from './logging';
 import fallbackIconUrl from 'data-url:../../assets/icons/broken_image_24dp_UNDEFINED_FILL0_wght400_GRAD0_opsz24.png';
 
 /**
- * Chrome Extension favicon handling seems to be buggy. New favicons are not
- * loaded unless cache is busted?
- * This class is analysing image, and if it is a "missing favicon" image, we
- * do bust cache.
- **/
+ * Analyses a favicon on a canvas, to tell whether it is almost all white or all black (see `analyzeColor`).
+ */
 class FaviconAnalyser {
-  private imageUrl1: string;
-  private hash1: string | null = null;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
-  private readonly size = 8;
 
-  /**
-   * @param imageUrl1 - The reference image URL (constant across comparisons)
-   */
-  constructor(imageUrl1: string) {
-    this.imageUrl1 = imageUrl1;
-    // Set up a single offscreen canvas + 2D context
+  constructor() {
     this.canvas = document.createElement('canvas');
-    this.canvas.width = this.size;
-    this.canvas.height = this.size;
     const ctx = this.canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
       throw new Error('Unable to get 2D context');
     }
     this.ctx = ctx;
-
-    this.loadImage(this.imageUrl1)
-      .then(async (img) => {
-        this.hash1 = await this.computeHash(img);
-      })
-      .catch((err) => logError('Favicons', `Failed to hash the reference image ${this.imageUrl1}`, err));
   }
 
   /**
@@ -42,66 +23,10 @@ class FaviconAnalyser {
   private loadImage(url: string): Promise<HTMLImageElement> {
     return new Promise((resolve, reject) => {
       const img = new Image();
-      // Uncomment if fetching cross-origin images
-      // img.crossOrigin = 'Anonymous';
       img.onload = () => resolve(img);
       img.onerror = (_err) => reject(new Error(`Failed to load image: ${url}`));
       img.src = url;
     });
-  }
-
-  /**
-   * Compute a simple perceptual hash (average hash) for the given image
-   */
-  private async computeHash(img: HTMLImageElement): Promise<string> {
-    // Return cached if this is the reference image
-
-    // const img = await this.loadImage(url);
-    // Clear canvas and draw resized image
-    this.ctx.clearRect(0, 0, this.size, this.size);
-    this.ctx.drawImage(img, 0, 0, this.size, this.size);
-
-    // Extract pixel data
-    const data = this.ctx.getImageData(0, 0, this.size, this.size).data;
-    const grayValues: number[] = [];
-
-    // Convert to grayscale
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i]!;
-      const g = data[i + 1]!;
-      const b = data[i + 2]!;
-      // simple average method
-      grayValues.push((r + g + b) / 3);
-    }
-
-    // Compute average
-    const sum = grayValues.reduce((acc, v) => acc + v, 0);
-    const avg = sum / grayValues.length;
-
-    // Build hash
-    let hash = '';
-    for (const val of grayValues) {
-      hash += val > avg ? '1' : '0';
-    }
-
-    // // Cache reference hash
-    // if (url === this.imageUrl1) {
-    //   this.hash1 = hash;
-    // }
-    return hash;
-  }
-
-  /**
-   * Compare the reference image against a second image URL
-   * Returns true if hashes match exactly
-   */
-  public async areImagesSame(img: HTMLImageElement): Promise<boolean> {
-    // const [h1, h2] = await Promise.all([
-    //   this.computeHash(this.imageUrl1),
-    //   this.computeHash(img)
-    // ]);
-    // return h1 === h2;
-    return this.hash1 === (await this.computeHash(img));
   }
 
   /**
@@ -116,8 +41,6 @@ class FaviconAnalyser {
     const img = await this.loadImage(faviconUrl);
 
     // 2) Resize canvas to image dimensions
-    const prevW = this.canvas.width;
-    const prevH = this.canvas.height;
     this.canvas.width = img.width;
     this.canvas.height = img.height;
 
@@ -143,10 +66,6 @@ class FaviconAnalyser {
       if (r === 255 && g === 255 && b === 255) whiteCount++;
       if (r === 0 && g === 0 && b === 0) blackCount++;
     }
-
-    // 4) Restore canvas to hash size
-    this.canvas.width = prevW;
-    this.canvas.height = prevH;
 
     if (total === 0) {
       return { white: false, black: false };
@@ -181,7 +100,7 @@ export class FaviconHandler {
 
   constructor() {
     this.baseUrl = chrome.runtime.getURL('/_favicon/');
-    this.favAnalyser = new FaviconAnalyser(`${this.baseUrl}?pageUrl=null&size=32`);
+    this.favAnalyser = new FaviconAnalyser();
   }
 
   /**
@@ -219,22 +138,15 @@ export class FaviconHandler {
       const url = new URL(this.baseUrl);
       url.searchParams.set('pageUrl', pageUrl);
       url.searchParams.set('size', '32');
-      // TODO: Dont use in incognito?
-      // bustCache = await this.favAnalyser.areImagesSame(url.toString()) || bustCache;
       if (bustCache && !urlStr.startsWith('file://')) {
         url.searchParams.set('t', Date.now().toString());
       }
-      // TOOD: as a last attempt try loading origin favicon?
 
       return url.toString();
     } catch (e) {
       logError('[faviconURL]', `Failed to construct favicon URL for: ${pageUrl}`, e);
       return FALLBACK_ICON;
     }
-  }
-
-  async checkForCacheBust(img: HTMLImageElement) {
-    return await this.favAnalyser.areImagesSame(img);
   }
 
   async analyzeColor(favUrl: string) {

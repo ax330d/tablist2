@@ -60,3 +60,72 @@ describe('closing a tab from its line', () => {
     expect(logError).toHaveBeenCalledWith('TabActions', 'Failed to close tab 1', expect.any(Error));
   });
 });
+
+describe('the other tab actions from the line buttons (docs/milestones/M3.md item 12)', () => {
+  const click = (el: Element) => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  const button = (page: Awaited<ReturnType<typeof setup>>, name: string) =>
+    page.line.querySelector(`.options-container-${name}`) as HTMLElement;
+
+  it('switches to the tab when its favicon is clicked, and logs when the tab is gone', async () => {
+    const page = await setup();
+    click(page.line.querySelector('.favicon-container-image')!);
+    await page.settle();
+    expect(page.fake.tabs.update).toHaveBeenCalledWith(1, { active: true });
+    expect(page.fake.state.tabs.get(1)!.active).toBe(true);
+
+    page.fake.vanish(1);
+    click(page.line.querySelector('.favicon-container-image')!);
+    await page.settle();
+    expect(logError).toHaveBeenCalledWith('TabManager', expect.stringContaining('1'), expect.any(Error));
+  });
+
+  it.each([
+    ['pin', 'pinned', { pinned: true }, { pinned: true }],
+    ['mute', 'muted', { mutedInfo: { muted: true } }, { muted: false }],
+  ])('%s: toggles the state Chrome reports now, and logs when the tab is gone', async (name, _prop, tabProps, off) => {
+    const page = await setup();
+    click(button(page, name));
+    await page.settle();
+    const first = (page.fake.tabs.update as jest.Mock).mock.calls.at(-1)!;
+    expect(first[0]).toBe(1);
+    expect(Object.values(first[1])[0]).toBe(true);
+
+    Object.assign(page.fake.state.tabs.get(1)!, tabProps);
+    click(button(page, name));
+    await page.settle();
+    expect((page.fake.tabs.update as jest.Mock).mock.calls.at(-1)![1]).toEqual(
+      name === 'pin' ? { pinned: false } : off,
+    );
+
+    page.fake.vanish(1);
+    (logError as jest.Mock).mockClear();
+    click(button(page, name));
+    await page.settle();
+    expect(logError).toHaveBeenCalledWith('TabActions', expect.stringContaining('1'), expect.any(Error));
+  });
+
+  it('discards the tab, and logs when the tab is gone', async () => {
+    const page = await setup();
+    click(button(page, 'discard'));
+    await page.settle();
+    expect(page.fake.state.tabs.get(1)!.discarded).toBe(true);
+
+    page.fake.vanish(1);
+    click(button(page, 'discard'));
+    await page.settle();
+    expect(logError).toHaveBeenCalledWith('TabActions', expect.stringContaining('discard'), expect.any(Error));
+  });
+
+  it('reloads the tab and marks the line, and logs when the tab is gone', async () => {
+    const page = await setup();
+    click(button(page, 'reload'));
+    await page.settle();
+    expect(page.fake.tabs.reload).toHaveBeenCalledWith(1);
+    expect(page.line.classList.contains('reload')).toBe(true);
+
+    page.fake.vanish(1);
+    click(button(page, 'reload'));
+    await page.settle();
+    expect(logError).toHaveBeenCalledWith('TabActions', expect.stringContaining('reload'), expect.any(Error));
+  });
+});

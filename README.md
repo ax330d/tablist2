@@ -59,9 +59,11 @@ Navigate entirely with your keyboard for maximum efficiency.
 | Pin tab | `p` |
 | Mute tab | `a` |
 | Toggle group | `Enter` (on group header) |
-| Start drag mode | `d` |
-| Multi-select mode | `s` |
+| Start drag mode | `d` (on a tab or a group header; `↑/↓` to move, `Enter` to drop, `Esc` to cancel; other shortcuts are off meanwhile) |
+| Multi-select mode | `s` to start, `s` again to finish and open the action dialog, `Esc` to cancel (or hold `Shift` and click) |
 | Change theme | `←/→` (on theme buttons) |
+
+Single-letter shortcuts work on a focused tab line, and not while you type in a field, with `Ctrl`, `Cmd` or `Alt` held, or during a keyboard drag. `←`/`→` with `Ctrl`, `Cmd` or `Alt` are left to the browser.
 
 *Press the "Shortcuts" link in TabList for the complete list.*
 

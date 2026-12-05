@@ -190,7 +190,6 @@ class OptionsManager {
         chrome.storage.sync
           .set({ theme_switch: radio.value })
           .catch((err) => logError(E_TYPE, 'Failed to save the theme', err));
-        //this.localChange = true;
         localStorage.setItem('theme_switch', radio.value);
       }),
     );

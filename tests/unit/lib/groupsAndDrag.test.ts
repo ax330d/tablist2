@@ -1,0 +1,283 @@
+/**
+ * Group fold, keyboard and mouse moves, grouping and ungrouping (docs/milestones/M3.md item 12), each with the
+ * "tab or group already gone" case. jsdom has no layout (every rectangle is 0), so the drop position comes from the
+ * order of the drag positions, not from pixels; what pixels decide goes into the smoke test.
+ */
+import { DialogManager } from '../../../src/js/lib/DialogManager';
+import { buildPage } from '../../helpers/page';
+import { flushPromises } from '../../helpers/deferred';
+import { logError } from '../../../src/js/lib/logging';
+
+jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
+jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helpers/faviconsMock').faviconsMock());
+
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => {
+  jest.useRealTimers();
+  jest.clearAllMocks();
+});
+
+async function settle() {
+  await flushPromises();
+  await jest.advanceTimersByTimeAsync(600);
+  await flushPromises();
+}
+
+/** Tabs 1, 2 ungrouped, 3 and 4 in group 5, tab 5 ungrouped. */
+async function setup(options = {}) {
+  const page = buildPage({
+    options,
+    tabs: [{ id: 1 }, { id: 2 }, { id: 3, groupId: 5 }, { id: 4, groupId: 5 }, { id: 5 }],
+  });
+  page.fake.addGroup({ id: 5, title: 'Reading' });
+  const dialogManager = new DialogManager(page.container);
+  dialogManager.setupTabSelection();
+  page.groupManager.setDialogManager(dialogManager);
+  await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  await settle();
+  const line = (id: number) => page.container.querySelector<HTMLElement>(`.data-container[data-tab-id="${id}"]`)!;
+  const group = () => page.container.querySelector<HTMLElement>('.tab-group-container')!;
+  const header = () => group().querySelector<HTMLElement>('.tab-group-header')!;
+  return { ...page, dialogManager, line, group, header };
+}
+
+type Page = Awaited<ReturnType<typeof setup>>;
+
+const key = (el: Element, k: string) =>
+  el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+const click = (el: Element) => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+describe('group fold', () => {
+  it('a header click folds and unfolds the group and remembers it in storage.session', async () => {
+    const page = await setup();
+    const save = chrome.storage.session.set as jest.Mock;
+    save.mockClear();
+    click(page.header());
+    expect(page.group().classList.contains('collapsed')).toBe(true);
+    expect(page.groupManager.groupStates[5]).toBe(true);
+    expect(save).toHaveBeenLastCalledWith({ groupStates: { 5: true } });
+    expect(page.line(3).getAttribute('tabindex')).toBe('-1');
+
+    click(page.header());
+    expect(page.group().classList.contains('collapsed')).toBe(false);
+    expect(page.line(3).getAttribute('tabindex')).toBe('0');
+    expect(page.fake.tabGroups.update).not.toHaveBeenCalled();
+  });
+
+  it('Enter on the header folds it too', async () => {
+    const page = await setup();
+    key(page.header(), 'Enter');
+    expect(page.group().classList.contains('collapsed')).toBe(true);
+  });
+
+  it('starts folded when the stored state says so', async () => {
+    const page = buildPage({ tabs: [{ id: 3, groupId: 5 }], groupStates: { 5: true } });
+    page.fake.addGroup({ id: 5 });
+    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await settle();
+    expect(page.container.querySelector('.tab-group-container')!.classList.contains('collapsed')).toBe(true);
+  });
+
+  it('with sync_group_folding also folds the group in Chrome, and logs when the group is gone', async () => {
+    const page = await setup({ sync_group_folding: true });
+    click(page.header());
+    await settle();
+    expect(page.fake.tabGroups.update).toHaveBeenCalledWith(5, { collapsed: true });
+    expect(page.groupManager.userInitiatedFold).toBe(true);
+
+    page.fake.state.groups.delete(5);
+    click(page.header());
+    await settle();
+    expect(page.group().classList.contains('collapsed')).toBe(false);
+    expect(logError).toHaveBeenCalledWith('GroupManager', expect.stringContaining('5'), expect.any(Error));
+  });
+});
+
+/** Starts a keyboard drag on `line`, moves the placeholder `steps` positions down (negative: up) and drops. */
+function keyboardMove(page: Page, el: HTMLElement, steps: number, finish: 'Enter' | 'Escape' = 'Enter') {
+  el.focus();
+  key(el, 'd');
+  for (let i = 0; i < Math.abs(steps); i++) key(el, steps > 0 ? 'ArrowDown' : 'ArrowUp');
+  key(el, finish);
+  return page;
+}
+
+describe('keyboard move', () => {
+  it('d, arrows and Enter move a tab: the placeholder decides the new index', async () => {
+    const page = await setup();
+    keyboardMove(page, page.line(1), 1);
+    await settle();
+    expect(page.fake.tabs.move).toHaveBeenCalledTimes(1);
+    const [id, props] = (page.fake.tabs.move as jest.Mock).mock.calls[0]!;
+    expect(id).toBe(1);
+    expect(props.index).toBe([...page.container.querySelectorAll('.data-container')].indexOf(page.line(1)));
+    expect(page.line(1).classList.contains('dragging')).toBe(false);
+  });
+
+  it('Escape cancels without a Chrome call', async () => {
+    const page = await setup();
+    keyboardMove(page, page.line(1), 1, 'Escape');
+    await settle();
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    expect(page.line(1).classList.contains('dragging')).toBe(false);
+  });
+
+  it('moves a whole group with tabGroups.move', async () => {
+    const page = await setup();
+    keyboardMove(page, page.group(), 1);
+    await settle();
+    expect(page.fake.tabGroups.move).toHaveBeenCalledTimes(1);
+    expect((page.fake.tabGroups.move as jest.Mock).mock.calls[0]![0]).toBe(5);
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+  });
+
+  it('logs and stays usable when the tab is already gone at the drop', async () => {
+    const page = await setup();
+    page.fake.vanish(1);
+    keyboardMove(page, page.line(1), 1);
+    await settle();
+    expect(logError).toHaveBeenCalledWith('DropHandler', expect.any(String), expect.any(Error));
+    expect(page.dragDropManager.suppressOnMoved).toBe(false);
+    keyboardMove(page, page.line(2), 1);
+    await settle();
+    expect(page.fake.tabs.move).toHaveBeenCalledTimes(2);
+  });
+
+  it('logs when the group is already gone at the drop', async () => {
+    const page = await setup();
+    page.fake.state.groups.delete(5);
+    keyboardMove(page, page.group(), 1);
+    await settle();
+    expect(logError).toHaveBeenCalledWith('DropHandler', expect.stringContaining('5'), expect.any(Error));
+    expect(page.dragDropManager.dragState.tabIdsInMove).toEqual([]);
+  });
+});
+
+describe('mouse move', () => {
+  function fire(target: Element, type: string, extra: object = {}) {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.assign(e, { dataTransfer: { setData: jest.fn(), setDragImage: jest.fn() }, clientY: 10 }, extra);
+    target.dispatchEvent(e);
+  }
+
+  it('dragging a tab by its handle and dropping it moves the tab in Chrome', async () => {
+    const page = await setup();
+    const handle = page.line(1).querySelector('.drag-handle')!;
+    fire(handle, 'dragstart');
+    expect(page.line(1).classList.contains('dragging')).toBe(true);
+    fire(page.container, 'dragenter');
+    fire(page.container, 'drop');
+    fire(handle, 'dragend');
+    await settle();
+    expect(page.fake.tabs.move).toHaveBeenCalledTimes(1);
+    expect(page.line(1).classList.contains('dragging')).toBe(false);
+  });
+
+  it('a drop without a placeholder does nothing', async () => {
+    const page = await setup();
+    fire(page.container, 'drop');
+    await settle();
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+  });
+
+  it('dragging a group by its header moves the group', async () => {
+    const page = await setup();
+    fire(page.header(), 'dragstart');
+    fire(page.container, 'dragenter');
+    fire(page.container, 'drop');
+    fire(page.header(), 'dragend');
+    await settle();
+    expect(page.fake.tabGroups.move).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('group and ungroup from a drop', () => {
+  /** Drops tab `id` into `container` (the way a drop does) and returns after Chrome's answer. */
+  async function drop(page: Page, id: number, container: HTMLElement) {
+    container.appendChild(page.line(id));
+    (
+      page.dragDropManager as unknown as { dropHandler: { handleDropLogic(e: HTMLElement, c: HTMLElement): void } }
+    ).dropHandler.handleDropLogic(page.line(id), container);
+    await settle();
+  }
+
+  it('a tab dropped into a group joins it', async () => {
+    const page = await setup();
+    await drop(page, 1, page.group().querySelector<HTMLElement>('.tab-group-content')!);
+    expect(page.fake.tabs.group).toHaveBeenCalledWith({ tabIds: [1], groupId: 5 });
+  });
+
+  it('a tab dropped out of its group leaves it', async () => {
+    const page = await setup();
+    await drop(page, 3, page.container);
+    expect(page.fake.tabs.ungroup).toHaveBeenCalledWith(3);
+  });
+
+  it('logs when the group or the tab is already gone', async () => {
+    const page = await setup();
+    page.fake.state.groups.delete(5);
+    await drop(page, 1, page.group().querySelector<HTMLElement>('.tab-group-content')!);
+    expect(logError).toHaveBeenCalledWith('DropHandler', expect.stringContaining('group'), expect.any(Error));
+  });
+});
+
+describe('group from the selection dialog', () => {
+  async function chooseAction(page: Page, choice: string, name: string | null, groupId = '5') {
+    const internals = page.dialogManager as unknown as {
+      selectionState: { selectedTabIds: Set<string> };
+      prompts: {
+        showActionDialog(): Promise<string>;
+        showNameDialog(): Promise<string | null>;
+        showGroupNameDialog(): Promise<string | null>;
+      };
+      endSelection(): Promise<void>;
+    };
+    internals.selectionState.selectedTabIds = new Set(['1', '2']);
+    jest.spyOn(internals.prompts, 'showActionDialog').mockResolvedValue(choice);
+    jest.spyOn(internals.prompts, 'showNameDialog').mockResolvedValue(name);
+    jest.spyOn(internals.prompts, 'showGroupNameDialog').mockResolvedValue(groupId);
+    await internals.endSelection();
+    await settle();
+  }
+
+  it('creates a new group with the typed name', async () => {
+    const page = await setup();
+    await chooseAction(page, 'create', 'Fresh');
+    expect(page.fake.tabs.group).toHaveBeenCalledWith({ tabIds: [1, 2] });
+    const created = [...page.fake.state.groups.values()].find((g) => g.title === 'Fresh');
+    expect(created).toBeDefined();
+  });
+
+  it.each([[''], ['   '], [null]])('creates nothing for the name %j', async (name) => {
+    const page = await setup();
+    await chooseAction(page, 'create', name);
+    expect(page.fake.tabs.group).not.toHaveBeenCalled();
+  });
+
+  it('moves the tabs into the chosen existing group', async () => {
+    const page = await setup();
+    await chooseAction(page, 'move', null);
+    expect(page.fake.tabs.group).toHaveBeenCalledWith({ tabIds: [1, 2], groupId: 5 });
+  });
+
+  it('logs when the chosen group is already gone', async () => {
+    const page = await setup();
+    page.fake.state.groups.delete(5);
+    await chooseAction(page, 'move', null);
+    expect(logError).toHaveBeenCalledWith('DialogManager', expect.stringContaining('5'), expect.any(Error));
+  });
+
+  it('logs when a selected tab is already gone before the group is made', async () => {
+    const page = await setup();
+    page.fake.vanish(2);
+    await chooseAction(page, 'create', 'Fresh');
+    expect(logError).toHaveBeenCalledWith('DialogManager', expect.any(String), expect.any(Error));
+  });
+
+  it('shows an alert for a choice it does not know', async () => {
+    window.alert = jest.fn();
+    const page = await setup();
+    await chooseAction(page, 'bogus', null);
+    expect(window.alert).toHaveBeenCalledTimes(1);
+  });
+});

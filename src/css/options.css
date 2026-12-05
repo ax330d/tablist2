@@ -115,12 +115,6 @@ input[type='color'] {
   border-radius: 0;
 }
 
-input[type='range'] {
-  height: 30px;
-  overflow: hidden;
-  cursor: pointer;
-  vertical-align: middle;
-}
 input[type='range'],
 input[type='range']::-webkit-slider-runnable-track,
 input[type='range']::-webkit-slider-thumb {
@@ -128,8 +122,11 @@ input[type='range']::-webkit-slider-thumb {
   background-color: rgb(0 0 0 / 0%);
 }
 
-/* stylelint-disable-next-line no-duplicate-selectors -- merging distant blocks changes the cascade, M3 Correctness */
 input[type='range'] {
+  height: 30px;
+  overflow: hidden;
+  cursor: pointer;
+  vertical-align: middle;
   width: 120px;
   opacity: 0.8;
   transition: opacity 0.2s ease;
@@ -153,11 +150,6 @@ input[type='range'] {
     box-shadow: 0 2px 4px var(--shadow-color);
     margin-top: -8px;
     padding: 10px;
-
-    /* stylelint-disable-next-line selector-no-unmatchable -- the rule never matches today; making it match changes the hover look, M3 Correctness */
-    &:hover {
-      box-shadow: 0 2px 4px rgb(0 0 0 / 30%);
-    }
   }
 }
 
@@ -434,19 +426,18 @@ input[type='number']::-webkit-outer-spin-button {
     }
   }
 
-  input:checked + .slider {
-    background-color: var(--input-element-color2);
-  }
-  input:checked + .slider:hover {
-    background-color: var(--input-element-color3);
-  }
-
-  /* stylelint-disable-next-line no-descending-specificity -- reordering rules changes the cascade, so it may change the look, M3 Correctness */
   input:focus-visible + .slider {
     /* box-shadow: 0 0 1px #2196F3; */
     outline: 3px solid var(--focus-color);
     border-radius: 10px;
     outline-offset: 3px;
+  }
+
+  input:checked + .slider {
+    background-color: var(--input-element-color2);
+  }
+  input:checked + .slider:hover {
+    background-color: var(--input-element-color3);
   }
 
   input:checked + .slider::before {
@@ -485,8 +476,7 @@ input[type='number']::-webkit-outer-spin-button {
   padding: 0;
   margin: -1px;
   overflow: hidden;
-  /* stylelint-disable-next-line property-no-deprecated -- clip-path is not an exact replacement for clip, M3 Correctness */
-  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   border: 0;
   opacity: 0;
 }
@@ -537,9 +527,6 @@ input[type='number']::-webkit-outer-spin-button {
   height: 20px;
   font-size: 0.9rem;
   z-index: 999;
-  a {
-    color: rgb(255 255 255 / 40%);
-  }
 }
 
 .popup-content {
@@ -564,7 +551,6 @@ input[type='number']::-webkit-outer-spin-button {
     /* border: 2px dashed #777; */
   }
 
-  /* stylelint-disable-next-line no-descending-specificity -- reordering rules changes the cascade, so it may change the look, M3 Correctness */
   a {
     color: dodgerblue;
   }
@@ -574,6 +560,11 @@ input[type='number']::-webkit-outer-spin-button {
   cursor: pointer;
   font-size: 1.4rem;
   float: right;
+}
+
+/* After `.popup-content a`: the more specific selector comes last. */
+#footer a {
+  color: rgb(255 255 255 / 40%);
 }
 
 .modal-overlay {

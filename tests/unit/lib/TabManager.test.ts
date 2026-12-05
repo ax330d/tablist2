@@ -4,6 +4,7 @@ import { TabManager } from '../../../src/js/lib/TabManager';
 // LINE_TEMPLATE is the real tab line template, so the tests fail when its class names and the code drift apart.
 import { buildPage } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
+import { logError } from '../../../src/js/lib/logging';
 import LINE_TEMPLATE from '../../../src/html/newtab-template.html';
 
 jest.mock('../../../src/js/lib/logging', () => ({
@@ -136,5 +137,43 @@ describe('TabManager.resetActiveTabId (N1)', () => {
     page.tabManager.resetActiveTabId(1);
     await flushPromises();
     expect(page.tabManager.recentActiveTabId).toBe(0);
+  });
+});
+
+describe('automatic discard of old tabs (discard_old_tabs)', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  async function render(options: Partial<Options>, tab: Partial<chrome.tabs.Tab>) {
+    getManifest.mockReturnValue(manifestWithNewTab());
+    const page = buildPage({ options, tabs: [{ ...tab, id: 1 }] });
+    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await flushPromises();
+    return page;
+  }
+
+  it('discards a tab not used for more than the set number of days', async () => {
+    const page = await render({ discard_old_tabs: 3 }, { lastAccessed: Date.now() - 4 * DAY });
+    expect(page.fake.tabs.discard).toHaveBeenCalledWith(1);
+  });
+
+  it.each([
+    ['used recently', { discard_old_tabs: 3 }, { lastAccessed: Date.now() - DAY }],
+    ['already discarded', { discard_old_tabs: 3 }, { lastAccessed: Date.now() - 4 * DAY, discarded: true }],
+    ['setting is 0 (off)', { discard_old_tabs: 0 }, { lastAccessed: Date.now() - 400 * DAY }],
+    ['no lastAccessed', { discard_old_tabs: 3 }, {}],
+  ])('does not discard a tab that is %s', async (_name, options, tab) => {
+    const page = await render(options, tab);
+    expect(page.fake.tabs.discard).not.toHaveBeenCalled();
+  });
+
+  it('logs and still shows the line when the tab is already gone', async () => {
+    getManifest.mockReturnValue(manifestWithNewTab());
+    const page = buildPage({ options: { discard_old_tabs: 3 }, tabs: [{ id: 1, lastAccessed: Date.now() - 4 * DAY }] });
+    const tabs = await chrome.tabs.query({ currentWindow: true });
+    page.fake.vanish(1);
+    await page.tabManager.renderTabs(tabs, page.groupManager);
+    await flushPromises();
+    expect(logError).toHaveBeenCalled();
+    expect(page.container.querySelector('[data-tab-id="1"]')).not.toBeNull();
   });
 });

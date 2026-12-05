@@ -70,7 +70,6 @@ export class TabKeyboardNavigation {
 
       // Shift key is needed because we may drag smth.
       if (!e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-      // if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
       e.preventDefault();
 
       const focusableElements = Array.from(

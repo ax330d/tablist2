@@ -64,7 +64,6 @@ export class TabEventHandlers {
       this.placement.handleGroupChange(tabLine, tab);
     }
 
-    // this.updateDomIndices();
     updateDomIndices(this.tabContainer);
   }
 
@@ -87,17 +86,15 @@ export class TabEventHandlers {
     try {
       const newTabLine = await this.tabManager.createTabLine(tab);
       if (!newTabLine) return;
-      if (this.hasLine(tab.id)) {
-        // A full render showed the tab while this line was being built.
-        this.tabManager.tabCount--;
-        return;
-      }
+      // A full render showed the tab while this line was being built.
+      if (this.hasLine(tab.id)) return;
 
       if (tab.groupId !== undefined && tab.groupId !== -1) {
         this.groupManager.appendToGroup(tab, newTabLine, this.tabContainer);
       } else {
         await this.placement.insertTabInOrderNew(newTabLine, tab, this.tabContainer);
       }
+      this.tabManager.tabCount++;
       updateDomIndices(this.tabContainer);
     } finally {
       this.creating.delete(tab.id);

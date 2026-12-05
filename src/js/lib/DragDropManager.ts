@@ -26,7 +26,6 @@ export class DragDropManager {
   // Drag operation state and configuration
   private container: HTMLDivElement; // Root container element (#tabs-container)
   private lastMouseY: number = 0; // Tracks last mouse Y to reduce unnecessary updates
-  // private wasCollapsedBeforeDrag: boolean = false;  // Tracks if a group was collapsed before dragging
   private isKeyboardDragging: boolean = false; // Indicates if keyboard dragging is active
   private currentDragIndex: number = -1; // Index of the current keyboard drag position
 
@@ -174,7 +173,6 @@ export class DragDropManager {
     const rect = this.container.getBoundingClientRect();
     const mouseY = e.clientY;
     if (mouseY < rect.top || mouseY > rect.bottom) {
-      // this.resetLastHoveredGroup();
       this.dragPlaceholder.removePlaceholder();
       this.dragPlaceholder.currentDropZone = null;
       if (DEBUG) logInfo(E_TYPE, 'Drag left container, cleaned up placeholder');
@@ -208,7 +206,6 @@ export class DragDropManager {
       logError(E_TYPE, 'draggedElement was null in handleDragEnd');
     }
 
-    // this.resetLastHoveredGroup();
     this.dragPlaceholder.removePlaceholder();
     this.dragPlaceholder.dragPositions = [];
     this.dragPlaceholder.currentDropZone = null;

@@ -125,6 +125,17 @@ describe('N5: overlapping renders', () => {
     expect(page.tabManager.tabCount).toBe(2);
   });
 
+  it('empties the list before it builds the new lines (500 lines built beside 500 old ones are 8 times slower in jsdom)', async () => {
+    const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }] });
+    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    expect(page.container.children).toHaveLength(2);
+
+    const pending = page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    expect(page.container.children).toHaveLength(0);
+    await pending;
+    expect(page.container.children).toHaveLength(2);
+  });
+
   it('two renders started together give one line per tab', async () => {
     const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }, { id: 3 }] });
     const tabs = () => chrome.tabs.query({ currentWindow: true });

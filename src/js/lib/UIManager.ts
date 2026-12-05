@@ -31,7 +31,7 @@ export class UIManager {
   constructor(options: Options) {
     this.options = options;
 
-    // Re-apply styles whenever theme_switch changes in sync storage :contentReference[oaicite:5]{index=5}
+    // Re-apply styles whenever theme_switch changes in sync storage
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === 'sync' && changes['theme_switch']) {
         this.options.theme_switch = validOption('theme_switch', changes['theme_switch'].newValue);

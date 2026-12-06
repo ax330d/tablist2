@@ -4,7 +4,7 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 
 ## Sources of truth
 
-- `docs/design.md` is the contract: stored settings, permissions, shortcuts, supported browsers. Do not edit it. If you find a contradiction, an error or a missing contract, stop and report it, or list it under "Proposed spec changes" in the milestone report.
+- `docs/design.md` is the contract: stored settings, permissions, shortcuts, supported browsers. The coordinator keeps it and records Arthur's decisions in it. Anyone else who finds a contradiction, an error or a missing contract stops and reports it, or lists it under "Proposed spec changes" in their report.
 - The current milestone document (`docs/milestones/M<N>.md`) defines scope. Implement only that scope.
 - `PLAN.md` is the owner's step list; `HANDOFF.md` is the state between sessions. The coordinator owns both.
 - **Never invent external behaviour.** Every fact about a Chrome extension API (members, minimum Chrome version, quotas, errors) or a web API comes from official documentation (developer.chrome.com, developer.mozilla.org), linked in a comment next to the code that relies on it. If the docs and a real browser disagree, the browser wins and the discrepancy is reported.
@@ -70,7 +70,7 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 ## Working rules for agents
 
 - **Refer to a milestone by number and name** (e.g. "M5 Performance"), so a renumbered plan cannot silently point elsewhere.
-- **Plan first, ask when unsure.** Before a milestone, and before any non-trivial change outside the agreed plan, post a short plan: modules, data flow, key decisions, tests. Wait for sign-off.
+- **Plan first, ask when unsure.** Before a milestone, and before any important architecture decision or change (one that affects scalability or extensibility, performance, cost, the general design or features), post a short plan: modules, data flow, key decisions, tests. Wait for Arthur's sign-off. Other changes inside the agreed plan go ahead.
 - **Honest fixes only, no hacks or downgrades.** Fix the type or invariant, not the symptom. If the right fix needs a bigger change, say so and scope it.
 - **No slop, no duplication, no dead code.** Shared behaviour lives in one place. Add nothing without a caller.
 - **Stay inside the repository.** Don't install system software or change the owner's machine. Don't overwrite `dist/` or `dist_dev/`. `npm run check` builds into the git-ignored `check-build/`; any other check build goes to a scratch folder outside the repository (`--dist-dir <scratch> --cache-dir <scratch>`).
@@ -78,9 +78,10 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 - **Gate every change and report the numbers:** tests passed and failed, type errors, lint errors and warnings, knip, Stylelint and Prettier findings, build and remote-resource check. Command: `npm run check`.
 - **Keep docs in step.** A behaviour change is done only when the milestone report, `README.md` (features, shortcuts) and the in-app help (`src/html/*help*.html`, `newtab-a11y.html`) match it.
 - **Before reporting a finding or fix, look for the evidence that would show it wrong:** a test that fails without the fix, the built output rather than the source, a measured render for a CSS claim. Report what was verified and what was not.
-- **Read `docs/agent-lessons.md` before planning, writing a review prompt or reviewing.** Add one line there when a review, a test or the owner finds a new kind of mistake.
-- **Don't commit, push, tag or upload.** The owner does. Don't edit `docs/design.md`, `PLAN.md`, `HANDOFF.md` or this file; propose changes.
-- **Roles:** Arthur decides, commits, pushes, tags and uploads; the coordinator plans, verifies and talks to Arthur; sub-agents code and analyse (see "Sub-agents"); major reviews by a second model (see "Sub-agents"). Never Sonnet or Haiku as a reviewer.
+- **Read `docs/agent-lessons.md` before planning, writing a review prompt or reviewing.** When a review, a test or the owner finds a new kind of mistake, the coordinator adds one line there.
+- **Don't commit, push, tag or upload.** The owner does.
+- **Docs are the coordinator's.** The coordinator edits every file. Sub-agents edit code and tests (everything under `src/` and `tests/`, the in-app help included, and the build scripts and configs), never `README.md`, `DEVELOPMENT.md`, `PLAN.md`, `HANDOFF.md`, this file or anything under `docs/`; what those need goes in their report. Review agents review: they write only their report.
+- **Roles:** Arthur decides, commits, pushes, tags and uploads; the coordinator plans, verifies and talks to Arthur; sub-agents code and analyse (see "Sub-agents"); review agents only review; major reviews by a second model (see "Sub-agents"). Never Sonnet or Haiku as a reviewer.
 
 ## Sub-agents
 

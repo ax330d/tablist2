@@ -77,7 +77,7 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 - **Verify, don't trust.** Re-read a file before editing it. Command output outranks editor diagnostics. Docs never claim behaviour the code doesn't have.
 - **Gate every change and report the numbers:** tests passed and failed, type errors, lint errors and warnings, knip, Stylelint and Prettier findings, build and remote-resource check. Command: `npm run check`.
 - **Keep docs in step.** A behaviour change is done only when the milestone report, `README.md` (features, shortcuts) and the in-app help (`src/html/*help*.html`, `newtab-a11y.html`) match it.
-- **Try to disprove your own findings and fixes before reporting them.** Report what was verified and what was not.
+- **Before reporting a finding or fix, look for the evidence that would show it wrong:** a test that fails without the fix, the built output rather than the source, a measured render for a CSS claim. Report what was verified and what was not.
 - **Read `docs/agent-lessons.md` before planning, writing a review prompt or reviewing.** Add one line there when a review, a test or the owner finds a new kind of mistake.
 - **Don't commit, push, tag or upload.** The owner does. Don't edit `docs/design.md`, `PLAN.md`, `HANDOFF.md` or this file; propose changes.
 - **Roles:** Arthur decides, commits, pushes, tags and uploads; the coordinator plans, verifies and talks to Arthur; sub-agents code and analyse (see "Sub-agents"); major reviews by a second model (see "Sub-agents"). Never Sonnet or Haiku as a reviewer.
@@ -88,6 +88,7 @@ Arthur asks every coordinator session to use sub-agents. This is a standing, exp
 
 - **Coding and fixes** for a signed-off plan go to a coder sub-agent on **Claude Sonnet**, with the whole coder prompt (from the kit's `templates/prompt-coder.md`) as its brief. Its first run returns only the plan; after Arthur's sign-off, continue the same agent (`SendMessage`) or start a new one with the approved plan in its prompt.
 - **Analysis and mechanical work** go to a sub-agent, read-only where the tool allows it: code analysis on **Claude Sonnet**; purely mechanical runs (searches, collecting numbers, long test runs, reproductions, deliberate breaks in a scratch copy) on **Claude Haiku**.
+- **Work directly** when the change is already fully specified (the coordinator has written its exact text, such as a sentence of docs or one selector), or when one command checks a claim. A sub-agent starts cold and re-reads the context, which costs more than such an edit. Say in the message to Arthur that it was done directly.
 - **The coordinator keeps:**
   - the plan and the decisions;
   - severity judgements;
@@ -108,7 +109,7 @@ Arthur asks every coordinator session to use sub-agents. This is a standing, exp
 ## Tooling and quality gates
 
 - `tsc --noEmit` (strict), ESLint (`eslint.config.js`, committed), knip, Jest; `npm audit` for known vulnerable packages (needs the network).
-- One command runs all gates: `npm run check`. GitHub Actions runs it on every push and pull request (`.github/workflows/check.yml`).
+- One command runs every gate except `npm audit`, which needs the network: `npm run check`. GitHub Actions runs it on every push and pull request (`.github/workflows/check.yml`).
 - Small, focused commits with descriptive messages (not "minor upd"). One milestone per branch.
 
 ## Releases

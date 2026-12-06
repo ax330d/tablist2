@@ -5,9 +5,15 @@
   "engines": {
     "node": "^24.23.0"
   },
-  "browserslist": [
-    "chrome >= 132"
-  ],
+  "targets": {
+    "default": {
+      "engines": {
+        "browsers": [
+          "chrome >= 132"
+        ]
+      }
+    }
+  },
   "scripts": {
     "test": "jest",
     "test:watch": "jest --watch",

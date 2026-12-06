@@ -410,7 +410,8 @@ dialog form {
   color: var(--dialog-color);
 }
 
-dialog p {
+/* For the action dialogs, not the popups. :where() keeps the specificity at (0,0,2), so p.dialog-title (0,1,1) still wins: https://developer.mozilla.org/en-US/docs/Web/CSS/:where */
+dialog:where(:not(.popup-content)) p {
   margin: 0;
   padding: var(--spacing-md);
   font-size: 1.4rem;

@@ -21,8 +21,9 @@
  * 4. Inline scripts: no `<script>` in a built page lacks a `src`, because the default extension CSP blocks
  *    inline scripts (https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy).
  *    Parcel adds one (an import map) for `url:` imports.
- * 5. Font licence: `assets/fonts/Ubuntu/UFL-LICENSE.txt` is in the build and the new tab page links to it
- *    (Ubuntu Font Licence 1.0, condition 1: each copy of the fonts comes with the licence text).
+ * 5. Font licence: `assets/fonts/Ubuntu/UFL-LICENSE.txt` is in the build exactly once, and both pages link to it
+ *    from About (Ubuntu Font Licence 1.0, condition 1: each copy of the fonts comes with the licence text). Two
+ *    copies would mean the two pages were built in different Parcel environments (see check-version.mjs).
  * 6. Slider thumb: no built CSS rule gives `::-webkit-slider-thumb` or `::-webkit-slider-runnable-track`
  *    `-webkit-appearance: none`. Users have always seen the browser's own thumb on the options page; a rule that
  *    removes it leaves a slider with no handle (found after M3 part 3, where a merge of two CSS blocks changed which
@@ -166,14 +167,18 @@ for (const file of builtPages) {
 }
 
 // 5. Font licence (Parcel writes the link root-relative: `/assets/fonts/...`)
-if (!existsSync(join(dist, FONT_LICENCE))) errors.push(`${FONT_LICENCE} is not in ${dist}`);
-const linksLicence =
-  newTabPage &&
-  existsSync(join(dist, newTabPage)) &&
-  parseTags(readFileSync(join(dist, newTabPage), 'utf8')).some(
-    (t) => t.tag === 'a' && t.attrs.get('href')?.replace(/^\//, '') === FONT_LICENCE,
-  );
-if (!linksLicence) errors.push(`${newTabPage} has no link to ${FONT_LICENCE}`);
+const licenceCopies = listFiles(dist).filter((f) => f.endsWith('UFL-LICENSE.txt'));
+if (licenceCopies.length !== 1 || !existsSync(join(dist, FONT_LICENCE)))
+  errors.push(`${FONT_LICENCE} must be in ${dist} exactly once, found: ${JSON.stringify(licenceCopies)}`);
+for (const page of [newTabPage, optionsPage]) {
+  const linksLicence =
+    page &&
+    existsSync(join(dist, page)) &&
+    parseTags(readFileSync(join(dist, page), 'utf8')).some(
+      (t) => t.tag === 'a' && t.attrs.get('href')?.replace(/^\//, '') === FONT_LICENCE,
+    );
+  if (!linksLicence) errors.push(`${page} has no link to ${FONT_LICENCE}`);
+}
 
 // 6. Slider thumb. Matches the minified, possibly nested form: a block whose selector ends in the pseudo-element.
 const SLIDER_APPEARANCE_NONE =
@@ -189,5 +194,5 @@ for (const message of errors) console.error(message);
 if (errors.length > 0) process.exit(1);
 console.log(
   `Build in ${dist} matches the source: page names, manifest files, file paths in code, ` +
-    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped and linked, native slider thumb kept.`,
+    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped once and linked from both pages, native slider thumb kept.`,
 );

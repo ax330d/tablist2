@@ -20,3 +20,41 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+
+  # Real Chrome: loads the built extension, presses keys, compares screenshots with tests/browser/screenshots/.
+  # Not part of `npm run check`, which stays fast and offline (docs/milestones/M3b.md).
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Ubuntu 23.10 and later restrict unprivileged user namespaces, which Chrome's sandbox needs; Chrome for Testing
+      # (not the packaged Chrome) has no AppArmor profile that allows it. The sandbox stays on; this switches the
+      # restriction off on the runner only. https://pptr.dev/troubleshooting (Issues with AppArmor on Ubuntu) and
+      # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
+      - run: echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+      # The browser version is the one Puppeteer pins, so the Puppeteer version is the cache key.
+      - id: puppeteer
+        run: echo "version=$(node -p "require('puppeteer/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: .cache/puppeteer
+          key: chrome-for-testing-${{ runner.os }}-puppeteer-${{ steps.puppeteer.outputs.version }}
+      - run: npm run browsers
+      - run: npm run test:browser
+        env:
+          TABLIST_COMPARE_SCREENSHOTS: '1'
+      # The images this run drew (and, on a difference, the reference and the diff): to approve a new reference set,
+      # copy tests/browser/__output__/actual/*.png into tests/browser/screenshots/ (DEVELOPMENT.md).
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: browser-test-output
+          path: tests/browser/__output__/
+          if-no-files-found: ignore

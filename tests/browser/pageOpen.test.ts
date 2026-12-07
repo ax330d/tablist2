@@ -1,0 +1,89 @@
+/**
+ * The page opens: the list matches the window, nothing is logged as an error, nothing remote is requested,
+ * favicons load, and `chrome_url_overrides` really serves newtab.html.
+ */
+import { CHROME_MAJOR, type Session, startSession } from './helpers/session';
+import { seedGroup, seedTabs } from './helpers/seed';
+import { driverWindow, rowIds, windowTabIds } from './helpers/tabs';
+
+let s: Session;
+beforeAll(async () => {
+  s = await startSession();
+});
+afterAll(async () => {
+  await s?.close();
+});
+beforeEach(() => s.reset());
+
+test('runs on the Chrome that was asked for', async () => {
+  // `Chrome/132.0.6834.159` etc.: the 132 run (npm run test:browser:132) must really be on 132.
+  const version = await s.browser.version();
+  if (CHROME_MAJOR !== undefined) expect(version).toContain(`/${CHROME_MAJOR}.`);
+  expect(version).toMatch(/Chrome\/\d+\./);
+});
+
+/** The scheme+host of every request that is not for this extension's own files. */
+const foreign = (requests: string[], extensionId: string): string[] =>
+  requests.filter((u) => !u.startsWith(`chrome-extension://${extensionId}/`) && !u.startsWith('data:'));
+
+test('the list is the tabs and groups of the window, with no error, no foreign request, and loaded favicons', async () => {
+  const ids = await seedTabs(s, ['Alpha', 'Beta', 'Gamma', 'Delta']);
+  const groupId = await seedGroup(s, [ids[1]!, ids[2]!], 'Pair', 'green');
+  const { page, log } = await s.openPage();
+  const windowId = await driverWindow(s);
+  await page.waitForFunction(
+    (n) => document.querySelectorAll('.data-container').length === n,
+    {},
+    (await windowTabIds(s, windowId)).length,
+  );
+
+  expect((await rowIds(page)).sort()).toEqual((await windowTabIds(s, windowId)).sort());
+  const titles = await page.$$eval('.text-container-title', (e) => e.map((t) => t.textContent));
+  expect(titles).toEqual(expect.arrayContaining(['Alpha', 'Beta', 'Gamma', 'Delta']));
+
+  // The group: one header with its name, holding exactly the two tabs in order.
+  const group = await page.$eval(`[data-group-id="${groupId}"]`, (g) => ({
+    title: g.querySelector('.tab-group-header-title')?.textContent,
+    tabs: [...g.querySelectorAll('.data-container')].map((r) => Number((r as HTMLElement).dataset['tabId'])),
+  }));
+  expect(group).toEqual({ title: 'Pair', tabs: [ids[1], ids[2]] });
+
+  // Favicons: every line shows a decoded image (data: URL made by the extension from the `favicon` permission).
+  const broken = await page.$$eval(
+    '.favicon-container-image',
+    (imgs) =>
+      imgs.filter((i) => !(i as HTMLImageElement).complete || (i as HTMLImageElement).naturalWidth === 0).length,
+  );
+  expect(broken).toBe(0);
+
+  expect(log.consoleErrors).toEqual([]);
+  expect(log.pageErrors).toEqual([]);
+  expect(log.failedRequests).toEqual([]);
+  // No request to http:, https: or another extension; the own `_favicon` endpoint is the extension itself.
+  expect(foreign(log.requests, s.extensionId)).toEqual([]);
+});
+
+test('chrome_url_overrides serves newtab.html for a new tab', async () => {
+  await s.run(async () => {
+    await chrome.tabs.create({});
+  });
+  // Chrome keeps reporting chrome://newtab/ as the URL of an overridden new tab page, so the proof is the content.
+  // https://developer.chrome.com/docs/extensions/develop/ui/override-chrome-pages
+  const target = await s.browser.waitForTarget((t) => t.type() === 'page' && t.url() === 'chrome://newtab/');
+  const page = await target.asPage();
+  await page.waitForSelector('#tabs-container .data-container');
+  expect(await page.evaluate(() => location.href)).toBe(s.extensionUrl('newtab.html'));
+});
+
+// KNOWN BUG B1 (reported, not fixed in M3b): Favicons.faviconURL puts `https://` in front of any URL without `//`, so a
+// `data:` or `about:blank` tab makes `new URL` throw and TabList logs an error (the fallback icon is shown). The test
+// passes while the bug exists and fails once it is fixed: then change `test.failing` to `test`.
+test.failing('a data: tab and an about:blank tab cause no console error', async () => {
+  await s.run(async () => {
+    await chrome.tabs.create({ url: 'data:text/html,<title>D</title>', active: false });
+    await chrome.tabs.create({ url: 'about:blank', active: false });
+  });
+  const { page, log } = await s.openPage();
+  await page.waitForFunction(() => document.querySelectorAll('.data-container').length >= 4);
+  expect(log.consoleErrors).toEqual([]);
+});

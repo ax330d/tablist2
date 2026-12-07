@@ -3,6 +3,8 @@ module.exports = {
   testEnvironment: 'jsdom',
   setupFilesAfterEnv: ['jest-webextension-mock', '<rootDir>/tests/helpers/setupFakeLocks.ts'],
   testMatch: ['**/tests/**/*.test.ts'],
+  // Real-Chrome tests: run by `npm run test:browser` (jest.browser.config.js), not by `npm test`.
+  testPathIgnorePatterns: ['/node_modules/', '/tests/browser/'],
   collectCoverageFrom: ['src/**/*.ts', '!src/**/*.d.ts', '!src/**/*.test.ts'],
   coverageDirectory: 'coverage',
   coverageReporters: ['text', 'lcov', 'html'],

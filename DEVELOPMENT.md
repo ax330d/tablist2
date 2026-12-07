@@ -229,6 +229,24 @@ npm skips the install scripts of dependencies unless `allowScripts` in `package.
 
 `typescript` is 6.x on purpose: typescript-eslint and ts-jest do not accept TypeScript 7 yet (7.0 has no compiler API). `package.json` `overrides` pin `glob` and `minimatch` because Jest 30.5 depends on versions with known advisories.
 
+### Browser tests (real Chrome)
+
+`tests/browser/` drives the built extension in Chrome for Testing with Puppeteer (https://pptr.dev/guides/chrome-extensions): real key presses and clicks on the new tab and options pages, tabs, groups and windows made through the real `chrome.*` APIs, a fresh temporary profile per test file.
+
+```bash
+npm run browsers        # once after npm ci: Chrome for Testing into .cache/puppeteer (git-ignored), nothing in your home folder
+npm run test:browser    # builds check-build/ and runs the 65 tests (about 30 s)
+npm run browsers:132 && npm run test:browser:132   # the behaviour tests on Chrome 132, the minimum (screenshots skipped)
+```
+
+- Puppeteer's own install script stays denied (`allowScripts`), so `npm ci` downloads no browser; `.puppeteerrc.cjs` puts every browser in `.cache/puppeteer`.
+- The browser tests have their own `tests/browser/tsconfig.json` (Node types); the root `tsconfig.json` excludes them so Node globals never type-check in `src/`. `npm run typecheck` checks both.
+- Chrome 132: Puppeteer 26 cannot install an extension there (`Extensions.loadUnpacked: Method not available`), so that run loads it with `--load-extension` and computes the id.
+- **Screenshots:** nine views (new tab page in both themes and styles, Help, About, Shortcuts, an action dialog, the options page) are taken on every run, but compared only in CI (`TABLIST_COMPARE_SCREENSHOTS=1`, Linux), because font smoothing differs between systems. A shot fails when more than `MAX_DIFFERING_SHARE` (0.1 %) of its pixels differ by more than `CHANNEL_TOLERANCE` (8 of 255), both in `tests/browser/helpers/screenshots.ts`. Without a reference the log says `no-reference` and the run does not fail.
+- **Accepting new reference screenshots** (the first time, or after an approved visual change): open the CI run, download the `browser-test-output` artifact, look at `actual/*.png`; if they are right, copy them into `tests/browser/screenshots/`, commit and push. Never commit images made on a Mac.
+- CI (`browser` job) switches off Ubuntu's AppArmor restriction on unprivileged user namespaces so Chrome's sandbox can start (https://pptr.dev/troubleshooting). If a run still says "No usable sandbox": use the AppArmor profile route from https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md, or pin `runs-on: ubuntu-24.04`; `--no-sandbox` only as the last resort.
+- A run that is killed hard can leave a `tablist-browser-test-*` folder in your temporary folder (`$TMPDIR`); delete it.
+
 ### Code Review Guidelines
 - `npm run check` passes (TypeScript, lint, Stylelint, Prettier, knip, tests, build)
 - Test functionality in development mode

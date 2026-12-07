@@ -1,0 +1,92 @@
+# M3b: Browser smoke tests
+
+Status: approved by Arthur 2026-12-07 ("M3b ok": all four recommended decisions under "Decisions for Arthur"). Coder: Sonnet, brief `notes/2026-12-07-M3b-coder-prompt.md`. Implemented and verified by the coordinator 2026-12-07; waiting for Arthur's commit, the first CI run and his approval of the reference screenshots.
+
+## Goal
+
+Arthur's manual smoke test before each commit and release becomes an automated test in a real Chrome. It loads the built extension, presses real keys and clicks on the new tab and options pages, and fails when TabList closes the wrong tab, loses a setting, breaks a shortcut, logs an error or loads anything remote. It also compares screenshots of the main views with reference images Arthur approves once. It runs on Arthur's Mac and in GitHub Actions.
+
+## Starting point (2026-12-07, commit `29effe5`)
+
+- M3 Correctness is done: 653 Jest tests in jsdom, with fakes for Chrome. What jsdom cannot show (focus with `inert` and `<dialog>`, real event orders, CSS, rendering, Chrome's own API behaviour) was checked by hand, by Arthur and by the reviewers' throwaway headless-Chrome scripts.
+- The reviewers' scripts (`/private/tmp/tablist-M3-recheck.DuMlVA/*.mjs`, outside the repository) show the method works in headless Chrome 158.
+- No browser-test tooling in the repository. Install scripts of dependencies are denied (`.npmrc` `strict-allow-scripts=true`, `allowScripts` in `package.json`).
+
+## In scope
+
+1. **Tooling.**
+   - Dev dependency `puppeteer` (26.0.0, the latest; it drives Chrome for Testing 158.0.8127.91: https://pptr.dev/supported-browsers). Justification in the commit message, as AGENTS.md requires.
+   - Its automatic browser download stays blocked (`"puppeteer": false` in `allowScripts`). A script, `npm run browsers`, installs Chrome for Testing explicitly (`npx puppeteer browsers install`: https://pptr.dev/guides/installation) into `.cache/puppeteer` inside the repository, set by `.puppeteerrc.cjs` (`cacheDirectory`: https://pptr.dev/guides/configuration). That folder is git-ignored, so nothing is written to Arthur's home folder.
+   - The extension is loaded with `puppeteer.launch({ enableExtensions: true })` and `browser.installExtension(path)`, whose result gives the extension id (https://pptr.dev/guides/chrome-extensions). New headless mode (https://developer.chrome.com/docs/extensions/how-to/test/end-to-end-testing). The tests use a fresh temporary profile every run.
+   - Tests in `tests/browser/`, run by Jest with a separate config (`jest.browser.config.js`, Node environment), against a fresh build in `check-build/`.
+2. **Behaviour tests** (one file per subject; each opens the new tab page with a known set of tabs, groups and windows created through the real `chrome.tabs` / `chrome.tabGroups` APIs):
+   - Page opens: the list matches the window's tabs and groups; no console error or uncaught exception; no request to `http:`, `https:` or another extension; favicons load.
+   - Tab actions by key and by button: `x`, `m`, `r`, `p`, `a`; with `Ctrl`/`Cmd`/`Alt` held nothing happens; a held key does not repeat a close.
+   - The two M3 wrong-tab cases: a tab moved into a folded group is not reachable by `Tab`/`Shift`+arrows and `x` closes nothing; a tab moved to another window while the page renders is never closed from this page.
+   - Keyboard navigation, folding, keyboard drag (including from a theme radio), selection mode (`s`, `Shift`+click), the action dialogs with page text containing markup, Help/About/Shortcuts as modal dialogs (`x` behind Help closes nothing), a tab switch with `Ctrl`+`Shift`+`Tab` and back.
+   - Two new tab pages folding at once keep both folds.
+   - Options page: each control saves only its key; a value set by a second options page is not rolled back; Restore Defaults after confirmation; the theme reaches the new tab page.
+3. **Screenshots:** new tab page (light and dark theme, round and square style, a folded and an open group), Help, About, Shortcuts, an action dialog, the options page. Fixed viewport and device scale, animations off (`prefers-reduced-motion` emulated). Compared with reference PNGs in `tests/browser/screenshots/`; a difference over a small threshold fails and writes the actual and diff images to a git-ignored folder.
+4. **Chrome 132, the minimum** (`minimum_chrome_version`): run the behaviour tests once on Chrome for Testing 132 (`npx @puppeteer/browsers install chrome@132`: https://pptr.dev/browsers-api). If Puppeteer 26 cannot drive it (for example the extension-install call is newer than 132), report that and use `--load-extension` launch arguments instead; if neither works, record it as an open issue.
+5. **CI:** a second job in `.github/workflows/check.yml` that builds, installs the browser (cached between runs by its version), and runs the browser tests and screenshots on `ubuntu-latest`.
+6. **Docs:** `DEVELOPMENT.md` (how to run, how to update reference screenshots), `docs/release-checklist.md` (the manual steps that stay: Chrome's own UI, the Store update, Arthur's real profile), `AGENTS.md` (the new gate).
+
+## Out of scope
+
+- Fixing bugs the tests find: each is reported with its reproduction and goes to M4 or a fix round, as Arthur decides.
+- Other browsers (Edge, Brave), and Firefox.
+- Performance measuring in a real browser (M5 Performance; these tools may serve it later).
+- Changing `src/` other than what a test needs to find an element; any such change is listed.
+
+## Decisions for Arthur
+
+1. **Puppeteer as a dev dependency**, with Chrome for Testing (about 170 MB on macOS) installed by `npm run browsers` into `.cache/puppeteer` in the repository (git-ignored), not by an install script and not in your home folder. Recommended.
+2. **Screenshot comparison without another dependency:** the test decodes and compares the two PNGs inside the same headless Chrome (canvas pixel data), so there is no `pixelmatch`/`pngjs`. Recommended. The alternative adds two small dev dependencies.
+3. **A separate gate:** `npm run test:browser` (about a minute) is not part of `npm run check`, which stays fast and offline; CI runs both on every push and pull request. AGENTS.md "Tooling and quality gates" says so. Recommended. The alternative puts it in `npm run check`, which then needs the browser installed first.
+4. **Reference screenshots come from CI (Linux)** and are compared only there; on the Mac the same tests run without the image comparison, because font smoothing differs between systems. You approve the reference set once, from the CI run's uploaded images. Recommended. The alternative keeps two sets (Linux and macOS) and you approve both.
+
+## Contracts touched
+
+- None in `docs/design.md`: no setting, permission, shortcut or manifest change. The tests read the contract (§3, §5) and check it.
+- `package.json` (dev dependency, scripts, `allowScripts`), `.gitignore`, CI workflow.
+
+## Exit criteria
+
+| Criterion | How it is verified |
+|---|---|
+| Each automated smoke step fails on a deliberate break of what it checks | List of breaks in the report (scratch copy), each with the failing test |
+| Green locally and in GitHub Actions | Command output and the CI run |
+| Nothing written outside the repository except the temporary profile | The browser in `.cache/puppeteer`; `ls ~/.cache/puppeteer` unchanged |
+| Arthur approves the reference screenshots | His "ok" on the CI images |
+| Chrome 132 result recorded | Report |
+| `npm run check` unchanged and green; `npm audit` 0 | Numbers in the report |
+| Manual steps that remain are in the release checklist | Coordinator reads it |
+
+## Review plan
+
+New dev dependency and CI change: second-model review by Claude Opus at xhigh (Arthur, 2026-12-07: Astra is kept for hard reviews), as a sub-agent or pasted session, as Arthur prefers.
+
+## Estimate
+
+M: one Sonnet coder session in steps (1 tooling and page-open test; 2 behaviour tests; 3 screenshots; 4 Chrome 132; 5 CI), each checked by the coordinator.
+
+## Report
+
+**Built** (Sonnet coder; plan reviewed and continued by the coordinator):
+- `puppeteer` 26.0.0 as the only new dev dependency, install script denied (`allowScripts`); `npm run browsers` installs Chrome for Testing 158.0.8127.91 into `.cache/puppeteer` (`.puppeteerrc.cjs`, git-ignored). `npm run test:browser` builds `check-build/` and runs Jest with `jest.browser.config.js` (ESM, `--experimental-vm-modules`; Puppeteer is ESM-only). The unit Jest config ignores `tests/browser/`.
+- `tests/browser/`: 65 tests in 9 files (page open, tab actions, wrong tab, navigation, popups, selection, folding, options, screenshots), helpers for the session (temporary profile under `os.tmpdir()`, removed in `finally`), seeding through real `chrome.*` calls, holding one Chrome call, ordering barriers, the §3.1 key contract, and screenshots. No change to `src/`.
+- The new tab page is opened as `chrome-extension://<id>/newtab.html`; one test proves `chrome_url_overrides` (Chrome keeps reporting `chrome://newtab/` as the URL; `location.href` is the extension page).
+- Screenshots: nine views, compared in the same headless Chrome (`createImageBitmap`, `OffscreenCanvas`), only in CI; tolerances named in `screenshots.ts`.
+- `tests/browser/tsconfig.json` with Node types; the root `tsconfig.json` excludes `tests/browser` and `npm run typecheck` checks both. (The coder first put `node` into the root `types`, repeating agent lesson 25; the coordinator sent it back. Proof: `process.env` in `src/` fails `npm run typecheck` with "Cannot find name 'process'".)
+- CI: a `browser` job (sysctl for Chrome's sandbox on Ubuntu, `actions/cache@v6` keyed by the Puppeteer version, `actions/upload-artifact@v7` of `tests/browser/__output__/`). Action majors from GitHub's release pages on 2026-12-07.
+- Chrome 132: Puppeteer 26 cannot install an extension there (`Extensions.loadUnpacked: Method not available`); `test:browser:132` loads it with `--load-extension` and computes the id. 56 of 56 behaviour tests pass on 132.0.6834.159.
+
+**Verified by the coordinator:** the patch on a fresh copy of `29effe5`: `npm run check` exit 0 (653 tests, both type-checks, 0 findings), `npm run browsers` then `npm run test:browser` 65 of 65 in 29.9 s; `~/.cache/puppeteer` absent before and after; no `tablist-browser-test-*` folder left. Own breaks: `showModal()` → `show()` failed 4 popup tests; `inert` not set on fold failed 2 tests (wrong tab, folding). Applied to the project: `npm run check` exit 0.
+
+**Coder's numbers:** 10 consecutive full runs green (two flaky tests fixed before that); 14 deliberate breaks, each caught (wrong row for `x`; `inert`; window check; console error; remote image; whole-form save; non-modal popup; visible CSS change at 0.12–0.86 % of pixels; fold lock; key repeat; modifiers; a default value; the tab-switch reset; group name through `innerHTML`). Weak spot: the window check in `confirmTabHere` is caught by one browser test only (the render protection hides the other case).
+
+**Bug found (not fixed, for M4):** B1, `Favicons.faviconURL` (`src/js/lib/Favicons.ts:130-139`) prefixes `https://` to a URL without `//`, so a `data:` or `about:blank` tab logs "Invalid URL for favicon" as an error; the fallback icon shows. `pageOpen.test.ts` has a `test.failing` for it: change it to `test` when fixed.
+
+**Not verified:** the CI job has not run on GitHub yet (sandbox, cache, Linux fonts, `ubuntu-latest` now 26.04); the screenshot tolerances are untuned until the first CI runs; only Chrome for Testing 158 and 132, not branded Chrome stable.
+
+**Proposed spec changes:** none. The manual steps that stay are in `docs/release-checklist.md` (local).

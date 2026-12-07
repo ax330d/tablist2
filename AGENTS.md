@@ -17,7 +17,7 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
   | Need | Tool |
   |---|---|
   | Bundling, HTML includes | Parcel 2 with @parcel/config-webextension, posthtml-include |
-  | Tests | Jest 30, ts-jest, jsdom, jest-webextension-mock |
+  | Tests | Jest 30, ts-jest, jsdom, jest-webextension-mock; Puppeteer with Chrome for Testing for the browser tests |
   | Lint | ESLint 10 with typescript-eslint; Stylelint with stylelint-config-recommended |
   | Formatting | Prettier (TS, JS, JSON, CSS; not HTML) |
   | Unused code | knip |
@@ -105,12 +105,13 @@ Arthur asks every coordinator session to use sub-agents. This is a standing, exp
 - Test the failure paths: a tab that no longer exists, an API call that rejects, settings missing or of the wrong type in storage.
 - Tests are deterministic: fake timers (`jest.useFakeTimers`), no real waits.
 - **A test must be able to fail.** When fixing a bug, first add a test that reproduces it. Break each safety check on purpose in a scratch copy of the tree (never in place) and confirm a test fails; list those mutations in the report.
-- What unit tests can't show (rendering, drag and drop, real Chrome behaviour) gets a manual check in a real browser with the unpacked extension, written in the report as steps and result.
+- What unit tests can't show (rendering, focus, real event orders, real Chrome behaviour) gets a browser test in `tests/browser/` (`npm run test:browser`: Puppeteer drives Chrome for Testing with the built extension). Browser tests wait for conditions, never fixed sleeps; a "nothing happened" assertion needs an ordering barrier (`barrierByClosing`) or a held call (`hold.ts`). What they can't reach either (Chrome's own UI, a real profile) gets a manual check, written in the report as steps and result.
 
 ## Tooling and quality gates
 
 - `tsc --noEmit` (strict), ESLint (`eslint.config.js`, committed), knip, Jest; `npm audit` for known vulnerable packages (needs the network).
 - One command runs every gate except `npm audit`, which needs the network: `npm run check`. GitHub Actions runs it on every push and pull request (`.github/workflows/check.yml`).
+- The real-Chrome tests are a second gate, not part of `npm run check` (it stays fast and offline): `npm run test:browser`, after `npm run browsers` installed Chrome for Testing into the git-ignored `.cache/puppeteer`. CI runs it on every push and pull request, with the screenshot comparison. A change to anything a person sees or presses runs it before it is reported done.
 - Small, focused commits with descriptive messages (not "minor upd"). One milestone per branch.
 
 ## Releases

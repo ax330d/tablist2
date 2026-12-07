@@ -23,3 +23,5 @@ notes
 HANDOFF.md
 docs/release-checklist.md
 check-build
+.cache/
+tests/browser/__output__/

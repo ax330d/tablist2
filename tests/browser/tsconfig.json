@@ -1,0 +1,10 @@
+{
+  // The browser tests run in Node (Puppeteer) and also contain page-side code that uses the DOM and chrome.* APIs.
+  // Node types are limited to this folder so that src/ stays checked without Node globals.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "jest", "chrome"]
+  },
+  "include": ["./**/*"],
+  "exclude": []
+}

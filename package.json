@@ -18,10 +18,14 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
+    "test:browser": "npm run check:build && node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.browser.config.js",
+    "browsers": "puppeteer browsers install chrome",
+    "browsers:132": "puppeteer browsers install chrome@132",
+    "test:browser:132": "npm run check:build && TABLIST_CHROME_MAJOR=132 node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.browser.config.js --testPathIgnorePatterns screenshots",
     "start": "parcel watch src/manifest.json src/options.html --no-hmr --dist-dir dist_dev",
     "build": "rm -rf dist && parcel build src/manifest.json src/options.html --no-content-hash --no-source-maps --no-scope-hoist --dist-dir dist",
     "knip": "knip",
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tests/browser",
     "lint": "eslint --max-warnings 0 src tests",
     "stylelint": "stylelint \"src/**/*.css\"",
     "format": "prettier --write .",
@@ -61,6 +65,7 @@
     "posthtml-doctype": "^1.1.1",
     "posthtml-include": "^2.0.1",
     "prettier": "^3.10.2",
+    "puppeteer": "^26.0.0",
     "stylelint": "^18.2.0",
     "stylelint-config-recommended": "^19.1.0",
     "ts-jest": "^29.4.15",
@@ -74,6 +79,7 @@
     "@parcel/watcher": false,
     "@swc/core": false,
     "lmdb": false,
-    "msgpackr-extract": false
+    "msgpackr-extract": false,
+    "puppeteer": false
   }
 }

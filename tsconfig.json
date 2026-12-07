@@ -29,5 +29,7 @@
     "allowUnusedLabels": false,
     "allowUnreachableCode": false
   },
-  "include": ["src/**/*", "tests/**/*"]
+  "include": ["src/**/*", "tests/**/*"],
+  // The browser tests run in Node and have their own tsconfig; Node globals must not type-check in src/.
+  "exclude": ["tests/browser"]
 }

@@ -4,7 +4,7 @@
  * nothing, other pages follow `storage.onChanged`, and the stored map is read strictly.
  * The second page is played by writing to storage directly, as another page would.
  */
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { WINDOW_ID } from '../../helpers/fakeChrome';
 import { DEFAULT_OPTIONS } from '../../../src/js/lib/constants';
@@ -32,7 +32,7 @@ async function setup(known: Record<number, boolean> = {}, options = {}) {
   page.fake.addGroup({ id: 5 });
   page.fake.addGroup({ id: 6 });
   await chrome.storage.session.clear();
-  await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  await renderList(page);
   await flushPromises();
   const container = (id: number) => page.container.querySelector<HTMLElement>(`[data-group-id="${id}"]`)!;
   const click = async (id: number) => {
@@ -59,7 +59,7 @@ describe('a fold writes only its own entry (finding 6)', () => {
     page.fake.addGroup({ id: 5 });
     await chrome.storage.session.clear();
     (chrome.storage.session.set as jest.Mock).mockClear();
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await flushPromises();
     expect(page.container.querySelector('.tab-group-container')!.classList.contains('collapsed')).toBe(
       known[5] === true,

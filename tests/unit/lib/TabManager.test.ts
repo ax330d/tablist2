@@ -2,7 +2,7 @@ import type { Options } from '../../../src/js/lib/constants';
 import { DEFAULT_OPTIONS } from '../../../src/js/lib/constants';
 import { TabManager } from '../../../src/js/lib/TabManager';
 // LINE_TEMPLATE is the real tab line template, so the tests fail when its class names and the code drift apart.
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { logError } from '../../../src/js/lib/logging';
 import LINE_TEMPLATE from '../../../src/html/newtab-template.html';
@@ -28,7 +28,7 @@ function makeTab(id: number, url: string): chrome.tabs.Tab {
 }
 
 function makeManager(options: Partial<Options>): TabManager {
-  return new TabManager(document.createElement('div'), { ...DEFAULT_OPTIONS, ...options });
+  return new TabManager(document.createElement('div'), { ...DEFAULT_OPTIONS, ...options }, jest.fn());
 }
 
 beforeEach(() => {
@@ -96,7 +96,7 @@ describe('TabManager.resetActiveTabId (N1)', () => {
   async function setup(tabs: Array<Partial<chrome.tabs.Tab> & { id: number }>) {
     getManifest.mockReturnValue(manifestWithNewTab());
     const page = buildPage({ tabs });
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     return page;
   }
 
@@ -146,7 +146,7 @@ describe('automatic discard of old tabs (discard_old_tabs)', () => {
   async function render(options: Partial<Options>, tab: Partial<chrome.tabs.Tab>) {
     getManifest.mockReturnValue(manifestWithNewTab());
     const page = buildPage({ options, tabs: [{ ...tab, id: 1 }] });
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await flushPromises();
     return page;
   }
@@ -171,7 +171,7 @@ describe('automatic discard of old tabs (discard_old_tabs)', () => {
     const page = buildPage({ options: { discard_old_tabs: 3 }, tabs: [{ id: 1, lastAccessed: Date.now() - 4 * DAY }] });
     const tabs = await chrome.tabs.query({ currentWindow: true });
     page.fake.vanish(1);
-    await page.tabManager.renderTabs(tabs, page.groupManager);
+    await renderList(page, tabs);
     await flushPromises();
     expect(logError).toHaveBeenCalledWith('TabManager', expect.stringContaining('auto-discard'), expect.any(Error));
     expect(page.container.querySelector('[data-tab-id="1"]')).not.toBeNull();
@@ -184,7 +184,7 @@ describe('keep_one_tablist closes the extra new tab pages of this window (findin
   async function render(tabs: Array<Partial<chrome.tabs.Tab> & { id: number }>, keep = true) {
     getManifest.mockReturnValue(manifestWithNewTab());
     const page = buildPage({ options: { keep_one_tablist: keep }, tabs: tabs.map((t, index) => ({ index, ...t })) });
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await flushPromises();
     return page;
   }
@@ -234,7 +234,7 @@ describe('keep_one_tablist closes the extra new tab pages of this window (findin
       ],
     });
     (page.fake.tabs.remove as jest.Mock).mockRejectedValueOnce(new Error('boom'));
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await flushPromises();
     expect(logError).toHaveBeenCalledWith('TabManager', expect.stringContaining('1'), expect.any(Error));
   });

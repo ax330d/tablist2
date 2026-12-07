@@ -6,7 +6,7 @@
  * The strip order and window of the tabs come from the Chrome fake (tests/helpers/fakeChrome.ts); the test fires the
  * events in the order it wants.
  */
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { deferred, flushPromises } from '../../helpers/deferred';
 import { WINDOW_ID } from '../../helpers/fakeChrome';
 import * as utils from '../../../src/js/lib/utils';
@@ -29,7 +29,7 @@ async function setup(specs: Spec[], groups: number[] = [], options = {}) {
   const page = buildPage({ tabs: specs.map((s, index) => ({ index, ...s })), options });
   groups.forEach((id) => page.fake.addGroup({ id, title: `G${id}` }));
   const render = async () => {
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await flushPromises();
   };
   await render();
@@ -88,9 +88,14 @@ describe('a created tab is reconciled by id where its line is committed (finding
       return original(tab);
     });
 
+    // The event is noted before the render takes its mark (so the render is not stale); its handler is held at the
+    // window lookup until the render is building.
+    const windowLookup = holdNext(page.fake.windows.getCurrent as jest.Mock);
+    const creating = page.fake.emit.tabCreated.emit(created);
     const rendering = page.render();
     await flushPromises();
-    await page.fire(page.fake.emit.tabCreated.emit(created)); // commits while the render is not done
+    windowLookup.resolve();
+    await page.fire(creating); // commits while the render is not done
     expect(page.ids()).toEqual([]); // nothing was put into the list the render is about to fill
     expect(page.debounceRender).toHaveBeenCalledTimes(1);
     renderGate.resolve();

@@ -3,7 +3,7 @@
  * the event of any other tab is a foreign move and renders; a drop that Chrome rejected leaves no echo to wait for
  * and asks for a render of the real order.
  */
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { deferred, flushPromises } from '../../helpers/deferred';
 import { WINDOW_ID } from '../../helpers/fakeChrome';
 import { logError } from '../../../src/js/lib/logging';
@@ -26,7 +26,7 @@ async function setup() {
       { id: 3, index: 2 },
     ],
   });
-  await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  await renderList(page);
   const dropHandler = (
     page.dragDropManager as unknown as {
       dropHandler: { handleDropLogic(el: HTMLElement, target: HTMLElement): void };

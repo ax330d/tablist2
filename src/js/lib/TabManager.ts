@@ -13,7 +13,7 @@ import { isSecureUrl, days, updateDomIndices } from './utils';
 
 const E_TYPE = 'TabManager';
 
-/** What a render needs to tell whether the tabs it was given are still the window's tabs: see `snapshotMark`. */
+/** What a render needs to tell whether the tabs it was given are still the window's tabs: see `currentRevision`. */
 export interface SnapshotMark {
   revision: number;
   /** The window the snapshot is of; `undefined` if Chrome did not say, then any change counts. */
@@ -68,8 +68,13 @@ export class TabManager {
    * Creates a new TabManager instance.
    * @param container - The HTML element that will contain the tab lines.
    * @param options - Configuration options for tab rendering and behavior.
+   * @param requestRender - Asks the page for one (debounced) render; used when a line was removed for a tab that may still exist.
    */
-  constructor(container: HTMLElement, options: Options) {
+  constructor(
+    container: HTMLElement,
+    options: Options,
+    private readonly requestRender: () => void,
+  ) {
     this.container = container;
     this.options = options;
     this.ownPageUrl = newTabPageUrl();
@@ -116,7 +121,11 @@ export class TabManager {
 
     tabLine.querySelector('.drag-handle')?.setAttribute('draggable', 'true');
     await this.updateTabContent(tabLine, tab);
-    setupTabActions(tabLine, (id) => this.removeTabLine(id));
+    setupTabActions(
+      tabLine,
+      (id) => this.removeTabLine(id),
+      () => this.requestRender(),
+    );
     if (!this.options.show_full_title) {
       tabLine.querySelector('.text-container-title')?.classList.add('hide-text-overflow');
     }
@@ -256,13 +265,13 @@ export class TabManager {
    * shows a change after the tabs were asked for puts nothing in the list (the caller schedules a fresh one).
    * @param tabs - The list of Chrome tabs to render.
    * @param groupManager - The GroupManager instance for handling tab groups.
-   * @param mark - From `snapshotMark`, taken before the tabs were asked for; without it the render cannot be stale.
+   * @param mark - Taken (`currentRevision` and the window) before the tabs were asked for, as `NewTabPage.renderTabs` does.
    * @returns How the render ended.
    */
   public async renderTabs(
     tabs: chrome.tabs.Tab[],
     groupManager: GroupManager,
-    mark?: SnapshotMark,
+    mark: SnapshotMark,
   ): Promise<RenderResult> {
     this.pendingRenders++;
     try {
@@ -277,12 +286,8 @@ export class TabManager {
     return this.pendingRenders > 0;
   }
 
-  private async render(
-    tabs: chrome.tabs.Tab[],
-    groupManager: GroupManager,
-    mark?: SnapshotMark,
-  ): Promise<RenderResult> {
-    if (mark && this.isStale(mark)) return 'stale'; // before the list is touched: the old one stays
+  private async render(tabs: chrome.tabs.Tab[], groupManager: GroupManager, mark: SnapshotMark): Promise<RenderResult> {
+    if (this.isStale(mark)) return 'stale'; // before the list is touched: the old one stays
     const generation = ++this.renderGeneration;
     // Cleared before the lines are built, not after: building 500 lines next to 500 old ones is 8 times slower in jsdom.
     this.clearList(groupManager);

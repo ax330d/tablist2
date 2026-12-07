@@ -5,7 +5,7 @@
  */
 import { installFakeChrome, WINDOW_ID, type FakeChrome } from '../../helpers/fakeChrome';
 import { loadPageDom } from '../../helpers/dom';
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { deferred, flushPromises } from '../../helpers/deferred';
 import { logError } from '../../../src/js/lib/logging';
 
@@ -32,24 +32,24 @@ async function settle(ms = 0) {
   await flushPromises();
 }
 
-describe('a render that a structural event overtook (A2)', () => {
-  /** The page started through its entry point with tabs 1 to 3 shown. */
-  async function startPage() {
-    const fake = installFakeChrome([{ id: 1 }, { id: 2 }, { id: 3 }]);
-    const container = loadPageDom();
-    // The page's own copy of the modules (the registry is fresh per call): a spy must be on that copy.
-    let dragDrop!: typeof import('../../../src/js/lib/DragDropManager');
-    await jest.isolateModulesAsync(async () => {
-      await import('../../../src/js/newTabPage');
-      dragDrop = await import('../../../src/js/lib/DragDropManager');
-    });
-    await settle(500);
-    const ids = () =>
-      [...container.querySelectorAll<HTMLElement>('.data-container')].map((l) => Number(l.dataset['tabId']));
-    expect(ids()).toEqual([1, 2, 3]);
-    return { fake, container, ids, dragDrop };
-  }
+/** The page started through its entry point with tabs 1 to 3 shown. */
+async function startPage() {
+  const fake = installFakeChrome([{ id: 1 }, { id: 2 }, { id: 3 }]);
+  const container = loadPageDom();
+  // The page's own copy of the modules (the registry is fresh per call): a spy must be on that copy.
+  let dragDrop!: typeof import('../../../src/js/lib/DragDropManager');
+  await jest.isolateModulesAsync(async () => {
+    await import('../../../src/js/newTabPage');
+    dragDrop = await import('../../../src/js/lib/DragDropManager');
+  });
+  await settle(500);
+  const ids = () =>
+    [...container.querySelectorAll<HTMLElement>('.data-container')].map((l) => Number(l.dataset['tabId']));
+  expect(ids()).toEqual([1, 2, 3]);
+  return { fake, container, ids, dragDrop };
+}
 
+describe('a render that a structural event overtook (A2)', () => {
   /**
    * Holds the next `tabs.query` after it has captured its result, as Chrome can when the answer is on its way.
    * Returns the gate that lets it go.
@@ -104,6 +104,36 @@ describe('a render that a structural event overtook (A2)', () => {
     held.release();
     await settle(150);
     expect(ids()).toEqual([1, 2]);
+  });
+
+  const GROUP = { id: 5, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup;
+  const tab2 = { id: 2, windowId: WINDOW_ID, groupId: -1, index: 1 } as chrome.tabs.Tab;
+
+  // Each structural event must note itself, whatever the handler does after: a render held after its query and
+  // released after the event must not commit. The lines of the old list stay (the same elements), so a commit shows.
+  it.each<[string, (fake: FakeChrome) => unknown[]]>([
+    ['tabs.onUpdated with a group', (f) => f.emit.tabUpdated.emit(2, { groupId: 5 }, tab2)],
+    ['tabs.onCreated', (f) => f.emit.tabCreated.emit({ ...tab2, id: 50, index: 3 })],
+    ['tabs.onRemoved', (f) => f.emit.tabRemoved.emit(77, { windowId: WINDOW_ID, isWindowClosing: false })],
+    ['tabs.onMoved', (f) => f.emit.tabMoved.emit(2, { windowId: WINDOW_ID, fromIndex: 1, toIndex: 2 })],
+    ['tabs.onAttached', (f) => f.emit.tabAttached.emit(98, { newWindowId: WINDOW_ID, newPosition: 5 })],
+    ['tabs.onDetached', (f) => f.emit.tabDetached.emit(98, { oldWindowId: WINDOW_ID, oldPosition: 5 })],
+    ['tabs.onReplaced', (f) => f.emit.tabReplaced.emit(60, 61)],
+    ['tabGroups.onCreated', (f) => f.emit.groupCreated.emit(GROUP)],
+    ['tabGroups.onMoved', (f) => f.emit.groupMoved.emit(GROUP)],
+    ['tabGroups.onRemoved', (f) => f.emit.groupRemoved.emit(GROUP)],
+  ])('does not commit a render that %s overtook', async (_name, deliver) => {
+    const { fake, container } = await startPage();
+    const before = [...container.querySelectorAll('.data-container')];
+    const held = await startHeldRender(fake);
+
+    await Promise.all(deliver(fake));
+    held.release();
+    await settle();
+
+    const after = [...container.querySelectorAll('.data-container')];
+    expect(after.slice(0, 3)).toEqual(before);
+    before.forEach((line, i) => expect(after[i]).toBe(line)); // not rebuilt
   });
 
   it('schedules one fresh render, not one per event, however many events came', async () => {
@@ -162,7 +192,7 @@ describe('what the page remembers after a stale render matches the empty list (A
   it('has no count, recent tab, open options or group containers until the fresh render', async () => {
     const page = buildPage({ tabs: [{ id: 1 }, { id: 2, lastAccessed: 50 }] });
     const tabs = await chrome.tabs.query({ currentWindow: true });
-    await page.tabManager.renderTabs(tabs, page.groupManager);
+    await renderList(page, tabs);
     expect(page.tabManager.tabCount).toBe(2);
     expect(page.tabManager.recentActiveTabId).toBe(2);
     const line = page.container.querySelector<HTMLElement>('.data-container')!;
@@ -187,7 +217,7 @@ describe('what the page remembers after a stale render matches the empty list (A
   it('leaves the list alone when the event came before the render started clearing it', async () => {
     const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }] });
     const tabs = await chrome.tabs.query({ currentWindow: true });
-    await page.tabManager.renderTabs(tabs, page.groupManager);
+    await renderList(page, tabs);
     const mark = { revision: page.tabManager.currentRevision(), windowId: WINDOW_ID };
     page.tabManager.noteStructureChange(WINDOW_ID);
     expect(await page.tabManager.renderTabs(tabs, page.groupManager, mark)).toBe('stale');
@@ -199,7 +229,7 @@ describe('what the page remembers after a stale render matches the empty list (A
 describe('actions check that the tab is still in this window (A3)', () => {
   async function setup() {
     const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }] });
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     const line = page.container.querySelector<HTMLElement>('.data-container[data-tab-id="1"]')!;
     const press = async (key: string) => {
       line.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
@@ -253,5 +283,24 @@ describe('actions check that the tab is still in this window (A3)', () => {
     expect(page.fake.tabs.remove).not.toHaveBeenCalled();
     expect(page.line.isConnected).toBe(true);
     expect(logError).toHaveBeenCalledWith('TabActions', expect.stringContaining('window'), expect.any(Error));
+  });
+});
+
+describe('a line removed because its tab could not be read (M3 R6 re-check, finding 4)', () => {
+  it('comes back with the one render that is requested, if the tab exists', async () => {
+    const { fake, container, ids } = await startPage();
+    fake.tabs.get.mockRejectedValueOnce(new Error('cannot read'));
+    fake.tabs.query.mockClear();
+
+    container
+      .querySelector('[data-tab-id="2"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true }));
+    await settle();
+    expect(ids()).toEqual([1, 3]); // the line went
+    expect(fake.tabs.update).not.toHaveBeenCalled();
+
+    await settle(150); // the one render
+    expect(fake.tabs.query).toHaveBeenCalledTimes(1);
+    expect(ids()).toEqual([1, 2, 3]);
   });
 });

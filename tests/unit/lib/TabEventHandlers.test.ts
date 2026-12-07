@@ -2,7 +2,7 @@
  * Event orders that can happen in Chrome (docs/agent-lessons.md): events for a tab arrive while its line is still
  * being built, and the first query and `onCreated` can both report the same tab.
  */
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { deferred, flushPromises } from '../../helpers/deferred';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
@@ -15,7 +15,7 @@ const titleOf = (container: HTMLElement, id: number) =>
 /** A page with tab 1 rendered, and tab 2's line held back until the test releases it. */
 async function setup() {
   const page = buildPage({ tabs: [{ id: 1 }] });
-  await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  await renderList(page);
   const gate = deferred();
   const original = page.tabManager.createTabLine.bind(page.tabManager);
   let held = false;
@@ -65,7 +65,7 @@ describe('tab events that arrive while onCreated is still building the line', ()
 
   it('N4c: a tab that the first render already shows does not get a second line', async () => {
     const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }] });
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
 
     await Promise.all(page.fake.emit.tabCreated.emit(page.fake.state.tabs.get(2)!));
     await flushPromises();
@@ -91,7 +91,7 @@ describe('N4c: a full render shows the tab while onCreated is still building its
     const { page, gate, created } = await setup();
     const done = page.fake.emit.tabCreated.emit(created);
     await flushPromises();
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     gate.resolve();
     await Promise.all(done);
     await flushPromises();
@@ -113,10 +113,10 @@ describe('N5: overlapping renders', () => {
       return original(tab);
     });
 
-    const older = page.tabManager.renderTabs(all, page.groupManager);
+    const older = renderList(page, all);
     first = false;
     page.fake.vanish(3);
-    await page.tabManager.renderTabs(all.slice(0, 2), page.groupManager);
+    await renderList(page, all.slice(0, 2));
     gate.resolve();
     await older;
 
@@ -127,10 +127,10 @@ describe('N5: overlapping renders', () => {
 
   it('empties the list before it builds the new lines (500 lines built beside 500 old ones are 8 times slower in jsdom)', async () => {
     const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }] });
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     expect(page.container.children).toHaveLength(2);
 
-    const pending = page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    const pending = renderList(page, await chrome.tabs.query({ currentWindow: true }));
     expect(page.container.children).toHaveLength(0);
     await pending;
     expect(page.container.children).toHaveLength(2);
@@ -140,8 +140,8 @@ describe('N5: overlapping renders', () => {
     const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }, { id: 3 }] });
     const tabs = () => chrome.tabs.query({ currentWindow: true });
 
-    const first = page.tabManager.renderTabs(await tabs(), page.groupManager);
-    const second = page.tabManager.renderTabs(await tabs(), page.groupManager);
+    const first = renderList(page, await tabs());
+    const second = renderList(page, await tabs());
     await Promise.all([first, second]);
 
     expect(page.container.querySelectorAll('.data-container')).toHaveLength(3);

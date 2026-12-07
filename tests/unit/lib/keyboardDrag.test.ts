@@ -4,7 +4,7 @@
  * Enter on a group header follows the same rules. jsdom has no layout; the drop position comes from the order of the
  * drag positions (see groupsAndDrag.test.ts).
  */
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
@@ -23,7 +23,7 @@ async function setup() {
   });
   page.fake.addGroup({ id: 7, title: 'Reading' });
   const render = async () => {
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await flushPromises();
     await jest.advanceTimersByTimeAsync(600);
   };

@@ -6,7 +6,7 @@
 import { DialogManager } from '../../../src/js/lib/DialogManager';
 import { DragDropManager } from '../../../src/js/lib/DragDropManager';
 import { showPopup } from '../../../src/js/lib/popup';
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { installDialogPolyfill } from '../../helpers/dialogPolyfill';
 import { flushPromises } from '../../helpers/deferred';
 
@@ -60,7 +60,7 @@ async function setup() {
   page.fake.addGroup({ id: 5, title: 'G' });
   const dialogManager = new DialogManager(page.container);
   dialogManager.setupTabSelection();
-  await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  await renderList(page);
   const opener = document.createElement('a');
   opener.id = 'footer-help';
   opener.tabIndex = 0;

@@ -3,7 +3,7 @@
  * (docs/milestones/M3.md item 12): the normal case, an event of another window, and "the tab or group is already
  * gone". Events are fired by the test in the order it wants; the fake rejects like Chrome for a missing tab or group.
  */
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { WINDOW_ID } from '../../helpers/fakeChrome';
 import { logError } from '../../../src/js/lib/logging';
@@ -21,7 +21,7 @@ async function setup() {
     tabs: [{ id: 1 }, { id: 2 }, { id: 3, groupId: 5 }, { id: 4, groupId: 5 }],
   });
   page.fake.addGroup({ id: 5, title: 'Reading' });
-  await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  await renderList(page);
   await flushPromises();
   const line = (id: number) => page.container.querySelector<HTMLElement>(`.data-container[data-tab-id="${id}"]`);
   const ids = () => [...page.container.querySelectorAll<HTMLElement>('.data-container')].map((l) => l.dataset['tabId']);
@@ -104,7 +104,7 @@ describe('tabs.onUpdated', () => {
   it('ungrouping a tab from the middle of a group puts its line in the list, after the group (scope addition)', async () => {
     const page = buildPage({ tabs: [{ id: 1, groupId: 5 }, { id: 2, groupId: 5 }, { id: 3, groupId: 5 }, { id: 4 }] });
     page.fake.addGroup({ id: 5 });
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await flushPromises();
     // Chrome moves the ungrouped tab behind its former group: tabs 1, 3, 2, 4.
     const left = { ...page.fake.state.tabs.get(2)!, groupId: -1, index: 2 };
@@ -327,7 +327,7 @@ describe('tabGroups.onUpdated', () => {
 
     const synced = buildPage({ tabs: [{ id: 3, groupId: 5 }], options: { sync_group_folding: true } });
     synced.fake.addGroup({ id: 5 });
-    await synced.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), synced.groupManager);
+    await renderList(synced);
     await flushPromises();
     await Promise.all(synced.fake.emit.groupUpdated.emit(group({ collapsed: true })));
     await flushPromises();
@@ -337,7 +337,7 @@ describe('tabGroups.onUpdated', () => {
   it('does not undo a fold the user just made on this page, but follows a later change', async () => {
     const synced = buildPage({ tabs: [{ id: 3, groupId: 5 }], options: { sync_group_folding: true } });
     synced.fake.addGroup({ id: 5 });
-    await synced.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), synced.groupManager);
+    await renderList(synced);
     await flushPromises();
     const folded = () => synced.container.querySelector('.tab-group-container')!.classList.contains('collapsed');
     synced.container.querySelector<HTMLElement>('.tab-group-header')!.click();

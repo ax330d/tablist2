@@ -33,11 +33,16 @@ const CLOSE_DELAY_MS = 400;
  * A line can outlive its tab or show a tab that went to another window (a render's snapshot that was overtaken by an
  * event), and acting on it would close, discard, reload, pin or mute a tab the user cannot see here. When the tab is gone
  * or elsewhere, the line is removed (`onGone`) and nothing is done; when Chrome cannot tell, nothing is done either.
+ * A tab that could not be read may still exist, so one render is requested (`requestRender`) to bring its line back.
  * https://developer.chrome.com/docs/extensions/reference/api/tabs#method-get
  * https://developer.chrome.com/docs/extensions/reference/api/windows#method-getCurrent
  * @returns The tab as Chrome has it now, or `null` when the action must not run.
  */
-async function confirmTabHere(tabId: number, onGone: (tabId: number) => void): Promise<chrome.tabs.Tab | null> {
+async function confirmTabHere(
+  tabId: number,
+  onGone: (tabId: number) => void,
+  requestRender: () => void,
+): Promise<chrome.tabs.Tab | null> {
   let tab: chrome.tabs.Tab;
   try {
     tab = await chrome.tabs.get(tabId);
@@ -45,6 +50,7 @@ async function confirmTabHere(tabId: number, onGone: (tabId: number) => void): P
     // The message text is not relied on: a tab that cannot be read is treated as gone.
     logError(E_TYPE, `Tab ${tabId} cannot be read, removing its line`, err);
     onGone(tabId);
+    requestRender();
     return null;
   }
   let windowId: number | undefined;
@@ -67,9 +73,14 @@ async function confirmTabHere(tabId: number, onGone: (tabId: number) => void): P
  * If the close fails and the tab still exists, the line is restored and the error is logged.
  * https://developer.chrome.com/docs/extensions/reference/api/tabs#method-remove
  */
-async function closeTab(tabLine: HTMLElement, tabId: number, onGone: (tabId: number) => void): Promise<void> {
+async function closeTab(
+  tabLine: HTMLElement,
+  tabId: number,
+  onGone: (tabId: number) => void,
+  requestRender: () => void,
+): Promise<void> {
   // The line played its animation for 400 ms: the tab may have moved to another window meanwhile.
-  if (!(await confirmTabHere(tabId, onGone))) {
+  if (!(await confirmTabHere(tabId, onGone, requestRender))) {
     tabLine.classList.remove('disintegrate');
     return;
   }
@@ -96,31 +107,38 @@ async function closeTab(tabLine: HTMLElement, tabId: number, onGone: (tabId: num
  * first checks that the tab still exists in this page's window (see `confirmTabHere`).
  * @param tabLine - The tab line element to configure actions for.
  * @param onGone - Called with the tab id when the tab is closed or found gone; it removes the line and its bookkeeping.
+ * @param requestRender - Asks the page for one debounced render, after a line was removed because its tab could not be read.
  * @throws {Error} Throws an error if an action button is not found.
  */
-export function setupTabActions(tabLine: HTMLElement, onGone: (tabId: number) => void): void {
+export function setupTabActions(
+  tabLine: HTMLElement,
+  onGone: (tabId: number) => void,
+  requestRender: () => void,
+): void {
   const run: Record<ActionName, (tabId: number) => Promise<void>> = {
     pin: async (tabId) => {
-      const tab = await confirmTabHere(tabId, onGone);
+      const tab = await confirmTabHere(tabId, onGone, requestRender);
       if (tab) await chrome.tabs.update(tabId, { pinned: !tab.pinned });
     },
     mute: async (tabId) => {
-      const tab = await confirmTabHere(tabId, onGone);
+      const tab = await confirmTabHere(tabId, onGone, requestRender);
       if (tab) await chrome.tabs.update(tabId, { muted: !tab.mutedInfo?.muted });
     },
     discard: async (tabId) => {
-      if (await confirmTabHere(tabId, onGone)) await chrome.tabs.discard(tabId);
+      if (await confirmTabHere(tabId, onGone, requestRender)) await chrome.tabs.discard(tabId);
     },
     close: async (tabId) => {
       if (tabLine.classList.contains('disintegrate')) return;
-      if (!(await confirmTabHere(tabId, onGone))) return;
+      if (!(await confirmTabHere(tabId, onGone, requestRender))) return;
       tabLine.classList.add('disintegrate');
       setTimeout(() => {
-        closeTab(tabLine, tabId, onGone).catch((err) => logError(E_TYPE, `Failed to close tab ${tabId}`, err));
+        closeTab(tabLine, tabId, onGone, requestRender).catch((err) =>
+          logError(E_TYPE, `Failed to close tab ${tabId}`, err),
+        );
       }, CLOSE_DELAY_MS);
     },
     reload: async (tabId) => {
-      if (!(await confirmTabHere(tabId, onGone))) return;
+      if (!(await confirmTabHere(tabId, onGone, requestRender))) return;
       tabLine.classList.add('reload');
       await chrome.tabs.reload(tabId);
     },

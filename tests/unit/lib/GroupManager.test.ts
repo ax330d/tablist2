@@ -1,4 +1,4 @@
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
@@ -8,7 +8,7 @@ describe('GroupManager.updateInfo (N7)', () => {
   async function setup() {
     const page = buildPage({ tabs: [{ id: 1, groupId: 5 }] });
     page.fake.addGroup({ id: 5, title: 'Reading' });
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await flushPromises();
     const groupContainer = page.container.querySelector('.tab-group-container') as HTMLDivElement;
     const title = () => groupContainer.querySelector('.tab-group-header-title')!.textContent;

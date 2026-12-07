@@ -11,7 +11,7 @@ import { UIManager } from '../../../src/js/lib/UIManager';
 import { DEFAULT_OPTIONS } from '../../../src/js/lib/constants';
 import { WindowMover } from '../../../src/js/lib/WindowMover';
 import { logError } from '../../../src/js/lib/logging';
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { installFakeChrome } from '../../helpers/fakeChrome';
 import { loadPageDom } from '../../helpers/dom';
 import { flushPromises } from '../../helpers/deferred';
@@ -204,7 +204,7 @@ describe('GroupManager reads its Chrome group with a promise', () => {
   async function setup(sync: boolean) {
     const page = buildPage({ tabs: [{ id: 1, groupId: 5 }], options: { sync_group_folding: sync } });
     page.fake.addGroup({ id: 5, title: 'Reading', collapsed: true });
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await flushPromises();
     return page;
   }
@@ -224,7 +224,7 @@ describe('GroupManager reads its Chrome group with a promise', () => {
     const page = buildPage({ tabs: [{ id: 1, groupId: 5 }], options: { sync_group_folding: true } });
     page.fake.addGroup({ id: 5, title: 'Reading' });
     (page.fake.tabGroups.get as jest.Mock).mockRejectedValue(new Error('No group with id: 5.'));
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await flushPromises();
     expect(page.container.querySelectorAll('.tab-group-container')).toHaveLength(1);
     expect(logError).toHaveBeenCalledWith('GroupManager', expect.any(String), expect.any(Error));
@@ -235,7 +235,7 @@ describe('UIManager integrity check (debug button)', () => {
   it('reads the tabs with a promise and marks the footer green when the DOM matches', async () => {
     const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }] });
     document.body.insertAdjacentHTML('beforeend', '<span id="footer-check"></span>');
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     const ui = new UIManager(DEFAULT_OPTIONS);
     ui.setupUI(page.container, page.tabManager);
 

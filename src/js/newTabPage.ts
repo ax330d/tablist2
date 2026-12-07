@@ -73,7 +73,7 @@ export class NewTabPage {
       this.uiManager.checkUserTheme();
       this.uiManager.checkStyles();
     } catch (err) {
-      logError('renderTabs', err as string);
+      logError('NewTabPage', 'Failed to render the tab list', err);
     }
   }
 
@@ -95,7 +95,7 @@ export class NewTabPage {
    */
   public async initRendering() {
     const groupStates = await this.readGroupStates();
-    this.tabManager = new TabManager(this.container, this.options);
+    this.tabManager = new TabManager(this.container, this.options, this.requestRender);
     this.groupManager = new GroupManager(this.container, groupStates, this.options);
     this.dragDropManager = new DragDropManager(this.container, this.groupManager);
     this.dialogManager = new DialogManager(this.container);

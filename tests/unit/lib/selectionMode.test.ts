@@ -3,7 +3,7 @@
  * key-up never reaches this page because the user switched tabs (Ctrl+Shift+Tab, Cmd+Shift+[ ]).
  */
 import { DialogManager } from '../../../src/js/lib/DialogManager';
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { installDialogPolyfill } from '../../helpers/dialogPolyfill';
 import { showPopup } from '../../../src/js/lib/popup';
@@ -33,7 +33,7 @@ async function setup() {
     groupStates: { 5: false },
   });
   page.fake.addGroup({ id: 5, title: 'Reading' });
-  await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  await renderList(page);
   await flushPromises();
   const dialogManager = new DialogManager(page.container);
   managers.push(dialogManager);

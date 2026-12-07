@@ -4,7 +4,7 @@
  * order of the drag positions, not from pixels; what pixels decide goes into the smoke test.
  */
 import { DialogManager } from '../../../src/js/lib/DialogManager';
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { logError } from '../../../src/js/lib/logging';
 
@@ -33,7 +33,7 @@ async function setup(options = {}) {
   const dialogManager = new DialogManager(page.container);
   dialogManager.setupTabSelection();
   page.groupManager.setDialogManager(dialogManager);
-  await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  await renderList(page);
   await settle();
   const line = (id: number) => page.container.querySelector<HTMLElement>(`.data-container[data-tab-id="${id}"]`)!;
   const group = () => page.container.querySelector<HTMLElement>('.tab-group-container')!;
@@ -124,7 +124,7 @@ describe('group fold', () => {
   it('starts folded when the stored state says so', async () => {
     const page = buildPage({ tabs: [{ id: 3, groupId: 5 }], groupStates: { 5: true } });
     page.fake.addGroup({ id: 5 });
-    await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+    await renderList(page);
     await settle();
     expect(page.container.querySelector('.tab-group-container')!.classList.contains('collapsed')).toBe(true);
   });

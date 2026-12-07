@@ -5,7 +5,7 @@
 import { DragDropManager } from '../../../src/js/lib/DragDropManager';
 import { FaviconHandler } from '../../../src/js/lib/Favicons';
 import { logError } from '../../../src/js/lib/logging';
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 async function render(page: ReturnType<typeof buildPage>) {
-  await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  await renderList(page);
 }
 
 describe('P2: keyboard navigation is registered once, not per render', () => {

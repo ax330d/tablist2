@@ -1,4 +1,4 @@
-import { buildPage } from '../../helpers/page';
+import { buildPage, renderList } from '../../helpers/page';
 import { deferred, flushPromises } from '../../helpers/deferred';
 import { logError } from '../../../src/js/lib/logging';
 
@@ -7,7 +7,7 @@ jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helper
 
 async function setup() {
   const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }] });
-  await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
+  await renderList(page);
   const line = page.container.querySelector('.data-container[data-tab-id="1"]') as HTMLElement;
   const close = () =>
     line.querySelector('.options-container-close')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));

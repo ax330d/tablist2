@@ -86,7 +86,7 @@ As documented in `README.md` and the in-app shortcuts page (`src/html/newtab-a11
 | Multi-select mode | `s` to start, `s` again to finish and choose an action, `Esc` to cancel; also `Shift`+click | page |
 | Close a dialog or popup | `Esc` (closes only that dialog or popup. Closing Help, About or Shortcuts keeps a running selection; cancelling an action dialog ends the selection, as its action was the selection's end) | dialog |
 
-Close, discard, reload, pin and mute (key or button) act only after Chrome confirms the tab still exists in this page's window; otherwise nothing happens to the tab and its line is removed. Lines inside a folded group cannot be focused or clicked (Arthur, 2026-12-06, M3 R6).
+Close, discard, reload, pin and mute (key or button) act only after Chrome confirms the tab still exists in this page's window; otherwise nothing happens to the tab. A line whose tab is in another window is removed. A line whose tab Chrome cannot read is removed and one list refresh is requested, so a tab that still exists comes back; if Chrome cannot say which window the page is in, the line stays and the error is logged. Lines inside a folded group cannot be focused or clicked (Arthur, 2026-12-06, M3 R6).
 
 ## 6. Supported browsers
 

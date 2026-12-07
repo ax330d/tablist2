@@ -12,6 +12,9 @@ import { isPlainEnter } from './shortcuts';
 
 const E_TYPE = 'GroupManager';
 
+/** Name of the Web Lock that serializes every read, change and write of the stored fold state, across pages. */
+const FOLD_LOCK = 'tablist-group-states';
+
 interface GroupStates {
   [key: number]: boolean;
 }
@@ -49,12 +52,11 @@ interface GroupContainerData {
  * ensuring tab lines are correctly grouped and styled.
  */
 export class GroupManager {
+  /** Whether each group, by id, is folded in this page; filled from the saved state and Chrome, changed by folds. */
   public groupStates: GroupStates;
   private groupContainers: { [key: string]: GroupContainerData } = {};
   /** Folds this page asked Chrome for whose `tabGroups.onUpdated` echo has not arrived, by group id. */
   private foldEchoes = new Map<number, boolean>();
-  /** Writes of fold state to `storage.session`, one after the other (each is read, change, write). */
-  private persistQueue: Promise<void> = Promise.resolve();
   private tabContainer: HTMLElement;
   private options: Options;
   private dialogManager: DialogManager | null = null;
@@ -87,7 +89,11 @@ export class GroupManager {
   /**
    * Writes the fold state of one group to `chrome.storage.session['groupStates']` (docs/design.md §3.3): the stored
    * map is read, only this group's entry is changed, and the map is written back, so folds made on another new tab
-   * page are not overwritten by this page's older copy. Writes run one after the other. A failed read writes nothing.
+   * page are not overwritten by this page's older copy. The whole read, change and write runs under one exclusive Web
+   * Lock that every new tab page asks for by the same name, so two pages cannot both read the old map: queued
+   * requests are granted in the order they were made (https://w3c.github.io/web-locks/#algorithm-request-lock),
+   * so this page's folds are written in order too. A failed read, or a lock that cannot be had, writes nothing.
+   * https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API (Chrome 69+; available in extension pages)
    * https://developer.chrome.com/docs/extensions/reference/api/storage#property-session
    * @param groupId - The group.
    * @param collapsed - The new state, or `null` to remove the group's entry (the group is gone).
@@ -113,7 +119,9 @@ export class GroupManager {
         logError(E_TYPE, `Failed to save the fold state of group ${groupId}`, err);
       }
     };
-    this.persistQueue = this.persistQueue.then(run);
+    navigator.locks
+      .request(FOLD_LOCK, run)
+      .catch((err: unknown) => logError(E_TYPE, `Failed to get the lock to save group ${groupId}`, err));
   }
 
   /**
@@ -178,9 +186,7 @@ export class GroupManager {
     const content = groupContainer.querySelector('.tab-group-content') as HTMLElement;
     content.style.maxHeight = `${content.scrollHeight + 100}px`;
     groupContainer.classList.remove('collapsed');
-    // Restore tabindex for tab lines
-    const tabLines = content.querySelectorAll('.data-container') as NodeListOf<HTMLElement>;
-    tabLines.forEach((tabLine) => tabLine.setAttribute('tabindex', '0'));
+    content.removeAttribute('inert');
     if (DEBUG) logInfo(E_TYPE, 'Expanded group:', groupId);
   }
 
@@ -197,9 +203,13 @@ export class GroupManager {
       content.offsetHeight; // Force reflow
     }
     groupContainer.classList.add('collapsed');
-    // Remove tabindex for tab lines
-    const tabLines = content.querySelectorAll('.data-container') as NodeListOf<HTMLElement>;
-    tabLines.forEach((tabLine) => tabLine.setAttribute('tabindex', '-1'));
+    // `inert` makes every descendant, also a line moved in later, unfocusable, unclickable and out of the tab order
+    // (Chrome 102+; minimum here is 132): https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/inert
+    // Focus inside the content would fall to <body>; it goes to the header, which stays visible.
+    if (content.contains(document.activeElement)) {
+      groupContainer.querySelector<HTMLElement>('.tab-group-header')?.focus();
+    }
+    content.setAttribute('inert', '');
     if (DEBUG) logInfo(E_TYPE, 'Collapsed group:', groupId);
   }
 
@@ -274,6 +284,11 @@ export class GroupManager {
       .catch((err: unknown) => logError(E_TYPE, `Failed to read group ${tabGroupId}:`, err));
   }
 
+  /**
+   * Shows a group's title and colour in its header and content.
+   * @param group - The group as Chrome has it.
+   * @param groupContainer - The group's container element.
+   */
   public updateInfo(group: chrome.tabGroups.TabGroup, groupContainer: HTMLDivElement) {
     if (!group.color || !groupContainer) {
       return;

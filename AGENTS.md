@@ -64,7 +64,7 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 
 - Follow the TypeScript handbook conventions and the existing code's style. Every module has a top comment: its responsibility and what it does not do. Every exported identifier has a JSDoc comment. Non-obvious logic gets a comment: invariants, ordering, Chrome quirks with a link.
 - Don't write: comments that restate the code, commented-out code, a TODO without an entry in `TODO.md` or the milestone document.
-- Small single-purpose functions; files under about 400 lines (several are over; split them when a milestone touches them, not as a side job).
+- Small single-purpose functions. A module has one responsibility; split a file when it holds more than one, along that line. Line count alone is no reason to split.
 - Tests live in `tests/unit/` mirroring `src/js/` (e.g. `tests/unit/lib/TabManager.test.ts`). Shared fakes go in `tests/helpers/`.
 
 ## Working rules for agents

@@ -9,6 +9,7 @@
 import { buildPage } from '../../helpers/page';
 import { deferred, flushPromises } from '../../helpers/deferred';
 import { WINDOW_ID } from '../../helpers/fakeChrome';
+import * as utils from '../../../src/js/lib/utils';
 import { logError } from '../../../src/js/lib/logging';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
@@ -431,5 +432,95 @@ describe('the hide rule follows every URL change (finding 13)', () => {
     const page = await setup([{ id: 1, url: NEWTAB }]);
     await update(page, NEWTAB);
     expect(page.line(1)!.classList.contains('hidden')).toBe(false);
+  });
+});
+
+describe('a tab replaced before its creation is registered still gets its line (M3 re-check item 5)', () => {
+  it('onReplaced while the first window lookup of onCreated is pending', async () => {
+    const page = await setup([{ id: 1 }]);
+    const created = page.fake.addTab({ id: 2, index: 1 });
+    const gate = holdNext(page.fake.windows.getCurrent as jest.Mock);
+
+    const done = page.fake.emit.tabCreated.emit(created);
+    await flushPromises();
+    // Chrome swaps the tab (prerender): 2 is gone, 3 is in its place.
+    page.fake.vanish(2);
+    page.fake.addTab({ id: 3, index: 1 });
+    page.fake.emit.tabReplaced.emit(3, 2);
+    gate.resolve();
+    await page.fire(done);
+    await flushPromises();
+
+    expect(page.ids()).toEqual(['1', '3']);
+    expect(page.tabManager.tabCount).toBe(2);
+  });
+
+  it('leaves no registration behind for a tab of another window: it can be created here later', async () => {
+    const page = await setup([{ id: 1 }]);
+    const created = page.fake.addTab({ id: 2, index: 0, windowId: OTHER_WINDOW });
+    await page.fire(page.fake.emit.tabCreated.emit(created));
+    expect(page.ids()).toEqual(['1']);
+    page.fake.state.tabs.get(2)!.windowId = WINDOW_ID;
+    page.fake.state.tabs.get(2)!.index = 1;
+    await page.fire(page.fake.emit.tabCreated.emit({ ...created, windowId: WINDOW_ID, index: 1 }));
+    expect(page.ids()).toEqual(['1', '2']);
+  });
+});
+
+describe('the recent tab comes from lines that are in the list (M3 re-check item 6)', () => {
+  it('a created tab that is removed before its line is committed never becomes the recent tab', async () => {
+    const page = await setup([{ id: 1, lastAccessed: 10 }]);
+    expect(page.tabManager.recentActiveTabId).toBe(1);
+    const created = page.fake.addTab({ id: 2, index: 1, lastAccessed: 20 });
+    const gate = holdNext(page.fake.tabs.query as jest.Mock);
+
+    const done = page.fake.emit.tabCreated.emit(created);
+    await flushPromises();
+    page.fake.vanish(2);
+    await page.fire(page.fake.emit.tabRemoved.emit(2, { windowId: WINDOW_ID, isWindowClosing: false }));
+    gate.resolve();
+    await page.fire(done);
+
+    expect(page.ids()).toEqual(['1']);
+    expect(page.tabManager.recentActiveTabId).toBe(1);
+  });
+
+  it('a created tab that is committed becomes the recent tab when it is the newest', async () => {
+    const page = await setup([{ id: 1, lastAccessed: 10 }]);
+    const created = page.fake.addTab({ id: 2, index: 1, lastAccessed: 20 });
+    await page.fire(page.fake.emit.tabCreated.emit(created));
+    expect(page.tabManager.recentActiveTabId).toBe(2);
+  });
+
+  it('a render takes it from the tabs it shows', async () => {
+    const page = await setup([
+      { id: 1, lastAccessed: 10 },
+      { id: 2, lastAccessed: 30 },
+    ]);
+    expect(page.tabManager.recentActiveTabId).toBe(2);
+    page.fake.vanish(2);
+    await page.render();
+    expect(page.tabManager.recentActiveTabId).toBe(1);
+  });
+});
+
+describe('a created tab renumbers the lines once (M3 re-check, performance)', () => {
+  it.each([
+    ['an ungrouped tab', {}, []],
+    ['a tab of a group', { groupId: 7 }, [7]],
+  ] as const)('%s', async (_name, extra, groups) => {
+    const page = await setup([{ id: 1 }, ...(groups.length ? [{ id: 3, groupId: 7 }] : [])], [...groups]);
+    const created = page.fake.addTab({ id: 2, index: 1, ...extra });
+    const spy = jest.spyOn(utils, 'updateDomIndices');
+    await page.fire(page.fake.emit.tabCreated.emit(created));
+    expect(page.line(2)).not.toBeNull();
+    // Counted inside `utils`' own callers: placement or group insertion renumbers, the commit does not repeat it.
+    const renumbered = spy.mock.calls.length;
+    spy.mockRestore();
+    expect(renumbered).toBe(1);
+    const indices = [...page.container.querySelectorAll<HTMLElement>('.data-container')].map((l) =>
+      Number(l.dataset['tabIndex']),
+    );
+    expect(indices).toEqual(indices.map((_v, i) => i));
   });
 });

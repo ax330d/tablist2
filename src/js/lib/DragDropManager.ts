@@ -10,6 +10,7 @@ import { isModalOpen } from './shortcuts';
 import { DragPlaceholder } from './DragPlaceholder';
 import { DropHandler } from './DropHandler';
 import { KeyboardDrag } from './KeyboardDrag';
+/** The state of the drag in progress, shared by the mouse drag, the keyboard drag, the placeholder and the drop handler. */
 export interface DragState {
   draggedElement: HTMLElement | null;
   isGroupDrag: boolean;
@@ -32,6 +33,7 @@ export class DragDropManager {
   private readonly dragPlaceholder: DragPlaceholder;
   private readonly dropHandler: DropHandler;
   private readonly keyboard: KeyboardDrag;
+  /** The drag in progress (nothing is dragged while `draggedElement` is null). */
   public dragState: DragState = {
     draggedElement: null,
     isGroupDrag: false,
@@ -65,9 +67,9 @@ export class DragDropManager {
     this.setupEventListeners();
   }
 
-  /** Whether an `onMoved` is the echo of this page's own move of that tab, and uses it up (see DropHandler). */
-  public consumeExpectedMove(tabId: number): boolean {
-    return this.dropHandler.consumeExpectedMove(tabId);
+  /** Whether an `onMoved` is the echo of this page's own move of that tab to that index, and uses it up (see DropHandler). */
+  public consumeExpectedMove(tabId: number, toIndex: number): boolean {
+    return this.dropHandler.consumeExpectedMove(tabId, toIndex);
   }
 
   /** Sets what happens when a drop failed in Chrome (see DropHandler). */

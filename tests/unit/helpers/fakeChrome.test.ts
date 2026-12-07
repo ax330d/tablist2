@@ -164,3 +164,16 @@ describe('fake results are snapshots', () => {
     expect(fake.state.tabs.get(1)?.title).toBe('Tab 1');
   });
 });
+
+describe('fake chrome.tabs.update with active', () => {
+  it('leaves one active tab in the window: the others of that window are deactivated, other windows are not', async () => {
+    installFakeChrome([
+      { id: 1, windowId: 1, index: 0, active: true },
+      { id: 2, windowId: 1, index: 1 },
+      { id: 3, windowId: 2, index: 0, active: true },
+    ]);
+    await chrome.tabs.update(2, { active: true });
+    expect(ids(await chrome.tabs.query({ windowId: 1, active: true }))).toEqual([2]);
+    expect(ids(await chrome.tabs.query({ windowId: 2, active: true }))).toEqual([3]);
+  });
+});

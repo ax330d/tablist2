@@ -94,3 +94,51 @@ export function applyOptionChanges(
   }
   return { applied, unknown };
 }
+
+/**
+ * Which value of each setting a page has seen last, so that an older answer never replaces a newer one. Chrome gives
+ * no order between a page's own write finishing, the `storage.onChanged` event of that write (its echo), a change
+ * made on another page and the page's first read. Every change the page learns of by `onChanged` (`observe`) and every
+ * write it starts (`begin`) moves a per-key counter; the result of an earlier read or write is applied only while its
+ * counter is unchanged (`isCurrent`, `mergeRead`). The newer value is then already in place, put there by the event.
+ */
+export class OptionRevisions {
+  private revisions = new Map<keyof Options, number>();
+  private observed = new Set<keyof Options>();
+  private counter = 0;
+
+  /** Records that `onChanged` reported new values for `keys`; the caller has already applied them. */
+  public observe(keys: Iterable<keyof Options>): void {
+    for (const key of keys) {
+      this.revisions.set(key, ++this.counter);
+      this.observed.add(key);
+    }
+  }
+
+  /** Whether `onChanged` ever reported a value for `key` to this page. */
+  public wasObserved(key: keyof Options): boolean {
+    return this.observed.has(key);
+  }
+
+  /** Marks the start of this page's write of `key`; returns the token that its completion presents to `isCurrent`. */
+  public begin(key: keyof Options): number {
+    this.revisions.set(key, ++this.counter);
+    return this.counter;
+  }
+
+  /** Whether nothing was observed or begun for `key` since `token` was given out. */
+  public isCurrent(key: keyof Options, token: number): boolean {
+    return this.revisions.get(key) === token;
+  }
+
+  /**
+   * Puts the result of the first read into `options`, except for keys whose newer value an event already put there.
+   * @param options - The page's settings, in place.
+   * @param read - What the read returned, as `parseOptions` made it.
+   */
+  public mergeRead(options: Options, read: Options): void {
+    for (const key of KEY_OPTIONS as Array<keyof Options>) {
+      if (!this.observed.has(key)) (options[key] as Options[typeof key]) = read[key];
+    }
+  }
+}

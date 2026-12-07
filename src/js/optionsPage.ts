@@ -7,7 +7,7 @@
  */
 import { normalizeHexRGB } from './lib/utils';
 import { type Options, type SelectedStyle, DEFAULT_OPTIONS, KEY_OPTIONS, RESTRICTED_KEYS } from './lib/constants';
-import { applyOptionChanges, isOptionKey, parseOptions, validOption } from './lib/settings';
+import { applyOptionChanges, isOptionKey, OptionRevisions, parseOptions, validOption } from './lib/settings';
 import { showPopup } from './lib/popup';
 import { mirrorTheme } from './lib/themeMirror';
 import { logError } from './lib/logging';
@@ -36,14 +36,22 @@ class OptionsManager {
   /** What `chrome.storage.sync` holds, as far as this page knows: read at load, changed by saves and by sync events. */
   private options: Options = { ...DEFAULT_OPTIONS };
 
+  /** Which value of each setting this page saw last, so that an older read or save never replaces a newer value. */
+  private revisions = new OptionRevisions();
+  /** Whether the form has been filled once; until then a change from another page only updates `options`. */
+  private ready = false;
+
   constructor() {
     this.initialize().catch((err) => logError(E_TYPE, 'Failed to initialise the options page', err));
   }
 
   private async initialize(): Promise<void> {
+    // Listening starts before the first read: a change that arrives while the read is under way is kept, and the
+    // older read does not replace it (docs/design.md §3.1; M3 re-check item 4).
+    chrome.storage.onChanged.addListener((changes, areaName) => this.onStorageChanged(changes, areaName));
     try {
-      this.options = parseOptions(await chrome.storage.sync.get(KEY_OPTIONS));
-      mirrorTheme(this.options.theme_switch);
+      this.revisions.mergeRead(this.options, parseOptions(await chrome.storage.sync.get(KEY_OPTIONS)));
+      if (!this.revisions.wasObserved('theme_switch')) mirrorTheme(this.options.theme_switch);
     } catch (error) {
       // The form shows the defaults. Nothing is written until the user changes a control, and then only that key.
       logError(E_TYPE, 'Error loading options:', error);
@@ -52,15 +60,19 @@ class OptionsManager {
     this.wireOnce();
     this.populateForm();
     this.checkUserTheme(this.options);
+    this.ready = true;
+  }
 
-    chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName !== 'sync') return;
-      const { applied } = applyOptionChanges(this.options, changes);
-      if (applied.length === 0) return;
-      if (applied.includes('theme_switch')) mirrorTheme(this.options.theme_switch);
-      this.populateForm(applied);
-      this.applyStyles();
-    });
+  /** A change made on any page, this one included (its own writes come back here as echoes). */
+  private onStorageChanged(changes: { [key: string]: chrome.storage.StorageChange }, areaName: string): void {
+    if (areaName !== 'sync') return;
+    const { applied } = applyOptionChanges(this.options, changes);
+    if (applied.length === 0) return;
+    this.revisions.observe(applied);
+    if (applied.includes('theme_switch')) mirrorTheme(this.options.theme_switch);
+    if (!this.ready) return;
+    this.populateForm(applied);
+    this.applyStyles();
   }
 
   /** Puts stored values into the controls: all of them, or only the controls of `keys`. Adds no listener. */
@@ -154,51 +166,66 @@ class OptionsManager {
   }
 
   /**
-   * Writes one setting, checked first, and nothing else. On success the page's copy follows; on failure the control
-   * goes back to the value sync holds.
+   * Writes one setting, checked first, and nothing else. When the write is done, or has failed, the control and the
+   * preview show the value this page now holds, which is the stored one: the accepted value if the write went
+   * through and nothing newer arrived meanwhile, else the newer one.
    */
   private saveKey(key: keyof Options, raw: unknown): void {
     const value = validOption(key, raw);
-    chrome.storage.sync
-      .set({ [key]: value })
-      .then(() => {
-        (this.options[key] as Options[typeof key]) = value;
-      })
-      .catch((err) => {
-        logError(E_TYPE, `Failed to save ${key}`, err);
-        this.populateForm([key]);
-      });
+    const token = this.revisions.begin(key);
+    this.settle(key, async () => {
+      await chrome.storage.sync.set({ [key]: value });
+      if (this.revisions.isCurrent(key, token)) (this.options[key] as Options[typeof key]) = value;
+    }).catch((err) => logError(E_TYPE, `Failed to show ${key}`, err));
   }
 
-  /** Saves the theme choice; the mirror and the page follow the confirmed value only. */
+  /** Saves the theme choice; the mirror and the page follow the confirmed value only, and not over a newer one. */
   private saveTheme(raw: string): void {
     const theme = validOption('theme_switch', raw);
-    chrome.storage.sync
-      .set({ theme_switch: theme })
-      .then(() => {
-        this.options.theme_switch = theme;
-        mirrorTheme(theme);
-        this.applyStyles();
-      })
-      .catch((err) => {
-        logError(E_TYPE, 'Failed to save the theme', err);
-        this.populateForm(['theme_switch']);
-      });
+    const token = this.revisions.begin('theme_switch');
+    this.settle('theme_switch', async () => {
+      await chrome.storage.sync.set({ theme_switch: theme });
+      if (!this.revisions.isCurrent('theme_switch', token)) return;
+      this.options.theme_switch = theme;
+      mirrorTheme(theme);
+    }).catch((err) => logError(E_TYPE, 'Failed to show the theme', err));
+  }
+
+  /** Runs a save; a failure is logged. Either way the control and the preview then show what the page holds. */
+  private async settle(key: keyof Options, save: () => Promise<void>): Promise<void> {
+    try {
+      await save();
+    } catch (err) {
+      logError(E_TYPE, `Failed to save ${key}`, err);
+    }
+    this.showAccepted([key]);
+  }
+
+  /** Shows what this page holds for `keys` in their controls and in the preview (rolls back what was not accepted). */
+  private showAccepted(keys: Array<keyof Options>): void {
+    this.populateForm(keys);
+    this.applyStyles();
   }
 
   /** Writes the default options and shows them, after the user confirms. The only whole-object write. */
   private async restoreDefaults(): Promise<void> {
     if (!confirm('Are you sure you want to restore default settings?')) return;
+    const keys = KEY_OPTIONS as Array<keyof Options>;
+    const tokens = new Map(keys.map((key) => [key, this.revisions.begin(key)]));
     try {
       await chrome.storage.sync.set(DEFAULT_OPTIONS);
     } catch (error) {
       logError(E_TYPE, 'Error restoring defaults:', error);
       return;
     }
-    this.options = { ...DEFAULT_OPTIONS };
+    // A key that changed on another page while the write was under way keeps that newer value.
+    for (const key of keys) {
+      if (this.revisions.isCurrent(key, tokens.get(key) as number)) {
+        (this.options[key] as Options[typeof key]) = DEFAULT_OPTIONS[key];
+      }
+    }
     mirrorTheme(this.options.theme_switch);
-    this.populateForm();
-    this.applyStyles();
+    this.showAccepted(keys);
   }
 
   /** The stored settings with the form's colours and angles on top, for the live preview only. Never saved. */

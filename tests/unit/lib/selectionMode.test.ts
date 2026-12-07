@@ -138,8 +138,8 @@ describe('a click on a favicon switches to the tab, also in selection mode', () 
   });
 });
 
-const press = (target: Element | Document, type: 'keydown' | 'keyup', k: string) =>
-  target.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true, cancelable: true }));
+const press = (target: Element | Document, type: 'keydown' | 'keyup', k: string, repeat = false) =>
+  target.dispatchEvent(new KeyboardEvent(type, { key: k, repeat, bubbles: true, cancelable: true }));
 const shiftMousedown = (el: Element) =>
   el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true }));
 const openHelp = () => showPopup('menu-help', document.body);
@@ -233,6 +233,42 @@ describe('one key press, one owner (findings 9 and the Escape collision)', () =>
 
     key('keydown', 'Escape');
     key('keyup', 'Escape');
+
+    expect(dialogManager.isSelecting()).toBe(true);
+    expect(lineOf(page.container, 1).classList.contains('selected')).toBe(true);
+  });
+
+  it('the auto-repeat of the Enter that dropped a drag does not make the dropped row selected on release (C1)', async () => {
+    const { page } = await selecting();
+    const line = lineOf(page.container, 1);
+    press(line, 'keydown', 'd');
+    press(line, 'keydown', 'Enter'); // drops the drag: the key belongs to the drag until it is released
+    await flushPromises();
+    expect(line.classList.contains('dragging')).toBe(false);
+    press(line, 'keydown', 'Enter', true); // the drag is over, so a fresh look would say "free": it must not look
+    press(line, 'keyup', 'Enter');
+    expect(line.classList.contains('selected')).toBe(false);
+  });
+
+  it('the auto-repeat of the Enter that a favicon used does not select the row on release (C1)', async () => {
+    const { page } = await selecting();
+    const line = lineOf(page.container, 1);
+    const favicon = line.querySelector('.favicon-container-image') as HTMLElement;
+    press(favicon, 'keydown', 'Enter');
+    press(line, 'keydown', 'Enter', true); // the repeat arrives on the row (focus moved)
+    press(line, 'keyup', 'Enter');
+    expect(line.classList.contains('selected')).toBe(false);
+  });
+
+  it('the auto-repeat of the Escape that closed a popup does not cancel the selection (C1)', async () => {
+    const { page, dialogManager } = await selecting();
+    enter(lineOf(page.container, 1));
+    openHelp();
+    key('keydown', 'Escape'); // closes the popup; the key is still held
+    (document.getElementById('menu-help') as HTMLDialogElement).close();
+
+    press(document, 'keydown', 'Escape', true);
+    press(document, 'keyup', 'Escape');
 
     expect(dialogManager.isSelecting()).toBe(true);
     expect(lineOf(page.container, 1).classList.contains('selected')).toBe(true);

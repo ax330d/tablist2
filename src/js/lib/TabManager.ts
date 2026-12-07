@@ -7,12 +7,21 @@ import type { Options } from './constants';
 import { FaviconHandler } from './Favicons';
 import { GroupManager } from './GroupManager';
 import { logError, logInfo } from './logging';
-import { isPlainEnter } from './shortcuts';
-import { getTabId, setupTabActions } from './TabActions';
+import { setupFaviconActivation, setupTabActions } from './TabActions';
 import { TabKeyboardNavigation } from './TabKeyboardNavigation';
 import { isSecureUrl, days, updateDomIndices } from './utils';
 
 const E_TYPE = 'TabManager';
+
+/** What a render needs to tell whether the tabs it was given are still the window's tabs: see `snapshotMark`. */
+export interface SnapshotMark {
+  revision: number;
+  /** The window the snapshot is of; `undefined` if Chrome did not say, then any change counts. */
+  windowId: number | undefined;
+}
+
+/** How a render ended: its lines are in the list, a newer render took over, or the tabs it had were out of date. */
+export type RenderResult = 'committed' | 'superseded' | 'stale';
 
 /**
  * URL of this extension's new tab page, read from the manifest (the build writes the real file name there).
@@ -33,11 +42,24 @@ export class TabManager {
   private favHandler: FaviconHandler;
   private container: HTMLElement;
   private options: Options;
+  /** Number of tab lines in the list. */
   public tabCount: number = 0;
   /** Number of the latest `renderTabs` call; an older call that finishes later gives up (N5). */
   private renderGeneration = 0;
   /** Renders that have started and not yet put their lines in the list. */
   private pendingRenders = 0;
+  /**
+   * Structural changes (a tab or group created, removed, moved, attached, detached, replaced, or its group changed) as
+   * they are reported, newest number last; a render that asked Chrome for its tabs before a change of its own window
+   * must not put its list on the page (A2).
+   */
+  private structureRevision = 0;
+  /** Revision of the latest structural change, by window id. */
+  private lastChangeInWindow = new Map<number, number>();
+  /** Revision of the latest change whose window is not known (`onReplaced` has none). */
+  private lastChangeAnywhere = 0;
+  private navigation: TabKeyboardNavigation;
+  /** The most recently used tab that is not a TabList page, 0 if none; the target of "go to recent tab". */
   public recentActiveTabId: number;
   private recentActiveTime: number;
   /** The manifest never changes while the page is open, so the URL is worked out once. */
@@ -51,8 +73,8 @@ export class TabManager {
     this.container = container;
     this.options = options;
     this.ownPageUrl = newTabPageUrl();
-    new TabKeyboardNavigation(container);
-    this.setupFaviconActions();
+    this.navigation = new TabKeyboardNavigation(container);
+    setupFaviconActivation(container);
 
     this.recentActiveTabId = 0;
     this.recentActiveTime = 0;
@@ -185,10 +207,8 @@ export class TabManager {
     const laElement = tabLine.querySelector(selectors.lastAccessed) as HTMLElement | null;
     if (laElement && tab.lastAccessed) {
       laElement.textContent = new Date(tab.lastAccessed).toLocaleString();
-      if (tab.lastAccessed > this.recentActiveTime && !this.isOwnUrl(tab.url || '')) {
-        this.recentActiveTime = tab.lastAccessed;
-        this.recentActiveTabId = tab.id || 0;
-      }
+      // Only a line that is in the list counts: a line still being built may never get there (B2).
+      if (tabLine.isConnected) this.trackRecent(tab);
     }
 
     // Every update decides again, in both directions: a tab that opens the new tab page later, or leaves it, follows.
@@ -198,14 +218,55 @@ export class TabManager {
   }
 
   /**
-   * Renders a list of tabs into the container, organizing them into groups if applicable.
+   * Records that the tabs of a window changed structurally. Called by the event handlers as the first, synchronous
+   * step of an event (before any `await`), so a render that is about to commit sees it.
+   * @param windowId - The window of the event; omit when the event does not say (it then counts for every window).
+   */
+  public noteStructureChange(windowId?: number): void {
+    this.structureRevision++;
+    if (windowId === undefined) this.lastChangeAnywhere = this.structureRevision;
+    else this.lastChangeInWindow.set(windowId, this.structureRevision);
+  }
+
+  /** The revision to put in a `SnapshotMark`. Read it BEFORE asking Chrome for the tabs. */
+  public currentRevision(): number {
+    return this.structureRevision;
+  }
+
+  /** Whether a structural change of the snapshot's window was reported after the mark was taken. */
+  private isStale(mark: SnapshotMark): boolean {
+    if (this.lastChangeAnywhere > mark.revision) return true;
+    if (mark.windowId === undefined) return this.structureRevision > mark.revision;
+    return (this.lastChangeInWindow.get(mark.windowId) ?? 0) > mark.revision;
+  }
+
+  /**
+   * Makes a tab the most recently used one if it is newer than the current one and is not a TabList page.
+   * Called for lines that are in the list: when one is put there, and when one in the list is updated.
+   * @param tab - The tab of a committed line.
+   */
+  public trackRecent(tab: chrome.tabs.Tab): void {
+    if (!tab.lastAccessed || tab.lastAccessed <= this.recentActiveTime || this.isOwnUrl(tab.url || '')) return;
+    this.recentActiveTime = tab.lastAccessed;
+    this.recentActiveTabId = tab.id || 0;
+  }
+
+  /**
+   * Renders a list of tabs into the container, organizing them into groups if applicable. A render whose `mark`
+   * shows a change after the tabs were asked for puts nothing in the list (the caller schedules a fresh one).
    * @param tabs - The list of Chrome tabs to render.
    * @param groupManager - The GroupManager instance for handling tab groups.
+   * @param mark - From `snapshotMark`, taken before the tabs were asked for; without it the render cannot be stale.
+   * @returns How the render ended.
    */
-  public async renderTabs(tabs: chrome.tabs.Tab[], groupManager: GroupManager): Promise<void> {
+  public async renderTabs(
+    tabs: chrome.tabs.Tab[],
+    groupManager: GroupManager,
+    mark?: SnapshotMark,
+  ): Promise<RenderResult> {
     this.pendingRenders++;
     try {
-      await this.render(tabs, groupManager);
+      return await this.render(tabs, groupManager, mark);
     } finally {
       this.pendingRenders--;
     }
@@ -216,11 +277,15 @@ export class TabManager {
     return this.pendingRenders > 0;
   }
 
-  private async render(tabs: chrome.tabs.Tab[], groupManager: GroupManager): Promise<void> {
+  private async render(
+    tabs: chrome.tabs.Tab[],
+    groupManager: GroupManager,
+    mark?: SnapshotMark,
+  ): Promise<RenderResult> {
+    if (mark && this.isStale(mark)) return 'stale'; // before the list is touched: the old one stays
     const generation = ++this.renderGeneration;
     // Cleared before the lines are built, not after: building 500 lines next to 500 old ones is 8 times slower in jsdom.
-    this.container.innerHTML = '';
-    groupManager.resetGroupContainers();
+    this.clearList(groupManager);
     const fragment = document.createDocumentFragment();
     const sortedTabs = tabs.sort((a, b) => a.index - b.index);
     // Find all newtab instances
@@ -245,7 +310,10 @@ export class TabManager {
 
     const tabLines = await Promise.all(tabLinePromises);
     // N5: a newer render has started while the lines were built; it will fill the list, this one must not.
-    if (generation !== this.renderGeneration) return;
+    if (generation !== this.renderGeneration) return 'superseded';
+    // Nothing is put in the list from a snapshot that a structural event has overtaken: the list stays empty, and
+    // everything that follows the list (count, recent tab, navigation, groups) stays as `clearList` left it.
+    if (mark && this.isStale(mark)) return 'stale';
     this.tabCount = tabLines.filter(Boolean).length;
 
     tabLines.forEach((tabLine, index) => {
@@ -260,6 +328,20 @@ export class TabManager {
     });
 
     this.container.appendChild(fragment);
+    sortedTabs.forEach((tab, index) => {
+      if (tabLines[index]) this.trackRecent(tab);
+    });
+    return 'committed';
+  }
+
+  /** Empties the list and everything that describes its lines, so the page's state matches the empty DOM. */
+  private clearList(groupManager: GroupManager): void {
+    this.container.innerHTML = '';
+    groupManager.resetGroupContainers();
+    this.tabCount = 0;
+    this.recentActiveTabId = 0;
+    this.recentActiveTime = 0;
+    this.navigation.reset();
   }
 
   /**
@@ -285,41 +367,6 @@ export class TabManager {
         })
         .catch((err) => logError(E_TYPE, `Failed to analyze the favicon ${newFaviconUrl}`, err));
     }
-  }
-
-  /**
-   * Adds the favicon's click and Enter handlers once, on the container, for every favicon now and later (`click` and
-   * `keydown` bubble). The favicon switches to its tab. The selection handler (DialogManager) skips clicks on a
-   * favicon by the same selector, so a Shift+click there is not also a selection.
-   */
-  private setupFaviconActions(): void {
-    const faviconOf = (e: Event): Element | null =>
-      e.target instanceof Element ? e.target.closest('.favicon-container-image') : null;
-    const activate = (e: MouseEvent | KeyboardEvent): void => {
-      const tabId = this.getTabLineFromEvent(e);
-      if (!tabId) return;
-      chrome.tabs
-        .update(tabId, { active: true })
-        .catch((err) => logError(E_TYPE, `Failed to activate tab ${tabId}`, err));
-    };
-
-    this.container.addEventListener('click', (e: MouseEvent) => {
-      // DialogManager's selection click ignores favicon clicks by the same selector, so a Shift+click here only
-      // switches the tab; no dependence on the order in which the listeners were added.
-      if (!faviconOf(e)) return;
-      activate(e);
-    });
-
-    this.container.addEventListener('keydown', (e: KeyboardEvent) => {
-      const favicon = faviconOf(e);
-      if (!favicon) return;
-      if (isPlainEnter(e)) {
-        activate(e);
-      }
-      if (e.key === 'Tab') {
-        favicon.removeAttribute('tabindex');
-      }
-    });
   }
 
   /**
@@ -357,24 +404,5 @@ export class TabManager {
         }
       })
       .catch((err) => logError(E_TYPE, 'Failed to query the tabs of the current window', err));
-  }
-
-  /**
-   * Retrieves the tab ID from a mouse or keyboard event.
-   * @param e - The mouse or keyboard event.
-   * @returns The tab ID as a number, or `null` if the tab line cannot be found.
-   * @private
-   */
-  private getTabLineFromEvent(e: MouseEvent | KeyboardEvent): number | null {
-    if (!e.target) {
-      logError(E_TYPE, 'e.target is nul or undefined');
-      return null;
-    }
-    const tabLine = (e.target as HTMLElement).closest('.data-container') as HTMLElement;
-    if (!tabLine) {
-      logError(E_TYPE, 'tabLine is nul or undefined');
-      return null;
-    }
-    return getTabId(tabLine);
   }
 }

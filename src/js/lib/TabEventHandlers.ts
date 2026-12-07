@@ -51,6 +51,8 @@ export class TabEventHandlers {
     changeInfo: chrome.tabs.OnUpdatedInfo,
     tab: chrome.tabs.Tab,
   ): Promise<void> {
+    // Synchronous, before the first await: a render that commits while this event waits must see it (A2).
+    if (typeof changeInfo.groupId === 'number') this.tabManager.noteStructureChange(tab.windowId);
     const win = await chrome.windows.getCurrent();
     if (tab.windowId !== win.id) return;
 
@@ -77,15 +79,19 @@ export class TabEventHandlers {
    * @returns {Promise<void>} Resolves when the tab is inserted into the DOM.
    */
   public async handleTabCreated(tab: chrome.tabs.Tab): Promise<void> {
-    const win = await chrome.windows.getCurrent();
-    if (tab.windowId !== win.id) return;
+    this.tabManager.noteStructureChange(tab.windowId);
     if (tab.id === undefined || this.creating.has(tab.id) || this.hasLine(tab.id)) return;
 
-    if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onCreated');
-
+    // Registered before the first await, so an event for this id that arrives while the window is looked up
+    // (`onReplaced`, `onRemoved`, `onDetached`) finds the creation and cancels or hands it over (B1).
     const pending: PendingCreate = { cancelled: false };
     this.creating.set(tab.id, pending);
     try {
+      const win = await chrome.windows.getCurrent();
+      if (tab.windowId !== win.id) return;
+
+      if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onCreated');
+
       const newTabLine = await this.tabManager.createTabLine(tab);
       if (!newTabLine) return;
       const grouped = tab.groupId !== undefined && tab.groupId !== -1;
@@ -123,7 +129,7 @@ export class TabEventHandlers {
       this.groupManager.appendToGroup(tab, line, this.tabContainer);
     }
     this.tabManager.tabCount++;
-    updateDomIndices(this.tabContainer);
+    this.tabManager.trackRecent(tab);
     return true;
   }
 
@@ -174,6 +180,7 @@ export class TabEventHandlers {
    * @returns {Promise<void>} Resolves when the tab is removed from the DOM.
    */
   public async handleTabRemoved(tabId: number, removeInfo: chrome.tabs.OnRemovedInfo): Promise<void> {
+    this.tabManager.noteStructureChange(removeInfo.windowId);
     const win = await chrome.windows.getCurrent();
     if (removeInfo.windowId !== win.id) return;
 
@@ -190,6 +197,7 @@ export class TabEventHandlers {
    * @returns {Promise<void>} Resolves when the move is processed or skipped.
    */
   public async handleTabMoved(tabId: number, moveInfo: chrome.tabs.OnMovedInfo): Promise<void> {
+    this.tabManager.noteStructureChange(moveInfo.windowId);
     const win = await chrome.windows.getCurrent();
     if (moveInfo.windowId !== win.id) return;
 
@@ -209,8 +217,8 @@ export class TabEventHandlers {
       }
     }
 
-    // The echo of this page's own move of exactly this tab; a move of any other tab is a foreign change.
-    if (this.dragDropManager.consumeExpectedMove(tabId)) return;
+    // The echo of this page's own move of exactly this tab to exactly this index; a move of any other tab is a foreign change.
+    if (this.dragDropManager.consumeExpectedMove(tabId, moveInfo.toIndex)) return;
 
     this.debounceRenderTabs();
   }
@@ -222,6 +230,7 @@ export class TabEventHandlers {
    * @returns {Promise<void>} Resolves when the attachment is processed.
    */
   public async handleTabAttached(_tabId: number, attachInfo: chrome.tabs.OnAttachedInfo): Promise<void> {
+    this.tabManager.noteStructureChange(attachInfo.newWindowId);
     const win = await chrome.windows.getCurrent();
     if (attachInfo.newWindowId !== win.id) return;
 
@@ -236,6 +245,7 @@ export class TabEventHandlers {
    * @returns {Promise<void>} Resolves when the detachment is processed.
    */
   public async handleTabDetached(tabId: number, detachInfo: chrome.tabs.OnDetachedInfo): Promise<void> {
+    this.tabManager.noteStructureChange(detachInfo.oldWindowId);
     const win = await chrome.windows.getCurrent();
     if (detachInfo.oldWindowId !== win.id) return;
 
@@ -253,6 +263,7 @@ export class TabEventHandlers {
    * @param {number} removedTabId - The ID of the replaced tab.
    */
   public handleTabReplaced(addedTabId: number, removedTabId: number): void {
+    this.tabManager.noteStructureChange(); // the event has no window: it counts for every window
     if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onReplaced');
 
     const wasPending = this.cancelPendingCreate(removedTabId);

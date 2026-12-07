@@ -56,6 +56,8 @@ A copy of `theme_switch`, read synchronously by `theme-preload.ts` so the page p
 
 Map from tab group id to `true`/`false` (collapsed in the TabList view). Lost when the browser closes, by design. Not a compatibility contract, but its shape must stay readable by all open TabList pages of one version.
 
+Every write (a fold, or removing a closed group's entry) reads the stored map, changes one entry and writes it back, under the exclusive Web Lock `tablist-group-states` that all TabList pages share, so two pages cannot overwrite each other's folds (Arthur, 2026-12-06, M3 R6).
+
 ## 4. Permissions and manifest
 
 - `permissions`: `tabs`, `tabGroups`, `storage`, `favicon`. **Rule:** adding a permission needs the owner's approval: Chrome disables an updated extension until the user accepts new permission warnings.
@@ -72,17 +74,19 @@ As documented in `README.md` and the in-app shortcuts page (`src/html/newtab-a11
 | Action | Key | Where focus must be |
 |---|---|---|
 | Move between tabs | `Shift`+`↑`/`↓`, or `Tab` | tab list |
-| Switch to tab | `←` then `Enter` | tab line |
+| Switch to tab | `←` then `Enter` (`Enter` on the favicon switches only; it never also selects the tab) | tab line |
 | Open tab options | `→` | tab line |
-| Close tab | `x` (broken since the first commit: the handler expects `c`; fixed in M3 Correctness) | tab line |
+| Close tab | `x` | tab line |
 | Discard tab | `m` | tab line |
 | Reload tab | `r` | tab line |
 | Pin / unpin tab | `p` | tab line |
 | Mute / unmute tab | `a` | tab line |
 | Fold / unfold group | `Enter` | group header |
-| Keyboard drag | `d`, then `↑`/`↓`, `Enter` to drop, `Esc` to cancel | tab line or group header |
+| Keyboard drag | `d`, then `↑`/`↓`, `Enter` to drop, `Esc` to cancel | `d`: tab line or group header. `↑`/`↓`, `Enter` and `Esc` of a running drag: anywhere on the page, except in a text field and with `Ctrl`, `Cmd` or `Alt` held |
 | Multi-select mode | `s` to start, `s` again to finish and choose an action, `Esc` to cancel; also `Shift`+click | page |
-| Close a dialog or popup | `Esc` | dialog |
+| Close a dialog or popup | `Esc` (closes only that dialog or popup. Closing Help, About or Shortcuts keeps a running selection; cancelling an action dialog ends the selection, as its action was the selection's end) | dialog |
+
+Close, discard, reload, pin and mute (key or button) act only after Chrome confirms the tab still exists in this page's window; otherwise nothing happens to the tab and its line is removed. Lines inside a folded group cannot be focused or clicked (Arthur, 2026-12-06, M3 R6).
 
 ## 6. Supported browsers
 

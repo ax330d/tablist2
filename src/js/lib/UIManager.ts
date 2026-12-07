@@ -6,7 +6,7 @@
 import type { Options } from './constants';
 import { DEBUG, logError, logInfo } from './logging';
 import { showPopup } from './popup';
-import { validOption } from './settings';
+import { OptionRevisions, validOption } from './settings';
 import { mirrorTheme } from './themeMirror';
 import { TabManager } from './TabManager';
 
@@ -27,6 +27,7 @@ function setThemeStyles(fromColor: string, toColor: string, radius: number, colo
   root.setAttribute('color-mode', colorMode);
 }
 
+/** The page-level UI of the new tab page: theme, style, footer buttons, popups and scrolling. */
 export class UIManager {
   private options: Options;
   private container: HTMLElement | null = null;
@@ -34,13 +35,22 @@ export class UIManager {
   /** The theme this page has just saved, until the matching `storage.onChanged` echo arrives (or the save fails). */
   private pendingThemeSave: string | null = null;
 
-  constructor(options: Options) {
+  /**
+   * @param options - The page's settings; may still be the defaults while the first read is under way.
+   * @param revisions - Which theme value this page has seen last: a write or read that finishes after a newer change
+   *   (see `OptionRevisions`) neither sets the theme nor the mirror. Build the manager BEFORE the first read.
+   */
+  constructor(
+    options: Options,
+    private revisions = new OptionRevisions(),
+  ) {
     this.options = options;
 
     // Re-apply styles whenever theme_switch changes in sync storage
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === 'sync' && changes['theme_switch']) {
         this.options.theme_switch = validOption('theme_switch', changes['theme_switch'].newValue);
+        this.revisions.observe(['theme_switch']);
         mirrorTheme(this.options.theme_switch);
         this.checkStyles();
         this.checkUserTheme();
@@ -48,6 +58,7 @@ export class UIManager {
     });
   }
 
+  /** Applies the font sizes, the theme, the interface style and the compact view from the settings. */
   public checkStyles(): void {
     const root = document.documentElement;
     root.style.setProperty('--dynamic-font-size-title', `${this.options.title_font_size.toFixed(2)}rem`);
@@ -74,6 +85,7 @@ export class UIManager {
     this.options.compact_view ? root.setAttribute('ui-view', 'compact') : root.removeAttribute('ui-view');
   }
 
+  /** Marks the chosen theme button and shows the page (removes the `preload` class). */
   public checkUserTheme(): void {
     document.querySelectorAll('.mode-item').forEach((label) => label.classList.remove('selected'));
     const label = document.querySelector(`label[for="${this.options.theme_switch}"]`) as HTMLElement | null;
@@ -100,6 +112,7 @@ export class UIManager {
     return isEcho;
   }
 
+  /** Makes the theme buttons save the chosen theme to `chrome.storage.sync` and mirror it once it is saved. */
   public initializeToggleButton(): void {
     document.querySelectorAll<HTMLInputElement>('input[name="theme_switch"]').forEach((radio) =>
       radio.addEventListener('change', () => {
@@ -107,9 +120,13 @@ export class UIManager {
         // the onChanged handler will pick this up and re-apply styles/UI
         const theme = validOption('theme_switch', radio.value);
         this.pendingThemeSave = theme;
+        const token = this.revisions.begin('theme_switch');
         chrome.storage.sync
           .set({ theme_switch: theme })
-          .then(() => mirrorTheme(theme)) // only a saved theme is mirrored (docs/design.md §3.2)
+          .then(() => {
+            // Only a saved theme is mirrored (docs/design.md §3.2), and not over a newer one that arrived meanwhile.
+            if (this.revisions.isCurrent('theme_switch', token)) mirrorTheme(theme);
+          })
           .catch((err) => {
             this.pendingThemeSave = null;
             logError(E_TYPE, 'Failed to save the theme', err);

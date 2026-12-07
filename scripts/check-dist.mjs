@@ -22,10 +22,10 @@
  *    inline scripts (https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy).
  *    Parcel adds one (an import map) for `url:` imports.
  * 5. Font licence: `assets/fonts/Ubuntu/UFL-LICENSE.txt` is in the build exactly once, and both pages link to it
- *    from About (Ubuntu Font Licence 1.0, condition 1: each copy of the fonts comes with the licence text). Two
+ *    from inside their About dialog (`<dialog id="menu-about">`, not anywhere else on the page) (Ubuntu Font Licence 1.0, condition 1: each copy of the fonts comes with the licence text). Two
  *    copies would mean the two pages were built in different Parcel environments (see check-version.mjs).
  * 6. Slider thumb: no built CSS rule gives `::-webkit-slider-thumb` or `::-webkit-slider-runnable-track`
- *    `-webkit-appearance: none`. Users have always seen the browser's own thumb on the options page; a rule that
+ *    `appearance: none`, in either spelling (`-webkit-appearance` or the standard `appearance`). Users have always seen the browser's own thumb on the options page; a rule that
  *    removes it leaves a slider with no handle (found after M3 part 3, where a merge of two CSS blocks changed which
  *    selectors the minifier kept). A narrow check: it pins this one look, not CSS in general.
  */
@@ -170,23 +170,33 @@ for (const file of builtPages) {
 const licenceCopies = listFiles(dist).filter((f) => f.endsWith('UFL-LICENSE.txt'));
 if (licenceCopies.length !== 1 || !existsSync(join(dist, FONT_LICENCE)))
   errors.push(`${FONT_LICENCE} must be in ${dist} exactly once, found: ${JSON.stringify(licenceCopies)}`);
+/** The markup of the `<dialog>` with this id, from its start tag to the next `</dialog>`; `null` if there is none. */
+function dialogMarkup(html, id) {
+  const start = new RegExp(`<dialog\\b[^>]*\\bid=["']?${id}["']?(?:\\s[^>]*)?>`).exec(stripComments(html));
+  if (!start) return null;
+  const rest = stripComments(html).slice(start.index);
+  const end = rest.indexOf('</dialog>');
+  return end === -1 ? null : rest.slice(0, end);
+}
 for (const page of [newTabPage, optionsPage]) {
-  const linksLicence =
-    page &&
-    existsSync(join(dist, page)) &&
-    parseTags(readFileSync(join(dist, page), 'utf8')).some(
-      (t) => t.tag === 'a' && t.attrs.get('href')?.replace(/^\//, '') === FONT_LICENCE,
-    );
-  if (!linksLicence) errors.push(`${page} has no link to ${FONT_LICENCE}`);
+  const about =
+    page && existsSync(join(dist, page)) ? dialogMarkup(readFileSync(join(dist, page), 'utf8'), 'menu-about') : null;
+  if (about === null) {
+    errors.push(`${page} has no About dialog (<dialog id="menu-about">) to hold the link to ${FONT_LICENCE}`);
+    continue;
+  }
+  const linksLicence = parseTags(about).some(
+    (t) => t.tag === 'a' && t.attrs.get('href')?.replace(/^\//, '') === FONT_LICENCE,
+  );
+  if (!linksLicence) errors.push(`${page} has no link to ${FONT_LICENCE} inside its About dialog`);
 }
 
 // 6. Slider thumb. Matches the minified, possibly nested form: a block whose selector ends in the pseudo-element.
-const SLIDER_APPEARANCE_NONE =
-  /::-webkit-slider-(?:thumb|runnable-track)(?::[\w-]+)*\s*\{[^{}]*-webkit-appearance:\s*none/;
+const SLIDER_APPEARANCE_NONE = /::-webkit-slider-(?:thumb|runnable-track)(?::[\w-]+)*\s*\{[^{}]*appearance:\s*none/;
 for (const file of listFiles(dist).filter((f) => f.endsWith('.css'))) {
   if (SLIDER_APPEARANCE_NONE.test(readFileSync(file, 'utf8')))
     errors.push(
-      `${file}: a rule removes the native look of the range slider thumb or track (-webkit-appearance: none)`,
+      `${file}: a rule removes the native look of the range slider thumb or track (appearance: none, standard or -webkit-)`,
     );
 }
 
@@ -194,5 +204,5 @@ for (const message of errors) console.error(message);
 if (errors.length > 0) process.exit(1);
 console.log(
   `Build in ${dist} matches the source: page names, manifest files, file paths in code, ` +
-    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped once and linked from both pages, native slider thumb kept.`,
+    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped once and linked inside the About dialog of both pages, native slider thumb kept.`,
 );

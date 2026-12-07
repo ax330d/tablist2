@@ -2,6 +2,7 @@
  * Handles the `chrome.tabGroups` events (created, moved, updated, removed) for the current window.
  * Does not register the listeners (see EventListenerManager) and does not handle tab events (see TabEventHandlers).
  */
+import { TabManager } from './TabManager';
 import { GroupManager } from './GroupManager';
 import { DragDropManager } from './DragDropManager';
 import type { Options } from './constants';
@@ -12,12 +13,14 @@ const E_TYPE = 'GroupEventHandlers';
 /** Reacts to `chrome.tabGroups` events by updating the group containers. */
 export class GroupEventHandlers {
   /**
+   * @param {TabManager} tabManager - Told about structural changes, so a render in progress can tell it is out of date.
    * @param {GroupManager} groupManager - Manages group-related operations and states.
    * @param {DragDropManager} dragDropManager - Handles drag-and-drop functionality.
    * @param {Options} options - Configuration options for the extension.
    * @param {() => void} debounceRenderTabs - Debounced function to re-render tabs.
    */
   constructor(
+    private tabManager: TabManager,
     private groupManager: GroupManager,
     private dragDropManager: DragDropManager,
     private options: Options,
@@ -30,6 +33,7 @@ export class GroupEventHandlers {
    * @returns {Promise<void>} Resolves when the group creation is processed.
    */
   public async handleGroupCreated(group: chrome.tabGroups.TabGroup): Promise<void> {
+    this.tabManager.noteStructureChange(group.windowId); // before the first await (A2)
     const win = await chrome.windows.getCurrent();
     if (group.windowId !== win.id) return;
 
@@ -48,6 +52,7 @@ export class GroupEventHandlers {
    * @returns {Promise<void>} Resolves when the move is processed or skipped.
    */
   public async handleGroupMoved(group: chrome.tabGroups.TabGroup): Promise<void> {
+    this.tabManager.noteStructureChange(group.windowId); // before the first await (A2)
     const win = await chrome.windows.getCurrent();
     if (group.windowId !== win.id) return;
 
@@ -99,6 +104,7 @@ export class GroupEventHandlers {
    * @returns {Promise<void>} Resolves when the removal is processed.
    */
   public async handleGroupRemoved(group: chrome.tabGroups.TabGroup): Promise<void> {
+    this.tabManager.noteStructureChange(group.windowId); // before the first await (A2)
     const win = await chrome.windows.getCurrent();
     if (group.windowId !== win.id) return;
 

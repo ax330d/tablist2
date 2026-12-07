@@ -7,7 +7,7 @@
 import { DEFAULT_OPTIONS } from '../../src/js/lib/constants';
 import { installFakeChrome } from '../helpers/fakeChrome';
 import { loadOptionsDom } from '../helpers/optionsDom';
-import { flushPromises } from '../helpers/deferred';
+import { deferred, flushPromises } from '../helpers/deferred';
 import { installDialogPolyfill } from '../helpers/dialogPolyfill';
 
 jest.mock('../../src/js/lib/logging', () => jest.requireActual('../helpers/loggingMock').loggingMock());
@@ -22,12 +22,16 @@ type Fake = ReturnType<typeof installFakeChrome>;
 const sync = () => chrome.storage.sync as unknown as { set: jest.Mock; get: jest.Mock };
 
 /** Starts the page the way Chrome does: the module registers a DOMContentLoaded handler, which the test runs. */
-async function startPage(stored: Record<string, unknown> = {}, opts: { failRead?: boolean } = {}) {
+async function startPage(
+  stored: Record<string, unknown> = {},
+  opts: { failRead?: boolean; holdRead?: Promise<unknown> } = {},
+) {
   const fake = installFakeChrome();
   await chrome.storage.sync.clear();
   await chrome.storage.sync.set(stored);
   loadOptionsDom();
   if (opts.failRead) sync().get.mockRejectedValueOnce(new Error('sync is unavailable'));
+  if (opts.holdRead) sync().get.mockImplementationOnce(() => opts.holdRead);
   sync().set.mockClear();
   const add = jest.spyOn(document, 'addEventListener');
   await jest.isolateModulesAsync(async () => {
@@ -290,5 +294,134 @@ describe('Help and About popups on the options page', () => {
     await jest.advanceTimersByTimeAsync(400);
     expect((document.getElementById('menu-help') as HTMLDialogElement).open).toBe(true);
     jest.useRealTimers();
+  });
+});
+
+/** Holds the next `sync.set`; it writes when the gate opens, as a slow answer from Chrome would. */
+function holdNextSet() {
+  const gate = deferred<void>();
+  const real = sync().set.getMockImplementation()!;
+  sync().set.mockImplementationOnce(async (...args: unknown[]) => {
+    await gate.promise;
+    return real(...args);
+  });
+  return gate;
+}
+const gradientAngle = () => document.documentElement.style.getPropertyValue('--bg-gradient-deg');
+/** The echo of a write, or the event of another page's write: `onChanged` with the new value. */
+const emitChange = (fake: Fake, changes: Record<string, unknown>) =>
+  fake.emit.storageChanged.emit(
+    Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, { newValue: v }])) as Record<
+      string,
+      chrome.storage.StorageChange
+    >,
+    'sync',
+  );
+
+describe('an older read or save never replaces a newer value (M3 re-check item 4, D2)', () => {
+  it('a change that arrives while the first read is under way is kept', async () => {
+    const read = deferred<Record<string, unknown>>();
+    const fake = await startPage({}, { holdRead: read.promise });
+    emitChange(fake, { show_full_url: true, theme_switch: 'dark_mode' });
+    read.resolve({}); // the snapshot is older than the change
+    await flushPromises(100);
+
+    expect(el('show-full-url').checked).toBe(true);
+    expect(el<HTMLInputElement>('dark_mode').checked).toBe(true);
+    expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+  });
+
+  it('keys the event did not touch still come from the read', async () => {
+    const read = deferred<Record<string, unknown>>();
+    const fake = await startPage({}, { holdRead: read.promise });
+    emitChange(fake, { show_full_url: true });
+    read.resolve({ hide_tablist: true });
+    await flushPromises(100);
+    expect(el('hide-tablist').checked).toBe(true);
+    expect(el('show-full-url').checked).toBe(true);
+  });
+
+  it('a theme save that finishes after another page chose a theme leaves that theme (an older completion after a newer change)', async () => {
+    const fake = await startPage({ theme_switch: 'follow_os' });
+    const gate = holdNextSet();
+    await choose('dark_mode'); // the write is held
+    await external(fake, { theme_switch: 'light_mode' }); // another page, later
+    expect(el('light_mode').checked).toBe(true);
+    gate.resolve(); // the older write finishes now
+    await flushPromises(100);
+
+    expect(el('light_mode').checked).toBe(true);
+    expect(localStorage.getItem('theme_switch')).toBe('light_mode');
+    expect(document.documentElement.getAttribute('color-mode')).toBe('light');
+  });
+
+  it('own echo, then completion: the page ends on the saved theme', async () => {
+    const fake = await startPage({ theme_switch: 'follow_os' });
+    const gate = holdNextSet();
+    await choose('dark_mode');
+    emitChange(fake, { theme_switch: 'dark_mode' }); // the echo comes first
+    await flushPromises(20);
+    gate.resolve();
+    await flushPromises(100);
+    expect(el('dark_mode').checked).toBe(true);
+    expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+  });
+
+  it('own completion, then echo: the page ends on the saved theme', async () => {
+    const fake = await startPage({ theme_switch: 'follow_os' });
+    await choose('dark_mode'); // completes
+    expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+    emitChange(fake, { theme_switch: 'dark_mode' });
+    await flushPromises(20);
+    expect(el('dark_mode').checked).toBe(true);
+    expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+  });
+
+  it('an angle save that finishes after another page set one leaves that one, also after a rejected edit', async () => {
+    const fake = await startPage({ light_radius: 45 });
+    const gate = holdNextSet();
+    await edit('light-radius', '123'); // held
+    await external(fake, { light_radius: 83 });
+    expect(el('light-radius').value).toBe('83');
+    gate.resolve();
+    await flushPromises(100);
+    expect(el('light-radius').value).toBe('83');
+
+    sync().set.mockRejectedValueOnce(new Error('quota'));
+    await edit('light-radius', '200');
+    expect(el('light-radius').value).toBe('83'); // not rolled back to the older 123
+    expect(gradientAngle()).toBe('83deg');
+  });
+
+  it('Restore Defaults keeps what another page changed while it was writing', async () => {
+    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    const fake = await startPage({ hide_tablist: true, show_full_url: false });
+    const gate = holdNextSet();
+    el('restore-defaults').click();
+    await flushPromises(20);
+    emitChange(fake, { show_full_url: true }); // another page, meanwhile
+    gate.resolve();
+    await flushPromises(100);
+    expect(el('hide-tablist').checked).toBe(false); // restored
+    expect(el('show-full-url').checked).toBe(true); // newer than the restore's snapshot
+    jest.restoreAllMocks();
+  });
+});
+
+describe('after a rejected or normalised edit the control and the preview show the accepted value (D3)', () => {
+  it('a rejected angle goes back, and so does the gradient', async () => {
+    await startPage({ light_radius: 81 });
+    expect(gradientAngle()).toBe('81deg');
+    sync().set.mockRejectedValueOnce(new Error('quota'));
+    await edit('light-radius', '11');
+    expect(el('light-radius').value).toBe('81');
+    expect(gradientAngle()).toBe('81deg');
+  });
+
+  it('a cleared numeric field shows the stored value again, also when the write changes nothing', async () => {
+    await startPage({});
+    const stored = String(DEFAULT_OPTIONS.title_font_size);
+    await edit('title-font-size', '');
+    expect(el('title-font-size').value).toBe(stored);
   });
 });

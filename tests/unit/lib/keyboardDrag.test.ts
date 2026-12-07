@@ -197,6 +197,69 @@ describe('drag commands obey the modifier, repeat and composition rules', () => 
   });
 });
 
+describe('the commands of a running drag work from a control that is not a text field (C3)', () => {
+  /** A control in the page, with the focus on it. */
+  function focusControl(html: string): HTMLElement {
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    document.body.appendChild(host);
+    const control = host.firstElementChild as HTMLElement;
+    control.focus();
+    return control;
+  }
+
+  it.each([
+    ['a radio button', '<input type="radio" name="theme_switch" value="dark_mode" />'],
+    ['a checkbox', '<input type="checkbox" />'],
+    ['a button', '<button type="button">Options</button>'],
+  ])('ArrowDown moves the placeholder and Escape cancels the drag with the focus on %s', async (_name, html) => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    const control = focusControl(html);
+    expect(document.activeElement).toBe(control);
+
+    const before = placeholder(page)?.nextElementSibling;
+    const arrow = press(control, 'ArrowDown');
+    expect(arrow.defaultPrevented).toBe(true);
+    expect(placeholder(page)?.nextElementSibling).not.toBe(before);
+
+    press(control, 'Escape');
+    expect(dragging(page)).toHaveLength(0);
+    expect(placeholder(page)).toBeNull();
+  });
+
+  it.each([
+    ['a text input', '<input type="text" />'],
+    ['an input without a type', '<input />'],
+    ['a number input', '<input type="number" />'],
+    ['a search input', '<input type="SEARCH" />'],
+    ['a textarea', '<textarea></textarea>'],
+    ['a contenteditable element', '<div contenteditable="true" tabindex="0"></div>'],
+  ])('leaves the keys to %s', async (_name, html) => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    const control = focusControl(html);
+    const before = placeholder(page)?.nextElementSibling;
+    const arrow = press(control, 'ArrowDown');
+    press(control, 'Escape');
+    expect(arrow.defaultPrevented).toBe(false);
+    expect(placeholder(page)?.nextElementSibling).toBe(before);
+    expect(dragging(page)).toHaveLength(1);
+  });
+
+  it('still leaves the keys alone with Ctrl, Cmd or Alt held', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    const control = focusControl('<input type="radio" name="x" />');
+    const before = placeholder(page)?.nextElementSibling;
+    press(control, 'ArrowDown', { ctrl: true });
+    press(control, 'ArrowDown', { meta: true });
+    press(control, 'Escape', { alt: true });
+    expect(placeholder(page)?.nextElementSibling).toBe(before);
+    expect(dragging(page)).toHaveLength(1);
+  });
+});
+
 describe('Enter on a group header follows the same rules', () => {
   const folded = (page: { container: HTMLElement }) =>
     page.container.querySelector('.tab-group-container')!.classList.contains('collapsed');

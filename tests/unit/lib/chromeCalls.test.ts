@@ -130,9 +130,21 @@ describe('DropHandler: dropping a tab or group', () => {
     handler.handleDropLogic(tabLine(1), container);
     await flushPromises();
     expect(fake.tabs.move).toHaveBeenCalledWith(1, { index: 0 });
-    expect(handler.consumeExpectedMove(2)).toBe(false);
+    expect(handler.consumeExpectedMove(2, 0)).toBe(false);
     await jest.advanceTimersByTimeAsync(500);
-    expect(handler.consumeExpectedMove(1)).toBe(false);
+    expect(handler.consumeExpectedMove(1, 0)).toBe(false);
+  });
+
+  it('still groups a tab dropped into a group at the index it already had (no move to expect)', async () => {
+    jest.useFakeTimers();
+    const { fake, handler, container, tabLine } = setup();
+    tabLine(1).dataset['tabIndex'] = '0';
+    const content = container.querySelector('.tab-group-content') as HTMLElement;
+    content.insertBefore(tabLine(1), tabLine(2)); // still the first line of the list
+    handler.handleDropLogic(tabLine(1), content);
+    await flushPromises();
+    expect(handler.consumeExpectedMove(1, 0)).toBe(false); // nothing was armed (the 500 ms have not passed)
+    expect(fake.tabs.group).toHaveBeenCalledWith({ tabIds: [1], groupId: 5 });
   });
 
   it('groups a tab dropped into a group content', async () => {
@@ -153,7 +165,7 @@ describe('DropHandler: dropping a tab or group', () => {
     (fake.tabs.move as jest.Mock).mockRejectedValueOnce(new Error('Tabs cannot be edited right now.'));
     handler.handleDropLogic(tabLine(1), container);
     await flushPromises();
-    expect(handler.consumeExpectedMove(1)).toBe(false);
+    expect(handler.consumeExpectedMove(1, 0)).toBe(false);
     expect(reconcile).toHaveBeenCalledTimes(1);
     expect(logError).toHaveBeenCalledWith('DropHandler', expect.any(String), expect.any(Error));
   });
@@ -166,7 +178,7 @@ describe('DropHandler: dropping a tab or group', () => {
     fake.vanish(1);
     handler.handleDropLogic(tabLine(1), container);
     await flushPromises();
-    expect(handler.consumeExpectedMove(1)).toBe(false);
+    expect(handler.consumeExpectedMove(1, 0)).toBe(false);
     expect(reconcile).toHaveBeenCalledTimes(1);
     expect(logError).toHaveBeenCalled();
   });

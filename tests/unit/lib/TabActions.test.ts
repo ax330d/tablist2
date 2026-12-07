@@ -46,14 +46,20 @@ describe('closing a tab from its line', () => {
     page.fake.vanish(1);
     page.close();
     await page.settle();
-    expect(page.fake.tabs.remove).toHaveBeenCalledWith(1);
+    // The check before the close finds the tab gone: no close is attempted, the line goes.
+    expect(page.fake.tabs.remove).not.toHaveBeenCalled();
     expect(page.line.isConnected).toBe(false);
   });
 
   it('logs both errors when the close fails and the tab cannot be read either', async () => {
     const page = await setup();
+    const tab = await chrome.tabs.get(1);
     (page.fake.tabs.remove as jest.Mock).mockRejectedValueOnce(new Error('close failed'));
-    (page.fake.tabs.get as jest.Mock).mockRejectedValueOnce(new Error('get failed'));
+    // Two presence checks (before the animation, before the close) succeed; the read after the failed close does not.
+    (page.fake.tabs.get as jest.Mock)
+      .mockResolvedValueOnce(tab)
+      .mockResolvedValueOnce(tab)
+      .mockRejectedValueOnce(new Error('get failed'));
     page.close();
     await page.settle();
     expect(page.line.isConnected).toBe(false);
@@ -87,7 +93,17 @@ describe('the other tab actions from the line buttons (docs/milestones/M3.md ite
     page.fake.vanish(1);
     click(page.line.querySelector('.favicon-container-image')!);
     await page.settle();
-    expect(logError).toHaveBeenCalledWith('TabManager', expect.stringContaining('1'), expect.any(Error));
+    expect(logError).toHaveBeenCalledWith('TabActions', expect.stringContaining('1'), expect.any(Error));
+  });
+
+  it('does not switch to the tab while a dialog or popup is open (click or Enter on its favicon)', async () => {
+    const page = await setup();
+    document.getElementById('menu-help')!.setAttribute('open', '');
+    const favicon = page.line.querySelector('.favicon-container-image')!;
+    click(favicon);
+    favicon.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await page.settle();
+    expect(page.fake.tabs.update).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -122,9 +138,12 @@ describe('the other tab actions from the line buttons (docs/milestones/M3.md ite
     expect(page.fake.state.tabs.get(1)!.discarded).toBe(true);
 
     page.fake.vanish(1);
+    (page.fake.tabs.discard as jest.Mock).mockClear();
     click(button(page, 'discard'));
     await page.settle();
-    expect(logError).toHaveBeenCalledWith('TabActions', expect.stringContaining('discard'), expect.any(Error));
+    expect(page.fake.tabs.discard).not.toHaveBeenCalled();
+    expect(page.line.isConnected).toBe(false);
+    expect(logError).toHaveBeenCalledWith('TabActions', expect.stringContaining('1'), expect.any(Error));
   });
 
   it('reloads the tab and marks the line, and logs when the tab is gone', async () => {
@@ -135,8 +154,11 @@ describe('the other tab actions from the line buttons (docs/milestones/M3.md ite
     expect(page.line.classList.contains('reload')).toBe(true);
 
     page.fake.vanish(1);
+    (page.fake.tabs.reload as jest.Mock).mockClear();
     click(button(page, 'reload'));
     await page.settle();
-    expect(logError).toHaveBeenCalledWith('TabActions', expect.stringContaining('reload'), expect.any(Error));
+    expect(page.fake.tabs.reload).not.toHaveBeenCalled();
+    expect(page.line.isConnected).toBe(false);
+    expect(logError).toHaveBeenCalledWith('TabActions', expect.stringContaining('1'), expect.any(Error));
   });
 });

@@ -4,7 +4,7 @@
  * Does not handle mouse drags.
  */
 import { logError, DEBUG, logInfo } from './logging';
-import { hasCommandModifier, isEditableTarget, isModalOpen, shortcutKey } from './shortcuts';
+import { hasCommandModifier, isModalOpen, isTextFieldTarget, shortcutKey } from './shortcuts';
 import type { DragState } from './DragDropManager';
 import type { DragPlaceholder } from './DragPlaceholder';
 import type { DropHandler } from './DropHandler';
@@ -79,13 +79,13 @@ export class KeyboardDrag {
   /**
    * The commands of a running drag. Arrow keys move the placeholder, Enter drops, Escape cancels. They apply
    * wherever the focus is, but not with Ctrl, Meta or Alt (browser shortcuts), not while an input method composes,
-   * and not while a popup is open; Enter and Escape need a fresh press, the arrows may repeat. A key that is not a
+   * not in a text field, and not while a popup is open; Enter and Escape need a fresh press, the arrows may repeat. A key that is not a
    * command is left alone.
    * @param e - The keydown event.
    */
   private handleCommand(e: KeyboardEvent): void {
     if (this.cancelIfOriginGone()) return;
-    if (isModalOpen() || e.isComposing || hasCommandModifier(e) || isEditableTarget(e.target)) return;
+    if (isModalOpen() || e.isComposing || hasCommandModifier(e) || isTextFieldTarget(e.target)) return;
 
     const consume = () => {
       e.preventDefault();

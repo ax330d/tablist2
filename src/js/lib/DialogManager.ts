@@ -108,7 +108,8 @@ export class DialogManager {
     document.addEventListener(
       'keydown',
       (e: KeyboardEvent) => {
-        if (e.key !== 'Enter') return;
+        // An auto-repeat belongs to the press that started it: it never decides again who owns the key (C1).
+        if (e.key !== 'Enter' || e.repeat) return;
         const target = e.target instanceof Element ? e.target : null;
         this.enterUsedElsewhere =
           isDragActive() || isModalOpen() || !!target?.closest('.options-container, .favicon-container-image');
@@ -166,9 +167,10 @@ export class DialogManager {
           this.selectionState.selectedGroupIds.clear();
           this.selectionState.isSelecting = true;
           this.setSelectionStyle(false);
-        } else if (e.key === 'Escape' && this.selectionState.isSelecting) {
+        } else if (e.key === 'Escape' && !e.repeat && this.selectionState.isSelecting) {
           // Escape is handled on the key press only, so the key-up of the Escape that closed a popup (the popup
-          // was open on the key-down) cannot also cancel the selection.
+          // was open on the key-down) cannot also cancel the selection, nor can an auto-repeat of that press that
+          // arrives after the popup has gone.
           this.cancelSelection();
         }
       },

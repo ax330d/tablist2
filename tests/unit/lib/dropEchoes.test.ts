@@ -4,7 +4,7 @@
  * and asks for a render of the real order.
  */
 import { buildPage } from '../../helpers/page';
-import { flushPromises } from '../../helpers/deferred';
+import { deferred, flushPromises } from '../../helpers/deferred';
 import { WINDOW_ID } from '../../helpers/fakeChrome';
 import { logError } from '../../../src/js/lib/logging';
 
@@ -17,11 +17,15 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
-const moved = { windowId: WINDOW_ID, fromIndex: 0, toIndex: 1 };
-
-/** Three tabs; a mouse drop of tab 1 is played through the manager's own drop handler. */
+/** Three tabs at strip indices 0 to 2, as Chrome numbers them; a drop is played through the manager's own drop handler. */
 async function setup() {
-  const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }, { id: 3 }] });
+  const page = buildPage({
+    tabs: [
+      { id: 1, index: 0 },
+      { id: 2, index: 1 },
+      { id: 3, index: 2 },
+    ],
+  });
   await page.tabManager.renderTabs(await chrome.tabs.query({ currentWindow: true }), page.groupManager);
   const dropHandler = (
     page.dragDropManager as unknown as {
@@ -29,12 +33,17 @@ async function setup() {
     }
   ).dropHandler;
   const line = (id: number) => page.container.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
-  const drop = async (id: number) => {
+  /** Drops a line at `position` of the list (default: the end, so the tab really moves unless it was last). */
+  const drop = async (id: number, position = 2) => {
+    const others = [...page.container.querySelectorAll<HTMLElement>('.data-container')].filter((l) => l !== line(id));
+    others[position]?.before(line(id));
+    if (position >= others.length) page.container.appendChild(line(id));
     dropHandler.handleDropLogic(line(id), page.container);
     await flushPromises();
   };
-  const emitMoved = async (id: number) => {
-    await Promise.all(page.fake.emit.tabMoved.emit(id, moved));
+  /** The `onMoved` of a tab that went to `toIndex` (default: the end, where `drop` puts it). */
+  const emitMoved = async (id: number, toIndex = 2) => {
+    await Promise.all(page.fake.emit.tabMoved.emit(id, { windowId: WINDOW_ID, fromIndex: 0, toIndex }));
     await flushPromises();
   };
   return { ...page, drop, emitMoved };
@@ -79,6 +88,39 @@ describe("the echo of this page's own drop", () => {
     await jest.advanceTimersByTimeAsync(500);
     await page.emitMoved(1);
     expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('an expected echo belongs to one drop and one destination (M3 re-check item 7)', () => {
+  it('a drop that leaves the last tab where it is expects nothing, so the next real move of it renders', async () => {
+    const page = await setup();
+    await page.drop(3, 2);
+    await page.emitMoved(3, 0); // within 500 ms, somebody else moves the same tab to the front
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('a move of the dropped tab to another index than the drop asked for is not its echo', async () => {
+    const page = await setup();
+    await page.drop(1);
+    await page.emitMoved(1, 0);
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+    await page.emitMoved(1, 2); // the real echo is still expected
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('a move that fails after a newer drop of the same tab leaves the newer expectation alone', async () => {
+    const page = await setup();
+    const gate = deferred<void>();
+    (page.fake.tabs.move as jest.Mock).mockImplementationOnce(async () => {
+      await gate.promise;
+      throw new Error('Tabs cannot be edited right now.');
+    });
+    await page.drop(1, 1);
+    await page.drop(1, 2);
+    gate.resolve();
+    await flushPromises();
+    await page.emitMoved(1, 2);
+    expect(page.debounceRender).toHaveBeenCalledTimes(1); // only the failed drop's own reconcile
   });
 });
 

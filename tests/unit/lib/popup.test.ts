@@ -7,7 +7,7 @@
  */
 import { showPopup } from '../../../src/js/lib/popup';
 import { loadPageDom } from '../../helpers/dom';
-import { installDialogPolyfill } from '../../helpers/dialogPolyfill';
+import { deliverQueuedCloseEvents, installDialogPolyfill } from '../../helpers/dialogPolyfill';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 
@@ -187,5 +187,35 @@ describe('every opening owns its callbacks (finding 12)', () => {
     expect(help.open).toBe(false);
     expect(about.open).toBe(true);
     expect(focus).not.toHaveBeenCalled();
+  });
+});
+
+describe('a `close` event that is queued, as in Chrome (M3 re-check item 9)', () => {
+  beforeAll(() => installDialogPolyfill({ queuedClose: true }));
+  afterAll(() => installDialogPolyfill());
+
+  it("a popup opened again before the first opening's `close` arrives still closes with its button", async () => {
+    const { opener, help } = setup();
+    showPopup('menu-help', opener);
+    await settle();
+    help.close(); // the browser closes it (a second Esc); its `close` event is queued
+    showPopup('menu-help', opener); // reopened in the same task
+    deliverQueuedCloseEvents(); // the stale event arrives now
+    await settle();
+    expect(help.open).toBe(true);
+
+    closeButton(help).click();
+    await settle();
+    expect(help.open).toBe(false);
+  });
+
+  it('a `close` of the current opening is still handled: focus goes back to the opener', async () => {
+    const { opener, focus, help } = setup();
+    showPopup('menu-help', opener);
+    await settle();
+    focus.mockClear();
+    help.close();
+    deliverQueuedCloseEvents();
+    expect(focus).toHaveBeenCalledTimes(1);
   });
 });

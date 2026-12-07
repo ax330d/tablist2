@@ -51,7 +51,7 @@ export class EventListenerManager {
       debounceRenderTabs,
     );
     dragDropManager.setReconcile(debounceRenderTabs);
-    this.groupHandlers = new GroupEventHandlers(groupManager, dragDropManager, options, debounceRenderTabs);
+    this.groupHandlers = new GroupEventHandlers(tabManager, groupManager, dragDropManager, options, debounceRenderTabs);
     this.attachListeners();
   }
 

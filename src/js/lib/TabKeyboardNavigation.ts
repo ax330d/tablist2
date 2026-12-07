@@ -18,6 +18,11 @@ export class TabKeyboardNavigation {
     this.setupKeyboardNavigation();
   }
 
+  /** Forgets the open options of a line that has left the page (the list was cleared). */
+  public reset(): void {
+    this.currentOpenTabLine = null;
+  }
+
   /**
    * Sets up keyboard navigation for tab lines, including Shift + Up/Down and Arrow key navigation.
    * @private
@@ -74,9 +79,10 @@ export class TabKeyboardNavigation {
       if (!e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
       e.preventDefault();
 
+      // Lines inside the content of a folded group are inert: not reachable, so not in the cycle.
       const focusableElements = Array.from(
-        this.container.querySelectorAll('.data-container[tabindex="0"], .tab-group-header[tabindex="0"]'),
-      ) as HTMLElement[];
+        this.container.querySelectorAll<HTMLElement>('.data-container[tabindex="0"], .tab-group-header[tabindex="0"]'),
+      ).filter((el) => !el.closest('[inert]'));
       const currentIndex = focusableElements.indexOf(activeElement);
       if (currentIndex === -1) return;
 

@@ -31,7 +31,7 @@
  *   moving one out may ungroup it, and `tabs.group` may move its tabs next to each other. The fake does none of
  *   this: `tabs.move` never changes `groupId` (except on a cross-window move), and `tabs.group` only sets it.
  * - Pinned tabs and their strip region, window types, incognito, `windows.create` options, `tab.active` changes
- *   caused by closing or moving.
+ *   caused by closing or moving. (`tabs.update({ active: true })` does leave one active tab per window.)
  *
  * Events are not fired by the fake's own calls; a test fires the event it wants with `emit.*`, in the order it
  * wants (Chrome's order across contexts is not guaranteed).
@@ -160,7 +160,12 @@ export function installFakeChrome(initialTabs: Array<Partial<chrome.tabs.Tab> & 
     update: asyncFn((id: number, props: chrome.tabs.UpdateProperties) => {
       const tab = getTab(id);
       if (props.pinned !== undefined) tab.pinned = props.pinned;
-      if (props.active !== undefined) tab.active = props.active;
+      if (props.active !== undefined) {
+        // One active tab per window: activating this one deactivates the others of its window
+        // (https://developer.chrome.com/docs/extensions/reference/api/tabs#property-Tab-active).
+        if (props.active) inWindow(tab.windowId).forEach((t) => (t.active = false));
+        tab.active = props.active;
+      }
       if (props.muted !== undefined) tab.mutedInfo = { muted: props.muted };
       return snap(tab);
     }),

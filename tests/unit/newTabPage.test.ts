@@ -1,7 +1,9 @@
 import { DEFAULT_OPTIONS } from '../../src/js/lib/constants';
+import { parseOptions } from '../../src/js/lib/settings';
 import { installFakeChrome } from '../helpers/fakeChrome';
 import { loadPageDom } from '../helpers/dom';
-import { flushPromises } from '../helpers/deferred';
+import { deferred, flushPromises } from '../helpers/deferred';
+import { UIManager } from '../../src/js/lib/UIManager';
 
 jest.mock('../../src/js/lib/logging', () => jest.requireActual('../helpers/loggingMock').loggingMock());
 jest.mock('../../src/js/lib/Favicons', () => jest.requireActual('../helpers/faviconsMock').faviconsMock());
@@ -49,6 +51,76 @@ describe('the theme mirror when the new tab page starts (finding 15)', () => {
     (chrome.storage.sync.get as jest.Mock).mockRejectedValueOnce(new Error('sync is unavailable'));
     await startPage();
     expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+  });
+});
+
+describe('the theme mirror and an older read or save (M3 re-check item 4, D2)', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('a theme change that arrives while the first read is under way is kept, and so is its mirror', async () => {
+    const fake = installFakeChrome([{ id: 1 }]);
+    loadPageDom();
+    await chrome.storage.sync.set({ theme_switch: 'light_mode' });
+    const read = deferred<Record<string, unknown>>();
+    (chrome.storage.sync.get as jest.Mock).mockImplementationOnce(() => read.promise);
+    await startPage(); // the read is held
+
+    fake.emit.storageChanged.emit({ theme_switch: { newValue: 'dark_mode' } }, 'sync');
+    read.resolve({ theme_switch: 'light_mode' }); // older than the change
+    await flushPromises(300);
+
+    expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+    expect(document.documentElement.getAttribute('color-mode')).toBe('dark');
+  });
+
+  describe('a theme choice made on the page itself', () => {
+    function setupRadios() {
+      const fake = installFakeChrome([{ id: 1 }]);
+      document.body.innerHTML =
+        '<input type="radio" name="theme_switch" value="dark_mode" id="dark_mode" />' +
+        '<input type="radio" name="theme_switch" value="light_mode" id="light_mode" />';
+      const ui = new UIManager(parseOptions(undefined));
+      ui.initializeToggleButton();
+      const choose = (id: string) => {
+        const radio = document.getElementById(id) as HTMLInputElement;
+        radio.checked = true;
+        radio.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const real = (chrome.storage.sync.set as jest.Mock).getMockImplementation()!;
+      const gate = deferred<void>();
+      (chrome.storage.sync.set as jest.Mock).mockImplementationOnce(async (...args: unknown[]) => {
+        await gate.promise;
+        return real(...args);
+      });
+      return { fake, choose, gate };
+    }
+
+    it('is not mirrored over a newer theme from another page when its save finishes late', async () => {
+      const { fake, choose, gate } = setupRadios();
+      choose('dark_mode');
+      fake.emit.storageChanged.emit({ theme_switch: { newValue: 'light_mode' } }, 'sync');
+      expect(localStorage.getItem('theme_switch')).toBe('light_mode');
+      gate.resolve();
+      await flushPromises(50);
+      expect(localStorage.getItem('theme_switch')).toBe('light_mode');
+    });
+
+    it('is mirrored when its save finishes and nothing newer arrived', async () => {
+      const { choose, gate } = setupRadios();
+      choose('dark_mode');
+      gate.resolve();
+      await flushPromises(50);
+      expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+    });
+
+    it('is mirrored once whether the echo comes before or after the completion', async () => {
+      const { fake, choose, gate } = setupRadios();
+      choose('dark_mode');
+      fake.emit.storageChanged.emit({ theme_switch: { newValue: 'dark_mode' } }, 'sync'); // echo first
+      gate.resolve();
+      await flushPromises(50);
+      expect(localStorage.getItem('theme_switch')).toBe('dark_mode');
+    });
   });
 });
 

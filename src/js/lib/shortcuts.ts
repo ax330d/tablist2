@@ -16,6 +16,36 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(EDITABLE) !== null;
 }
 
+/** Input types that take no typed text: arrows, Enter and Escape mean something else there. */
+const NON_TEXT_INPUT_TYPES = [
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'image',
+  'file',
+  'color',
+  'range',
+  'hidden',
+];
+const TEXT_FIELD = [
+  'input:not(' + NON_TEXT_INPUT_TYPES.map((t) => `[type="${t}" i]`).join(', ') + ')',
+  'textarea',
+  '[contenteditable]:not([contenteditable="false"])',
+].join(', ');
+
+/**
+ * Tells whether the target of a key event is a text field: an `input` that takes text, a `textarea` or a
+ * `contenteditable` element. Narrower than `isEditableTarget`: a radio button, a checkbox or a select is not one, so
+ * the arrow keys and Escape of a keyboard drag work there.
+ * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input#input_types
+ * @param target - `event.target`.
+ */
+export function isTextFieldTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(TEXT_FIELD) !== null;
+}
+
 /**
  * Tells whether Ctrl, Meta (Cmd) or Alt is held, which makes a key press a browser or system shortcut.
  * https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/metaKey (`ctrlKey` and `altKey` are its siblings)

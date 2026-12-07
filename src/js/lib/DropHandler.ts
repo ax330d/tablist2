@@ -10,13 +10,20 @@ import { logError, DEBUG, logInfo } from './logging';
 
 const E_TYPE = 'DropHandler';
 
+/** One move this page asked Chrome for; see `DropHandler.expectedMoves`. */
+interface ExpectedMove {
+  toIndex: number;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
 /** Applies a drop to the DOM and to Chrome. */
 export class DropHandler {
   /**
-   * Tabs this page asked Chrome to move whose `onMoved` echo has not arrived: the timer that gives the entry up
-   * (null while the move is still running).
+   * Tabs this page asked Chrome to move whose `onMoved` echo has not arrived. Each entry belongs to one move
+   * operation: the strip index it asked for, and the timer that gives it up (null while the move is still running).
+   * Whatever ends an operation (its echo, its timer, its failure) touches only its own entry.
    */
-  private expectedMoves = new Map<number, ReturnType<typeof setTimeout> | null>();
+  private expectedMoves = new Map<number, ExpectedMove>();
   /** Re-reads the tabs after a change that did not work, so the list shows what Chrome has. */
   private reconcile: () => void = () => {};
 
@@ -45,17 +52,20 @@ export class DropHandler {
   /**
    * Tells whether an `onMoved` of a tab is the echo of this page's own move of that tab, and uses it up.
    * @param tabId - The moved tab.
-   * @returns `true` once per expected move; a move of any other tab, or a second move of this one, is foreign.
+   * @param toIndex - Where the event says it went; an event to any other index is somebody else's move.
+   * @returns `true` once per expected move; a move of any other tab, to another index, or a second move, is foreign.
    */
-  public consumeExpectedMove(tabId: number): boolean {
-    if (!this.expectedMoves.has(tabId)) return false;
+  public consumeExpectedMove(tabId: number, toIndex: number): boolean {
+    if (this.expectedMoves.get(tabId)?.toIndex !== toIndex) return false;
     this.forgetExpectedMove(tabId);
     return true;
   }
 
-  private forgetExpectedMove(tabId: number): void {
-    const timer = this.expectedMoves.get(tabId);
-    if (timer) clearTimeout(timer);
+  /** Drops the expectation of a tab; `only` limits it to that operation's own entry. */
+  private forgetExpectedMove(tabId: number, only?: ExpectedMove): void {
+    const move = this.expectedMoves.get(tabId);
+    if (!move || (only && move !== only)) return;
+    if (move.timer) clearTimeout(move.timer);
     this.expectedMoves.delete(tabId);
   }
 
@@ -135,25 +145,27 @@ export class DropHandler {
     const tabNodes = Array.from(document.querySelectorAll('.data-container')) as HTMLElement[];
     const newIndex = tabNodes.indexOf(element);
 
+    // A drop that leaves the tab where it is makes Chrome send no `onMoved`: nothing to expect, and nothing that
+    // could swallow the next real move of this tab (M3 re-check item 7). The tab's index in the list is still the one
+    // from before the drop here; `finalizeDrop` renumbers it afterwards.
+    const stationary = element.dataset['tabIndex'] === String(newIndex);
     this.forgetExpectedMove(tabId);
-    this.expectedMoves.set(tabId, null);
+    const expected: ExpectedMove | null = stationary ? null : { toIndex: newIndex, timer: null };
+    if (expected) this.expectedMoves.set(tabId, expected);
     // https://developer.chrome.com/docs/extensions/reference/api/tabs#method-move
     chrome.tabs
       .move(tabId, { index: newIndex })
       .then((movedTab) => {
         // N2: the echo is expected for 500 ms after the move; if it came already the entry is gone.
-        if (this.expectedMoves.has(tabId)) {
-          this.expectedMoves.set(
-            tabId,
-            setTimeout(() => this.expectedMoves.delete(tabId), 500),
-          );
+        if (expected && this.expectedMoves.get(tabId) === expected) {
+          expected.timer = setTimeout(() => this.forgetExpectedMove(tabId, expected), 500);
         }
         if (movedTab) this.updateTabGroup(tabId, targetContainer, movedTab.groupId);
       })
       .catch((err: unknown) => {
         logError(E_TYPE, `Error moving tab ${tabId}:`, err);
         // No move happened, so no echo will come; the list shows a drop that Chrome did not make.
-        this.forgetExpectedMove(tabId);
+        if (expected) this.forgetExpectedMove(tabId, expected);
         this.reconcile();
       });
     if (DEBUG) logInfo(E_TYPE, 'Moved tab:', `${tabId} to index: ${newIndex}`);

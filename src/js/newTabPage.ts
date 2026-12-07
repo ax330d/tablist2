@@ -9,7 +9,7 @@ import { DragDropManager } from './lib/DragDropManager';
 import { EventListenerManager } from './lib/EventListenerManager';
 import { DialogManager } from './lib/DialogManager';
 import { KEY_OPTIONS, type Options } from './lib/constants';
-import { parseOptions } from './lib/settings';
+import { OptionRevisions, parseOptions } from './lib/settings';
 import { logError } from './lib/logging';
 import { mirrorTheme } from './lib/themeMirror';
 import { UIManager } from './lib/UIManager';
@@ -38,6 +38,8 @@ export class NewTabPage {
   private dragDropManager!: DragDropManager;
   private dialogManager!: DialogManager;
   private container: HTMLDivElement;
+  /** Asks for a render, debounced: any number of requests within 100 ms make one render. */
+  private requestRender = debounce(() => void this.renderTabs(), 100);
 
   /**
    * Initializes the NewTabPage with UI manager and options, setting up all managers.
@@ -54,19 +56,25 @@ export class NewTabPage {
   }
 
   /**
-   * Renders all tabs in the current window, updating the UI.
+   * Renders all tabs in the current window, updating the UI. The structural-change mark is taken first, then the
+   * window is asked for, then its tabs: a tab event that arrives after the mark makes the snapshot stale, and a stale
+   * snapshot is never put on the page; one fresh render is scheduled instead (`requestRender` coalesces them).
+   * Resolves when the list is committed, or the fresh render is scheduled; never rejects.
    */
   private async renderTabs(): Promise<void> {
-    chrome.tabs
-      .query({ currentWindow: true })
-      .then(async (tabs) => {
-        this.uiManager.setObserver(this.container);
-        await this.tabManager.renderTabs(tabs, this.groupManager);
-        this.dragDropManager.cancelIfOriginGone();
-        this.uiManager.checkUserTheme();
-        this.uiManager.checkStyles();
-      })
-      .catch((err) => logError('renderTabs', err as string));
+    try {
+      const revision = this.tabManager.currentRevision();
+      const windowId = (await chrome.windows.getCurrent()).id;
+      const tabs = await chrome.tabs.query(windowId === undefined ? { currentWindow: true } : { windowId });
+      this.uiManager.setObserver(this.container);
+      const result = await this.tabManager.renderTabs(tabs, this.groupManager, { revision, windowId });
+      if (result === 'stale') this.requestRender();
+      if (result !== 'superseded') this.dragDropManager.cancelIfOriginGone();
+      this.uiManager.checkUserTheme();
+      this.uiManager.checkStyles();
+    } catch (err) {
+      logError('renderTabs', err as string);
+    }
   }
 
   /**
@@ -99,7 +107,7 @@ export class NewTabPage {
       this.dragDropManager,
       this.uiManager,
       this.options,
-      debounce(this.renderTabs.bind(this), 100),
+      this.requestRender,
     );
 
     this.uiManager.setupUI(this.container, this.tabManager);
@@ -114,15 +122,17 @@ export class NewTabPage {
 }
 
 async function main() {
-  let options: Options;
+  // The manager listens for theme changes from here on, before the first read, so a change that arrives while the
+  // read is under way is kept and the older read does not replace it (or the theme mirror).
+  const revisions = new OptionRevisions();
+  const options = parseOptions(undefined);
+  const uiManager = new UIManager(options, revisions);
   try {
-    options = parseOptions(await chrome.storage.sync.get(KEY_OPTIONS));
-    mirrorTheme(options.theme_switch);
+    revisions.mergeRead(options, parseOptions(await chrome.storage.sync.get(KEY_OPTIONS)));
+    if (!revisions.wasObserved('theme_switch')) mirrorTheme(options.theme_switch);
   } catch (err) {
     logError('main', 'Failed to read the settings, using the defaults', err);
-    options = parseOptions(undefined);
   }
-  const uiManager = new UIManager(options);
   uiManager.checkStyles();
   uiManager.checkUserTheme();
   const page = new NewTabPage(uiManager, options);

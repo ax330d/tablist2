@@ -576,3 +576,12 @@ input[type='number']::-webkit-outer-spin-button {
 #footer a {
   color: rgb(255 255 255 / 40%);
 }
+
+/* As on the new tab page (newtab.css): no popup or backdrop animation when the user asked for reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::backdrop {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -7,7 +7,8 @@
 import { buildPage } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { WINDOW_ID } from '../../helpers/fakeChrome';
-import { parseGroupStates } from '../../../src/js/lib/GroupManager';
+import { DEFAULT_OPTIONS } from '../../../src/js/lib/constants';
+import { GroupManager, parseGroupStates } from '../../../src/js/lib/GroupManager';
 import { logError } from '../../../src/js/lib/logging';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
@@ -213,5 +214,79 @@ describe('parseGroupStates accepts only canonical, safe integer ids (finding 19)
     ['a string', 'x', {}],
   ])('%s', (_name, raw, expected) => {
     expect(parseGroupStates(raw)).toEqual(expected);
+  });
+});
+
+describe('two pages fold at the same time (M3 re-check item 3, D1)', () => {
+  /** Two pages' managers on one storage; a read answers a few ticks after it started, so two reads overlap. */
+  function twoPages() {
+    const real = (chrome.storage.session.get as jest.Mock).getMockImplementation()!;
+    (chrome.storage.session.get as jest.Mock).mockImplementation(async (...args: unknown[]) => {
+      const value = await real(...args);
+      await flushPromises(5);
+      return value;
+    });
+    const a = new GroupManager(document.createElement('div'), {}, DEFAULT_OPTIONS);
+    const b = new GroupManager(document.createElement('div'), {}, DEFAULT_OPTIONS);
+    return { a, b, restore: () => (chrome.storage.session.get as jest.Mock).mockImplementation(real) };
+  }
+
+  it('both folds survive', async () => {
+    await chrome.storage.session.clear();
+    const { a, b, restore } = twoPages();
+    a.persistFold(5, true);
+    b.persistFold(6, true);
+    await flushPromises(100);
+    restore();
+    expect(await stored()).toEqual({ 5: true, 6: true });
+  });
+
+  it('a fold and the removal of another closed group survive each other', async () => {
+    await chrome.storage.session.set({ groupStates: { 7: true } });
+    const { a, b, restore } = twoPages();
+    a.persistFold(5, true);
+    b.persistFold(7, null);
+    await flushPromises(100);
+    restore();
+    expect(await stored()).toEqual({ 5: true });
+  });
+
+  it('the folds of one page are written in the order they were made', async () => {
+    await chrome.storage.session.clear();
+    const { a, restore } = twoPages();
+    a.persistFold(5, true);
+    a.persistFold(5, false);
+    a.persistFold(5, true);
+    await flushPromises(200);
+    restore();
+    expect(await stored()).toEqual({ 5: true });
+  });
+
+  it('a failed read writes nothing, and does not stop the other page from writing', async () => {
+    await chrome.storage.session.set({ groupStates: { 9: true } });
+    const { a, b, restore } = twoPages();
+    const set = chrome.storage.session.set as jest.Mock;
+    set.mockClear();
+    (chrome.storage.session.get as jest.Mock).mockRejectedValueOnce(new Error('session storage is gone'));
+    a.persistFold(5, true); // its read fails
+    b.persistFold(6, true);
+    await flushPromises(200);
+    restore();
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(await stored()).toEqual({ 6: true, 9: true });
+    expect(logError).toHaveBeenCalledWith('GroupManager', expect.stringContaining('5'), expect.any(Error));
+  });
+
+  it('writes nothing, and says so, when the lock cannot be had', async () => {
+    await chrome.storage.session.set({ groupStates: { 9: true } });
+    const { a, restore } = twoPages();
+    const set = chrome.storage.session.set as jest.Mock;
+    set.mockClear();
+    jest.spyOn(navigator.locks, 'request').mockRejectedValueOnce(new Error('locks are not available'));
+    a.persistFold(5, true);
+    await flushPromises(100);
+    restore();
+    expect(set).not.toHaveBeenCalled();
+    expect(logError).toHaveBeenCalledWith('GroupManager', expect.stringContaining('lock'), expect.any(Error));
   });
 });

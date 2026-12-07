@@ -57,12 +57,62 @@ describe('group fold', () => {
     expect(page.group().classList.contains('collapsed')).toBe(true);
     expect(page.groupManager.groupStates[5]).toBe(true);
     expect(save).toHaveBeenLastCalledWith({ groupStates: { 5: true } });
-    expect(page.line(3).getAttribute('tabindex')).toBe('-1');
+    expect(page.group().querySelector('.tab-group-content')!.hasAttribute('inert')).toBe(true);
 
     click(page.header());
     expect(page.group().classList.contains('collapsed')).toBe(false);
-    expect(page.line(3).getAttribute('tabindex')).toBe('0');
+    expect(page.group().querySelector('.tab-group-content')!.hasAttribute('inert')).toBe(false);
     expect(page.fake.tabGroups.update).not.toHaveBeenCalled();
+  });
+
+  describe('a folded group is inert, also for a row that is moved into it (A1)', () => {
+    const shiftDown = (el: Element) =>
+      el.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true }),
+      );
+
+    /** Folds group 5, then Chrome moves tab 2, ungrouped before it, into the group (no change of strip index). */
+    async function foldAndMoveIn() {
+      const page = await setup();
+      click(page.header());
+      await settle();
+      page.fake.state.tabs.get(2)!.groupId = 5;
+      const tab = await chrome.tabs.get(2);
+      await Promise.all(page.fake.emit.tabUpdated.emit(2, { groupId: 5 }, tab));
+      await settle();
+      return page;
+    }
+
+    it('makes the whole content inert, so a row moved in later cannot be focused or clicked', async () => {
+      const page = await foldAndMoveIn();
+      const content = page.group().querySelector<HTMLElement>('.tab-group-content')!;
+      expect(page.line(2).parentElement).toBe(content);
+      expect(content.hasAttribute('inert')).toBe(true);
+      expect(page.line(2).closest('[inert]')).toBe(content);
+    });
+
+    it('Shift+Down from the folded header skips every row in it', async () => {
+      const page = await foldAndMoveIn();
+      page.header().focus();
+      shiftDown(page.header());
+      expect(document.activeElement).toBe(page.line(5));
+    });
+
+    it('the rows are reachable again after the unfold', async () => {
+      const page = await foldAndMoveIn();
+      click(page.header());
+      page.header().focus();
+      shiftDown(page.header());
+      expect(document.activeElement).toBe(page.line(2));
+    });
+
+    it('moves focus to the header when the row that has it is folded away', async () => {
+      const page = await setup();
+      page.line(3).focus();
+      expect(document.activeElement).toBe(page.line(3));
+      click(page.header());
+      expect(document.activeElement).toBe(page.header());
+    });
   });
 
   it('Enter on the header folds it too', async () => {
@@ -138,7 +188,7 @@ describe('keyboard move', () => {
     keyboardMove(page, page.line(1), 1);
     await settle();
     expect(logError).toHaveBeenCalledWith('DropHandler', expect.any(String), expect.any(Error));
-    expect(page.dragDropManager.consumeExpectedMove(1)).toBe(false);
+    expect(page.dragDropManager.consumeExpectedMove(1, 0)).toBe(false);
     keyboardMove(page, page.line(2), 1);
     await settle();
     expect(page.fake.tabs.move).toHaveBeenCalledTimes(2);

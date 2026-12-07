@@ -71,8 +71,16 @@ function listen(opening: Opening): void {
     },
     { signal },
   );
-  // Closed by the browser (a second Esc, or `close()`): the animation is moot, clean up.
-  dialog.addEventListener('close', () => end(opening, 'closed'), { signal });
+  // Closed by the browser (a second Esc, or `close()`): the animation is moot, clean up. The event is queued, so
+  // it can arrive after the popup was opened again; it then belongs to the earlier opening and is ignored.
+  // https://developer.mozilla.org/en-US/docs/Web/API/HTMLDialogElement/close_event
+  dialog.addEventListener(
+    'close',
+    () => {
+      if (!dialog.open) end(opening, 'closed');
+    },
+    { signal },
+  );
   dialog.addEventListener(
     'click',
     (e) => {

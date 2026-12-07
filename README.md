@@ -59,8 +59,8 @@ Navigate entirely with your keyboard for maximum efficiency.
 | Pin tab | `p` |
 | Mute tab | `a` |
 | Toggle group | `Enter` (on group header) |
-| Start drag mode | `d` (on a tab or a group header; `↑/↓` to move, `Enter` to drop, `Esc` to cancel; these work wherever the focus is, except in a text field; other shortcuts are off meanwhile) |
-| Multi-select mode | `s` to start, `s` again to finish and open the action dialog, `Esc` to cancel (or hold `Shift` and click); `Esc` in an open popup or dialog only closes it and keeps the selection |
+| Start drag mode | `d` (on a tab or a group header; `↑/↓` to move, `Enter` to drop, `Esc` to cancel; these work wherever the focus is, except in a text field or with `Ctrl`, `Cmd` or `Alt` held (a radio button or checkbox is not a text field); other shortcuts are off meanwhile) |
+| Multi-select mode | `s` to start, `s` again to finish and open the action dialog, `Esc` to cancel (or hold `Shift` and click); `Esc` in an open popup or dialog only closes it: closing Help, About or Shortcuts keeps the selection, cancelling an action dialog ends it |
 | Change theme | `←/→` (on theme buttons) |
 
 Single-letter shortcuts work on a focused tab line, and not while you type in a field, with `Ctrl`, `Cmd` or `Alt` held, or during a keyboard drag. `←`/`→` with `Ctrl`, `Cmd` or `Alt` are left to the browser.

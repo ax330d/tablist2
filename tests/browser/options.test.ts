@@ -6,6 +6,7 @@
 import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { STORED_DEFAULTS } from './helpers/contract';
+import { releaseHold, waitHeld } from './helpers/hold';
 import { waitUntil, waitForElement } from './helpers/wait';
 
 let s: Session;
@@ -112,6 +113,30 @@ test('a value set on a second options page is not rolled back by a save from the
   await retype('#title-font-size', '3');
   await waitForKeys(2);
   expect(await stored()).toEqual({ show_full_url: true, title_font_size: 3 });
+});
+
+test('before the page has read its settings it is hidden and a click changes nothing; after, the click saves its key', async () => {
+  const { page: held } = await s.openPage('options.html', { path: 'storage.sync.get', mode: 'before' });
+  await waitHeld(held); // Chrome has not answered: the page cannot have its settings yet.
+  expect(await held.evaluate(() => getComputedStyle(document.body).opacity)).toBe('0');
+
+  // A real mouse click on the control's place. The page ignores it (`.preload` sets `pointer-events: none`); a page
+  // without `.preload` would toggle the control here with no listener attached to save it.
+  const box = await (await held.$('label:has(#show-full-url)'))?.boundingBox();
+  if (!box) throw new Error('the show-full-url label has no box');
+  await held.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+
+  expect(await held.$eval('#show-full-url', (e) => (e as HTMLInputElement).checked)).toBe(false);
+
+  await releaseHold(held);
+  // `.preload` goes when the settings are read and the controls are wired (`checkUserTheme`).
+  await waitUntil(held, () => !document.body.classList.contains('preload'));
+  expect(await held.$eval('#show-full-url', (e) => (e as HTMLInputElement).checked)).toBe(false);
+  expect(await stored()).toEqual({});
+
+  await held.click('label:has(#show-full-url)');
+  await waitForKeys(1);
+  expect(await stored()).toEqual({ show_full_url: true });
 });
 
 describe('Restore Defaults', () => {

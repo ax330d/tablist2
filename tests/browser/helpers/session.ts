@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { holdFromStart, type HoldMode } from './hold';
 import { waitForElement, waitUntil } from './wait';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 
@@ -95,8 +96,13 @@ export interface Session {
   extensionUrl(path: string): string;
   /** A folder inside the temporary profile folder, for test pages (`file:` URLs); removed with the profile. */
   fixtureDir: string;
-  /** Opens a TabList page (default `newtab.html`) in the first window and waits until its list is rendered. */
-  openPage(file?: string): Promise<LoggedPage>;
+  /**
+   * Opens a TabList page (default `newtab.html`) in the first window and waits until its list is rendered (the options
+   * page: until it has read its settings). With `holdLoad` the page's first call of that `chrome.*` function is held
+   * from the start (see `holdFromStart`) and `openPage` returns as soon as the page is shown, not ready: the test
+   * releases the hold and waits for readiness itself.
+   */
+  openPage(file?: string, holdLoad?: { path: string; mode: HoldMode }): Promise<LoggedPage>;
   /** Runs `fn` in the driver page, where `chrome.*` is available. */
   run<A extends unknown[], R>(fn: (...args: A) => Promise<R>, ...args: A): Promise<R>;
   /** Closes every page but the driver, removes other windows and tab groups, clears storage. */
@@ -162,11 +168,12 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
     driver,
     extensionUrl,
     fixtureDir: join(profile, 'fixtures'),
-    async openPage(file = 'newtab.html') {
+    async openPage(file = 'newtab.html', holdLoad) {
       const page = await browser.newPage();
       opened.push(page);
       await slowDown(page);
       const log = attachLog(page);
+      if (holdLoad) await holdFromStart(page, holdLoad.path, holdLoad.mode);
       await page.goto(extensionUrl(file));
       if (SHOW_DELAY_MS > 0) {
         const cover = await browser.newPage();
@@ -180,6 +187,7 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
       // has made the page visible.
       // https://developer.mozilla.org/en-US/docs/Web/API/Document/visibilityState
       await waitUntil(page, () => document.visibilityState === 'visible');
+      if (holdLoad) return { page, log };
       if (file === 'newtab.html') await waitForElement(page, '#tabs-container .data-container');
       // The options page removes `preload` when it has read the settings and wired its controls: only then does a
       // click on a control reach its handler.

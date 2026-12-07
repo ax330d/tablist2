@@ -15,30 +15,41 @@ interface Gate {
   release: () => void;
 }
 
+/**
+ * Replaces `chrome.<path>` in the page it runs in by a gated version for its next call. Runs in the page (as the
+ * argument of `evaluate` or `evaluateOnNewDocument`), so it uses nothing from outside.
+ */
+function installGate(path: string, mode: HoldMode): void {
+  const parts = path.split('.');
+  const method = parts.pop() as string;
+  const api = parts.reduce((o: any, k) => o[k], chrome as any);
+  const base = api[method].bind(api);
+  let release!: () => void;
+  const opened = new Promise<void>((resolve) => (release = resolve));
+  const gate: Gate = { reached: false, release };
+  (window as any).__gate = gate;
+  api[method] = async (...args: unknown[]) => {
+    api[method] = base; // one call only
+    gate.reached = true;
+    if (mode === 'before') await opened;
+    const result = await base(...args);
+    if (mode === 'after') await opened;
+    return result;
+  };
+}
+
 /** Installs the hold for the next call of `chrome.<namespace>.<method>`, or `chrome.storage.session.get` ("storage.session"). */
 export async function holdNextCall(page: Page, path: string, mode: HoldMode): Promise<void> {
-  await page.evaluate(
-    (path, mode) => {
-      const parts = path.split('.');
-      const method = parts.pop() as string;
-      const api = parts.reduce((o: any, k) => o[k], chrome as any);
-      const base = api[method].bind(api);
-      let release!: () => void;
-      const opened = new Promise<void>((resolve) => (release = resolve));
-      const gate: Gate = { reached: false, release };
-      (window as any).__gate = gate;
-      api[method] = async (...args: unknown[]) => {
-        api[method] = base; // one call only
-        gate.reached = true;
-        if (mode === 'before') await opened;
-        const result = await base(...args);
-        if (mode === 'after') await opened;
-        return result;
-      };
-    },
-    path,
-    mode,
-  );
+  await page.evaluate(installGate, path, mode);
+}
+
+/**
+ * Installs the hold in every document `page` loads from now on, before any script of the page runs, so the page's own
+ * first call of `chrome.<path>` is the held one (the page code cannot be ahead of the hold, which `holdNextCall` cannot
+ * promise). https://pptr.dev/api/puppeteer.page.evaluateonnewdocument
+ */
+export async function holdFromStart(page: Page, path: string, mode: HoldMode): Promise<void> {
+  await page.evaluateOnNewDocument(installGate, path, mode);
 }
 
 /** Resolves when the page has made the held call. */

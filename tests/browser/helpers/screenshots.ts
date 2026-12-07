@@ -8,6 +8,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Page } from 'puppeteer';
 import type { Session } from './session';
+import { waitUntil } from './wait';
 
 const ROOT = join(import.meta.dirname, '..');
 /** Approved reference images, committed. */
@@ -41,14 +42,75 @@ interface PixelDiff {
   diffPng: string;
 }
 
-/** Hides the text that differs from run to run (last-access time, the temporary folder in `file:` URLs). */
-const MASK_CSS = '.text-container-la, .text-container-url { visibility: hidden !important; }';
+/**
+ * The URL line of each seeded tab as the picture shows it. The real URLs are `file:` paths in a random temporary folder,
+ * which changes from run to run, so the page gets these instead; TabList writes the URL with `textContent`, so the
+ * test does too. One is long enough to be cut off, as a long URL is. A tab without an entry gets `https://example.com/`
+ * and its title.
+ */
+const SHOWN_URLS: Record<string, string> = {
+  'Alpha tab': 'https://example.com/alpha',
+  'Beta tab': 'https://www.example.org/docs/beta?section=2',
+  'Gamma tab':
+    'https://example.com/guides/getting-started/a-very-long-address-that-does-not-fit-on-one-line?utm_source=newsletter&utm_medium=email&utm_campaign=autumn',
+  'Delta tab': 'https://example.net/delta',
+  'Epsilon tab': 'https://example.net/epsilon',
+  'TabList Options': 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html',
+  TabList: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/newtab.html',
+};
 
-/** Makes the page ready for a stable picture: no motion, no hover, no focus ring, fonts loaded, volatile text hidden. */
+/**
+ * The last-used line, in the format TabList itself writes: `new Date(tab.lastAccessed).toLocaleString()`
+ * (TabManager.updateTabLine). A fixed moment, in one locale and time zone, so the text is the same everywhere.
+ * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toLocaleString
+ */
+const SHOWN_LAST_USED = new Date(Date.UTC(2026, 0, 2, 15, 4, 5)).toLocaleString('en-US', { timeZone: 'UTC' });
+
+/**
+ * Gives every tab line its fixed URL and last-used text, and keeps it so: the page rewrites a line when its tab changes
+ * (a favicon arrives, a title is set), so a mutation observer puts the text back whenever the page replaces it, and
+ * the picture is taken only after every line shows the fixed text.
+ */
+async function showFixedLineText(page: Page): Promise<void> {
+  await page.evaluate(
+    (urls: Record<string, string>, lastUsed: string) => {
+      const apply = (): void => {
+        for (const line of document.querySelectorAll('.data-container')) {
+          const title = line.querySelector('.text-container-title')?.textContent ?? '';
+          const url = urls[title] ?? `https://example.com/${encodeURIComponent(title)}`;
+          const urlElement = line.querySelector('.text-container-url');
+          const timeElement = line.querySelector('.text-container-la');
+          if (urlElement && urlElement.textContent !== url) urlElement.textContent = url;
+          if (timeElement && timeElement.textContent !== lastUsed) timeElement.textContent = lastUsed;
+        }
+      };
+      apply();
+      new MutationObserver(apply).observe(document.body, { subtree: true, childList: true, characterData: true });
+    },
+    SHOWN_URLS,
+    SHOWN_LAST_USED,
+  );
+  await waitUntil(
+    page,
+    (urls: Record<string, string>, lastUsed: string) =>
+      [...document.querySelectorAll('.data-container')].every((line) => {
+        const title = line.querySelector('.text-container-title')?.textContent ?? '';
+        return (
+          line.querySelector('.text-container-url')?.textContent ===
+            (urls[title] ?? `https://example.com/${encodeURIComponent(title)}`) &&
+          line.querySelector('.text-container-la')?.textContent === lastUsed
+        );
+      }),
+    SHOWN_URLS,
+    SHOWN_LAST_USED,
+  );
+}
+
+/** Makes the page ready for a stable picture: no motion, no hover, no focus ring, fonts loaded, fixed line text. */
 export async function prepareForScreenshot(page: Page): Promise<void> {
   // https://pptr.dev/api/puppeteer.page.emulatemediafeatures
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
-  await page.addStyleTag({ content: MASK_CSS });
+  await showFixedLineText(page);
   await page.mouse.move(0, 0);
   await page.evaluate(async () => {
     (document.activeElement as HTMLElement | null)?.blur();

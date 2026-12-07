@@ -6,6 +6,7 @@ import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { driverWindow, rowSelector, tabState, windowTabIds } from './helpers/tabs';
+import { waitUntil, waitForElement } from './helpers/wait';
 
 let s: Session;
 let page: Page;
@@ -21,7 +22,7 @@ beforeEach(async () => {
   await s.reset();
   ids = await seedTabs(s, ['A', 'B', 'C', 'D']);
   ({ page } = await s.openPage());
-  await page.waitForFunction((id) => !!document.querySelector(`[data-tab-id="${id}"]`), {}, ids[3]);
+  await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), ids[3]);
 });
 
 const activeTab = (): Promise<number> =>
@@ -73,7 +74,7 @@ describe('the options of a line and the favicon', () => {
     await page.keyboard.press('ArrowLeft'); // focuses the favicon
     expect(await page.evaluate(() => document.activeElement?.classList.contains('favicon-container-image'))).toBe(true);
     await page.keyboard.press('Enter');
-    await s.driver.waitForFunction(async (id) => (await chrome.tabs.get(id)).active, { polling: 50 }, ids[2]!);
+    await waitUntil(s.driver, async (id) => (await chrome.tabs.get(id)).active, ids[2]!);
     expect(await page.$$eval('.data-container.selected, .tab-group-header.selected', (e) => e.length)).toBe(0);
   });
 });
@@ -86,12 +87,12 @@ describe('keyboard drag', () => {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
-    await s.driver.waitForFunction(
+    await waitUntil(
+      s.driver,
       async (first) => {
         const tabs = await chrome.tabs.query({ currentWindow: true });
         return tabs.find((t) => t.id === first)?.index !== 1;
       },
-      { polling: 50 },
       ids[0]!,
     );
     const after = await order();
@@ -106,7 +107,7 @@ describe('keyboard drag', () => {
     await page.keyboard.press('d');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.querySelector('.dragging, .dragging-group'));
+    await waitUntil(page, () => !document.querySelector('.dragging, .dragging-group'));
     expect(await order()).toEqual(before);
   });
 
@@ -122,9 +123,9 @@ describe('keyboard drag', () => {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter'); // Enter, not Space: the drop is the drag's, the radio is not clicked
-    await s.driver.waitForFunction(
+    await waitUntil(
+      s.driver,
       async (first) => (await chrome.tabs.query({ currentWindow: true })).find((t) => t.id === first)?.index !== 1,
-      { polling: 50 },
       ids[0]!,
     );
     expect(await order()).not.toEqual(before);
@@ -139,12 +140,12 @@ describe('keyboard drag', () => {
   test('a group can be dragged with the keyboard (d on its header)', async () => {
     const [g1, g2] = await seedTabs(s, ['G1', 'G2']);
     const group = await seedGroup(s, [g1!, g2!], 'Grp');
-    await page.waitForSelector(`[data-group-id="${group}"] .data-container`);
+    await waitForElement(page, `[data-group-id="${group}"] .data-container`);
     await page.focus(`[data-group-id="${group}"] .tab-group-header`);
     await page.keyboard.press('d');
-    await page.waitForSelector('.dragging-group');
+    await waitForElement(page, '.dragging-group');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.querySelector('.dragging-group'));
+    await waitUntil(page, () => !document.querySelector('.dragging-group'));
     expect(await tabState(s, g1!)).toMatchObject({ groupId: group });
   });
 });

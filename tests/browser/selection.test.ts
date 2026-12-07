@@ -6,6 +6,7 @@ import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs, seedWindow } from './helpers/seed';
 import { rowSelector, tabState } from './helpers/tabs';
+import { waitUntil, waitForElement } from './helpers/wait';
 
 let s: Session;
 let page: Page;
@@ -21,7 +22,7 @@ beforeEach(() => s.reset());
 async function openWith(titles: string[]): Promise<number[]> {
   const ids = await seedTabs(s, titles);
   ({ page } = await s.openPage());
-  await page.waitForFunction((id) => !!document.querySelector(`[data-tab-id="${id}"]`), {}, ids[ids.length - 1]);
+  await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), ids[ids.length - 1]);
   return ids;
 }
 
@@ -32,10 +33,10 @@ async function selectByKeys(ids: number[]): Promise<void> {
   for (const id of ids) {
     await page.focus(rowSelector(id));
     await page.keyboard.press('Enter');
-    await page.waitForSelector(`${rowSelector(id)}.selected`);
+    await waitForElement(page, `${rowSelector(id)}.selected`);
   }
   await page.keyboard.press('s');
-  await page.waitForSelector('#action-dialog[open]');
+  await waitForElement(page, '#action-dialog[open]');
 }
 
 const MARKUP = '<img src=x id=evil-img><b id=evil-b>bold</b>';
@@ -47,7 +48,7 @@ describe('selection', () => {
     const values = await page.$$eval('#action-dialog button', (b) => b.map((x) => (x as HTMLButtonElement).value));
     expect(values).toEqual(['create', 'move', 'window', 'new-window', 'cancel']);
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.querySelector('#action-dialog'));
+    await waitUntil(page, () => !document.querySelector('#action-dialog'));
     expect(await page.$$eval('.data-container.selected', (e) => e.length)).toBe(0);
     expect(await tabState(s, ids[0]!)).toMatchObject({ groupId: -1 });
   });
@@ -57,9 +58,9 @@ describe('selection', () => {
     await page.keyboard.down('Shift');
     await page.click(`${rowSelector(ids[0]!)} .text-container`);
     await page.click(`${rowSelector(ids[1]!)} .text-container`);
-    await page.waitForSelector(`${rowSelector(ids[1]!)}.selected`);
+    await waitForElement(page, `${rowSelector(ids[1]!)}.selected`);
     await page.keyboard.up('Shift');
-    await page.waitForSelector('#action-dialog[open]');
+    await waitForElement(page, '#action-dialog[open]');
     await page.keyboard.press('Escape');
   });
 
@@ -67,17 +68,13 @@ describe('selection', () => {
     const ids = await openWith(['A', 'B', 'C']);
     await selectByKeys([ids[0]!, ids[1]!]);
     await page.click('#action-dialog button[value="create"]');
-    await page.waitForSelector('#name-create-dialog[open]');
+    await waitForElement(page, '#name-create-dialog[open]');
     await page.type('#name-create-dialog .dialog-name-input', MARKUP);
     await page.click('#name-create-dialog button.confirm');
-    await s.driver.waitForFunction(
-      async (title: string) => (await chrome.tabGroups.query({ title })).length === 1,
-      { polling: 50 },
-      MARKUP,
-    );
-    await page.waitForFunction(
+    await waitUntil(s.driver, async (title: string) => (await chrome.tabGroups.query({ title })).length === 1, MARKUP);
+    await waitUntil(
+      page,
       (text) => [...document.querySelectorAll('.tab-group-header-title')].some((e) => e.textContent === text),
-      {},
       MARKUP,
     );
     expect(await page.$$('#evil-img, #evil-b')).toHaveLength(0);
@@ -90,7 +87,7 @@ describe('page text with markup is shown as text', () => {
     const group = await seedGroup(s, [u!], `Group ${MARKUP}`);
     await seedWindow(s, `Window ${MARKUP}`);
     ({ page } = await s.openPage());
-    await page.waitForSelector(`[data-group-id="${group}"] .data-container`);
+    await waitForElement(page, `[data-group-id="${group}"] .data-container`);
 
     // The list.
     expect(await page.$eval(`${rowSelector(t!)} .text-container-title`, (e) => e.textContent)).toBe(`Tab ${MARKUP}`);
@@ -99,15 +96,15 @@ describe('page text with markup is shown as text', () => {
     // The group list of "Move to existing group" and the window list of "Move to other window".
     await selectByKeys([t!]);
     await page.click('#action-dialog button[value="move"]');
-    await page.waitForSelector('#name-move-dialog[open]');
+    await waitForElement(page, '#name-move-dialog[open]');
     expect(await page.$eval('#name-move-dialog .dialog-group-name', (e) => e.textContent)).toBe(`Group ${MARKUP}`);
     expect(await page.$$('#evil-img, #evil-b')).toHaveLength(0);
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.querySelector('#name-move-dialog'));
+    await waitUntil(page, () => !document.querySelector('#name-move-dialog'));
 
     await selectByKeys([t!]);
     await page.click('#action-dialog button[value="window"]');
-    await page.waitForSelector('#window-selection-dialog[open]');
+    await waitForElement(page, '#window-selection-dialog[open]');
     expect(await page.$eval('#window-selection-dialog .dialog-window-title', (e) => e.textContent)).toContain(
       `Window ${MARKUP}`,
     );

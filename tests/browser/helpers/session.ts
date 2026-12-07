@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { waitForElement, waitUntil } from './wait';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 
 /** The extension as `npm run check:build` writes it. Never `dist/` or `dist_dev/`. */
@@ -43,6 +44,24 @@ export function extensionIdFromPath(path: string): string {
     .map((digit) => String.fromCharCode('a'.charCodeAt(0) + parseInt(digit, 16)))
     .join('');
 }
+
+/**
+ * `TABLIST_SLOW=6` slows the CPU of every page 6 times, to show the races a slower machine (a CI runner) has and a
+ * fast one hides. https://chromedevtools.github.io/devtools-protocol/tot/Emulation/#method-setCPUThrottlingRate
+ */
+const SLOW_RATE = Number(process.env['TABLIST_SLOW'] ?? 1);
+
+async function slowDown(page: Page): Promise<void> {
+  if (SLOW_RATE <= 1) return;
+  await (await page.createCDPSession()).send('Emulation.setCPUThrottlingRate', { rate: SLOW_RATE });
+}
+
+/**
+ * `TABLIST_SHOW_DELAY=300` opens every page behind another one and brings it to the front only after 300 ms, as a
+ * window that is slow to show a new tab does (it happened on a CI runner). Such a page gets no animation frames and
+ * is not visible yet.
+ */
+const SHOW_DELAY_MS = Number(process.env['TABLIST_SHOW_DELAY'] ?? 0);
 
 async function installExtension(browser: Browser): Promise<string> {
   if (LOAD_AT_LAUNCH) return extensionIdFromPath(await realpath(EXTENSION_PATH));
@@ -131,6 +150,7 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
   await mkdir(join(profile, 'fixtures'));
   const [driver] = await browser.pages();
   if (!driver) throw new Error('Chrome opened no first page');
+  await slowDown(driver);
   await driver.goto(extensionUrl('options.html'));
 
   // Pages this session opened. `browser.pages()` is not used to find them: it attaches to every tab, also the seeded
@@ -145,13 +165,25 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
     async openPage(file = 'newtab.html') {
       const page = await browser.newPage();
       opened.push(page);
+      await slowDown(page);
       const log = attachLog(page);
       await page.goto(extensionUrl(file));
-      await page.bringToFront();
-      if (file === 'newtab.html') await page.waitForSelector('#tabs-container .data-container');
+      if (SHOW_DELAY_MS > 0) {
+        const cover = await browser.newPage();
+        opened.push(cover);
+        await cover.goto(extensionUrl('options.html')); // not about:blank: TabList logs an error for it (bug B1)
+        setTimeout(() => void page.bringToFront().catch(() => undefined), SHOW_DELAY_MS);
+      } else {
+        await page.bringToFront();
+      }
+      // A page is used (keys, clicks, frames) only once it is really shown: `bringToFront` returns before the window
+      // has made the page visible.
+      // https://developer.mozilla.org/en-US/docs/Web/API/Document/visibilityState
+      await waitUntil(page, () => document.visibilityState === 'visible');
+      if (file === 'newtab.html') await waitForElement(page, '#tabs-container .data-container');
       // The options page removes `preload` when it has read the settings and wired its controls: only then does a
       // click on a control reach its handler.
-      else await page.waitForFunction(() => !document.body.classList.contains('preload'), { polling: 50 });
+      else await waitUntil(page, () => !document.body.classList.contains('preload'));
       return { page, log };
     },
     run: (fn, ...args) => driver.evaluate(fn as (...a: unknown[]) => unknown, ...args) as never,

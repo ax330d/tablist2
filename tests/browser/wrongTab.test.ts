@@ -8,6 +8,7 @@ import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs, seedWindow } from './helpers/seed';
 import { holdNextCall, releaseHold, waitHeld } from './helpers/hold';
 import { barrierByClosing, driverWindow, rowIds, rowSelector, tabState } from './helpers/tabs';
+import { waitUntil, waitForElement } from './helpers/wait';
 
 let s: Session;
 beforeAll(async () => {
@@ -26,10 +27,10 @@ test('a tab moved into a folded group is out of reach of Tab, Shift+arrows, focu
   const [x1, x2, y, t, canary] = await seedTabs(s, ['X1', 'X2', 'Y', 'T', 'Canary']);
   const group = await seedGroup(s, [x1!, x2!], 'Folded');
   const { page } = await s.openPage();
-  await page.waitForFunction((n) => document.querySelectorAll('.data-container').length >= n, {}, 7);
+  await waitUntil(page, (n) => document.querySelectorAll('.data-container').length >= n, 7);
 
   await page.click(`[data-group-id="${group}"] .tab-group-header`);
-  await page.waitForSelector(`[data-group-id="${group}"].collapsed .tab-group-content[inert]`);
+  await waitForElement(page, `[data-group-id="${group}"].collapsed .tab-group-content[inert]`);
 
   // Chrome moves T into the group (a drag in the browser's tab strip, another extension).
   await s.run(
@@ -39,7 +40,7 @@ test('a tab moved into a folded group is out of reach of Tab, Shift+arrows, focu
     [t!],
     group,
   );
-  await page.waitForSelector(`[data-group-id="${group}"] [data-tab-id="${t}"]`);
+  await waitForElement(page, `[data-group-id="${group}"] [data-tab-id="${t}"]`);
   expect(await page.$eval(rowSelector(t!), (e) => e.closest('[inert]') !== null)).toBe(true);
 
   const reachable: number[] = [];
@@ -84,7 +85,7 @@ describe('a tab that moves to another window', () => {
     const [t, canary] = await seedTabs(s, ['T', 'Canary']);
     const other = await seedWindow(s, 'Other');
     const { page } = await s.openPage();
-    await page.waitForSelector(rowSelector(canary!));
+    await waitForElement(page, rowSelector(canary!));
 
     // x -> the page asks Chrome for the tab; the page is held right before that call.
     await holdNextCall(page, 'tabs.get', 'before');
@@ -109,7 +110,7 @@ describe('a tab that moves to another window', () => {
     const [t, canary] = await seedTabs(s, ['T', 'Canary']);
     const other = await seedWindow(s, 'Other');
     const { page } = await s.openPage();
-    await page.waitForSelector(rowSelector(t!));
+    await waitForElement(page, rowSelector(t!));
 
     // A render asks for the tabs; Chrome answers (T is in this window); the answer is held back.
     await holdNextCall(page, 'tabs.query', 'after');
@@ -127,7 +128,7 @@ describe('a tab that moves to another window', () => {
     await releaseHold(page);
 
     // Whatever the page shows now, x on T's line (if it is still there) must not close it.
-    await page.waitForFunction((id) => !document.querySelector(`[data-tab-id="${id}"]`), {}, t);
+    await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"]`), t);
     await barrierByClosing(s, page, canary!);
     expect(await tabState(s, t!)).toMatchObject({ windowId: other.windowId });
     expect(await driverWindow(s)).not.toBe(other.windowId);

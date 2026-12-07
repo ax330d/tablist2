@@ -6,6 +6,7 @@ import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedTabs } from './helpers/seed';
 import { barrierByClosing, rowSelector, tabState, waitForTab } from './helpers/tabs';
+import { waitUntil, waitForRendered } from './helpers/wait';
 
 let s: Session;
 let page: Page;
@@ -22,7 +23,7 @@ beforeEach(async () => {
   // Five tabs: four to act on and one canary for the ordering barrier (see barrierByClosing).
   ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'Canary']);
   ({ page } = await s.openPage());
-  await page.waitForFunction((id) => !!document.querySelector(`[data-tab-id="${id}"]`), {}, ids[4]);
+  await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), ids[4]);
 });
 
 const [A, B, C] = [0, 1, 2] as const;
@@ -34,7 +35,7 @@ describe('by key', () => {
     await waitForTab(s, ids[B]!, 'gone');
     expect(await tabState(s, ids[A]!)).not.toBeNull();
     expect(await tabState(s, ids[C]!)).not.toBeNull();
-    await page.waitForFunction((id) => !document.querySelector(`[data-tab-id="${id}"]`), {}, ids[B]);
+    await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"]`), ids[B]);
   });
 
   test('p pins and unpins, a mutes and unmutes, only the focused tab', async () => {
@@ -71,9 +72,9 @@ describe('by key', () => {
     }, 0);
     await page.focus(rowSelector(ids[B]!));
     await page.keyboard.press('r');
-    await s.driver.waitForFunction(
+    await waitUntil(
+      s.driver,
       (id) => ((window as unknown as { loads: Record<number, number> }).loads[id] ?? 0) >= 1,
-      { polling: 50 },
       ids[B]!,
     );
     const w = await s.driver.evaluate(() => (window as unknown as { loads: Record<number, number> }).loads);
@@ -88,7 +89,7 @@ describe('by button', () => {
     // button ("Node is detached", or not clickable while the new line is laid out); a real user would simply click again, so the test does too, on that error only.
     for (let attempt = 0; ; attempt++) {
       try {
-        await page.waitForSelector(rowSelector(tabId), { visible: true });
+        await waitForRendered(page, rowSelector(tabId));
         await page.hover(rowSelector(tabId));
         await page.click(`${rowSelector(tabId)} .options-container-${name}`);
         return;
@@ -132,7 +133,7 @@ describe('with a modifier held nothing happens', () => {
     await barrierByClosing(s, page, ids[4]!);
     const t = await tabState(s, ids[A]!);
     expect(t).toMatchObject({ pinned: false, muted: false, discarded: false });
-    await page.waitForFunction((id) => !document.querySelector(`[data-tab-id="${id}"].disintegrate`), {}, ids[A]);
+    await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"].disintegrate`), ids[A]);
   });
 });
 

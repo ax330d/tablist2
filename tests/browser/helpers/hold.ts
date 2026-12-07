@@ -5,6 +5,7 @@
  * Does not create tabs (see seed.ts).
  */
 import type { Page } from 'puppeteer';
+import { waitUntil } from './wait';
 
 /** Where in the call the page is held: before Chrome is asked, or after Chrome answered (the answer is then stale). */
 export type HoldMode = 'before' | 'after';
@@ -42,7 +43,7 @@ export async function holdNextCall(page: Page, path: string, mode: HoldMode): Pr
 
 /** Resolves when the page has made the held call. */
 export async function waitHeld(page: Page): Promise<void> {
-  await page.waitForFunction(() => (window as any).__gate?.reached === true, { polling: 20 });
+  await waitUntil(page, () => (window as any).__gate?.reached === true);
 }
 
 /** Lets the held call go on. */

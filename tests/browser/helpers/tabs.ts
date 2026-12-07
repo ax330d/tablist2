@@ -4,6 +4,7 @@
  */
 import type { Page } from 'puppeteer';
 import type { Session } from './session';
+import { waitUntil } from './wait';
 
 /** CSS selector of the list line of a tab. */
 export const rowSelector = (tabId: number): string => `.data-container[data-tab-id="${tabId}"]`;
@@ -45,13 +46,14 @@ export function tabState(s: Session, tabId: number): Promise<TabState | null> {
   }, tabId);
 }
 
-/** Resolves when `test` holds for the tab state (`null` = gone). Polls inside the driver page, no fixed wait. */
+/** Resolves when `test` holds for the tab state (`null` = gone). */
 export async function waitForTab(
   s: Session,
   tabId: number,
   test: 'gone' | 'pinned' | 'unpinned' | 'muted' | 'unmuted' | 'discarded',
 ): Promise<void> {
-  await s.driver.waitForFunction(
+  await waitUntil(
+    s.driver,
     async (id: number, what: string) => {
       let t: chrome.tabs.Tab | undefined;
       try {
@@ -74,7 +76,6 @@ export async function waitForTab(
           return false;
       }
     },
-    { polling: 50 },
     tabId,
     test,
   );

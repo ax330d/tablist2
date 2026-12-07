@@ -7,6 +7,7 @@ import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { barrierByClosing, rowSelector, tabState } from './helpers/tabs';
+import { waitUntil, waitForElement } from './helpers/wait';
 
 let s: Session;
 let page: Page;
@@ -22,7 +23,7 @@ beforeEach(async () => {
   await s.reset();
   ids = await seedTabs(s, ['A', 'B', 'Canary']);
   ({ page } = await s.openPage());
-  await page.waitForFunction((id) => !!document.querySelector(`[data-tab-id="${id}"]`), {}, ids[2]);
+  await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), ids[2]);
 });
 
 /**
@@ -47,7 +48,7 @@ describe.each(POPUPS)('%s opens %s', (link, dialog) => {
   test('as a modal dialog; Tab stays inside, x reaches no tab, Esc closes it', async () => {
     await page.focus(rowSelector(ids[0]!));
     await page.click(link);
-    await page.waitForSelector(`${dialog}.active`);
+    await waitForElement(page, `${dialog}.active`);
     expect(await page.$eval(dialog, (d) => d.matches(':modal'))).toBe(true);
     // The page behind is inert: a line cannot take focus.
     await page.focus(rowSelector(ids[0]!));
@@ -64,7 +65,7 @@ describe.each(POPUPS)('%s opens %s', (link, dialog) => {
     expect(await focusStaysOutOfPage(dialog)).toBe(true);
 
     await page.keyboard.press('Escape');
-    await page.waitForFunction((d) => !document.querySelector(d)?.matches(':modal'), {}, dialog);
+    await waitUntil(page, (d) => !document.querySelector(d)?.matches(':modal'), dialog);
     await barrierByClosing(s, page, ids[2]!);
     for (const id of [ids[0]!, ids[1]!]) expect(await tabState(s, id)).not.toBeNull();
   });
@@ -74,22 +75,22 @@ test('closing Help keeps a running selection', async () => {
   await page.focus(rowSelector(ids[0]!));
   await page.keyboard.press('s');
   await page.keyboard.press('Enter');
-  await page.waitForSelector(`${rowSelector(ids[0]!)}.selected`);
+  await waitForElement(page, `${rowSelector(ids[0]!)}.selected`);
   await page.click('#footer-help');
-  await page.waitForSelector('#menu-help.active');
+  await waitForElement(page, '#menu-help.active');
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('#menu-help')?.matches(':modal'));
+  await waitUntil(page, () => !document.querySelector('#menu-help')?.matches(':modal'));
   expect(await page.$$eval('.data-container.selected', (e) => e.length)).toBe(1);
   // The selection is still on: s ends it and offers the action dialog.
   await page.focus(rowSelector(ids[0]!));
   await page.keyboard.press('s');
-  await page.waitForSelector('#action-dialog[open]');
+  await waitForElement(page, '#action-dialog[open]');
 });
 
 test('a tab switch with Shift held (Ctrl+Shift+Tab) does not leave selection mode on', async () => {
   const [a, b] = await seedTabs(s, ['G1', 'G2']);
   const group = await seedGroup(s, [a!, b!], 'Grp');
-  await page.waitForSelector(`[data-group-id="${group}"] .data-container`);
+  await waitForElement(page, `[data-group-id="${group}"] .data-container`);
 
   // Shift goes down on this page; the key-up will go to the page that is shown next, so it is never sent here.
   // Raw CDP, because Puppeteer's keyboard would remember Shift as held for the later click.
@@ -107,12 +108,12 @@ test('a tab switch with Shift held (Ctrl+Shift+Tab) does not leave selection mod
   await s.run(async (id) => {
     await chrome.tabs.update(id, { active: true });
   }, ids[2]!);
-  await page.waitForFunction(() => document.visibilityState === 'hidden');
+  await waitUntil(page, () => document.visibilityState === 'hidden');
   await s.run(async (id) => {
     await chrome.tabs.update(id, { active: true });
   }, pageTab);
-  await page.waitForFunction(() => document.visibilityState === 'visible');
+  await waitUntil(page, () => document.visibilityState === 'visible');
 
   await page.click(`[data-group-id="${group}"] .tab-group-header`);
-  await page.waitForSelector(`[data-group-id="${group}"].collapsed`);
+  await waitForElement(page, `[data-group-id="${group}"].collapsed`);
 });

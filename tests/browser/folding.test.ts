@@ -5,6 +5,7 @@
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { holdNextCall, releaseHold, waitHeld } from './helpers/hold';
+import { waitUntil, waitForElement } from './helpers/wait';
 
 let s: Session;
 beforeAll(async () => {
@@ -25,24 +26,24 @@ test('a click and Enter on a group header fold and unfold it, and the state is s
   const group = await seedGroup(s, [a!, b!], 'G');
   const { page } = await s.openPage();
   const container = `[data-group-id="${group}"]`;
-  await page.waitForSelector(`${container} .data-container`);
+  await waitForElement(page, `${container} .data-container`);
 
   await page.click(`${container} .tab-group-header`);
-  await page.waitForSelector(`${container}.collapsed .tab-group-content[inert]`);
-  await page.waitForFunction(
+  await waitForElement(page, `${container}.collapsed .tab-group-content[inert]`);
+  await waitUntil(
+    page,
     async (id) =>
       ((await chrome.storage.session.get('groupStates'))['groupStates'] as FoldMap | undefined)?.[id] === true,
-    {},
     group,
   );
 
   await page.focus(`${container} .tab-group-header`);
   await page.keyboard.press('Enter');
-  await page.waitForSelector(`${container}:not(.collapsed) .tab-group-content:not([inert])`);
-  await page.waitForFunction(
+  await waitForElement(page, `${container}:not(.collapsed) .tab-group-content:not([inert])`);
+  await waitUntil(
+    page,
     async (id) =>
       ((await chrome.storage.session.get('groupStates'))['groupStates'] as FoldMap | undefined)?.[id] === false,
-    {},
     group,
   );
 });
@@ -52,7 +53,7 @@ test('two pages folding at the same moment keep both folds', async () => {
   const [g1, g2] = [await seedGroup(s, [a!], 'G1'), await seedGroup(s, [b!], 'G2', 'red')];
   const p1 = (await s.openPage()).page;
   const p2 = (await s.openPage()).page;
-  for (const p of [p1, p2]) await p.waitForSelector(`[data-group-id="${g2}"] .data-container`);
+  for (const p of [p1, p2]) await waitForElement(p, `[data-group-id="${g2}"] .data-container`);
 
   // Each page reads the stored folds before it writes; the first read is held so both pages are "in the middle".
   for (const p of [p1, p2]) await holdNextCall(p, 'storage.session.get', 'after');
@@ -66,24 +67,21 @@ test('two pages folding at the same moment keep both folds', async () => {
     g2,
   );
   // Without the lock p2 reads the same (empty) map now; with it p2 is queued behind p1 and has not read yet.
-  await p2.waitForFunction(
-    async () => {
-      const gate = (window as any).__gate;
-      const { pending } = await navigator.locks.query();
-      return gate.reached || (pending ?? []).some((l) => l.name === 'tablist-group-states');
-    },
-    { polling: 20 },
-  );
+  await waitUntil(p2, async () => {
+    const gate = (window as any).__gate;
+    const { pending } = await navigator.locks.query();
+    return gate.reached || (pending ?? []).some((l) => l.name === 'tablist-group-states');
+  });
   await releaseHold(p1);
   await waitHeld(p2);
   await releaseHold(p2);
 
-  await s.driver.waitForFunction(
+  await waitUntil(
+    s.driver,
     async (a, b) => {
       const states = ((await chrome.storage.session.get('groupStates'))['groupStates'] ?? {}) as FoldMap;
       return states[a] === true && states[b] === true;
     },
-    { polling: 50 },
     g1,
     g2,
   );

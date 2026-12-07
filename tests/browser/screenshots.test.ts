@@ -8,6 +8,7 @@ import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { checkScreenshot, type Comparison } from './helpers/screenshots';
 import { rowSelector } from './helpers/tabs';
+import { waitUntil, waitForElement } from './helpers/wait';
 
 let s: Session;
 beforeAll(async () => {
@@ -45,8 +46,9 @@ async function openStyled(theme: 'light_mode' | 'dark_mode', style: 'square_styl
     style,
   );
   const { page } = await s.openPage();
-  await page.waitForSelector(`[data-group-id="${open}"] .data-container`);
-  await page.waitForFunction(
+  await waitForElement(page, `[data-group-id="${open}"] .data-container`);
+  await waitUntil(
+    page,
     (theme, ui) => {
       const root = document.documentElement;
       return (
@@ -55,12 +57,11 @@ async function openStyled(theme: 'light_mode' | 'dark_mode', style: 'square_styl
         root.getAttribute('ui-style') === ui
       );
     },
-    {},
     theme,
     style,
   );
   await page.click(`[data-group-id="${folded}"] .tab-group-header`);
-  await page.waitForSelector(`[data-group-id="${folded}"].collapsed`);
+  await waitForElement(page, `[data-group-id="${folded}"].collapsed`);
   return page;
 }
 
@@ -81,7 +82,7 @@ test.each([
 ] as const)('%s dialog', async (name, link, dialog) => {
   const page = await openStyled('light_mode', 'square_style');
   await page.click(link);
-  await page.waitForSelector(`${dialog}.active`);
+  await waitForElement(page, `${dialog}.active`);
   await shot(page, `dialog-${name}`);
 });
 
@@ -94,12 +95,12 @@ test('the action dialog', async () => {
   await page.keyboard.press('s');
   await page.keyboard.press('Enter');
   await page.keyboard.press('s');
-  await page.waitForSelector('#action-dialog[open]');
+  await waitForElement(page, '#action-dialog[open]');
   await shot(page, 'dialog-action');
 });
 
 test('the options page', async () => {
   const { page } = await s.openPage('options.html');
-  await page.waitForFunction(() => !document.body.classList.contains('preload'));
+  await waitUntil(page, () => !document.body.classList.contains('preload'));
   await shot(page, 'options');
 });

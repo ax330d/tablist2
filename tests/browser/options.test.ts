@@ -6,6 +6,7 @@
 import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { STORED_DEFAULTS } from './helpers/contract';
+import { waitUntil, waitForElement } from './helpers/wait';
 
 let s: Session;
 let page: Page;
@@ -25,11 +26,7 @@ const stored = (): Promise<Record<string, unknown>> => s.run(async () => chrome.
 
 /** Waits until storage has at least `n` keys: the save is asynchronous. */
 const waitForKeys = (n: number): Promise<unknown> =>
-  s.driver.waitForFunction(
-    async (n: number) => Object.keys(await chrome.storage.sync.get(null)).length >= n,
-    { polling: 50 },
-    n,
-  );
+  waitUntil(s.driver, async (n: number) => Object.keys(await chrome.storage.sync.get(null)).length >= n, n);
 
 /** Select all text of the focused field and type over it, then leave the field (the `change` event). */
 async function retype(selector: string, text: string): Promise<void> {
@@ -104,14 +101,12 @@ describe('a control saves only its own key', () => {
 
 test('a value set on a second options page is not rolled back by a save from the first', async () => {
   const second = (await s.openPage('options.html')).page;
-  await second.waitForSelector('#show-full-url');
+  await waitForElement(second, '#show-full-url');
   await second.click('label:has(#show-full-url)');
   await waitForKeys(1);
   // The first page learns the new value from storage. (`polling`: a page in the background gets no animation frames,
   // which the default polling waits for.)
-  await page.waitForFunction(() => (document.querySelector('#show-full-url') as HTMLInputElement).checked, {
-    polling: 50,
-  });
+  await waitUntil(page, () => (document.querySelector('#show-full-url') as HTMLInputElement).checked);
   await page.bringToFront();
 
   await retype('#title-font-size', '3');
@@ -135,7 +130,7 @@ describe('Restore Defaults', () => {
     await page.click('#restore-defaults');
     await waitForKeys(21);
     expect(await stored()).toEqual(STORED_DEFAULTS);
-    await page.waitForFunction(() => !(document.querySelector('#show-full-url') as HTMLInputElement).checked);
+    await waitUntil(page, () => !(document.querySelector('#show-full-url') as HTMLInputElement).checked);
   });
 });
 
@@ -145,7 +140,7 @@ describe('the theme reaches the new tab page', () => {
     expect(await tabs.$eval('html', (e) => e.getAttribute('color-mode'))).toBe('light');
 
     await chooseTheme('dark_mode');
-    await tabs.waitForFunction(() => document.documentElement.getAttribute('color-mode') === 'dark');
+    await waitUntil(tabs, () => document.documentElement.getAttribute('color-mode') === 'dark');
     expect(await s.run(async () => (await chrome.storage.sync.get('theme_switch'))['theme_switch'])).toBe('dark_mode');
 
     const later = (await s.openPage()).page;

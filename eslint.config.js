@@ -68,6 +68,21 @@ module.exports = [
     rules: { 'no-console': 'off' },
   },
   {
+    // Puppeteer's default wait polls with animation frames, which a page that is not shown never gets; the tests wait
+    // with helpers/wait.ts, which polls with a timer (see its comment).
+    files: ['tests/browser/*.test.ts'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        { property: 'waitForFunction', message: 'Use waitUntil from helpers/wait.ts (timer polling).' },
+        {
+          property: 'waitForSelector',
+          message: 'Use waitForElement, waitForGone or waitForRendered from helpers/wait.ts.',
+        },
+      ],
+    },
+  },
+  {
     ignores: ['node_modules/**', 'dist/**', 'out/**', 'build/**', '**/*.js'],
   },
 ];

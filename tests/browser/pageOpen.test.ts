@@ -5,6 +5,7 @@
 import { CHROME_MAJOR, type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { driverWindow, rowIds, windowTabIds } from './helpers/tabs';
+import { waitUntil, waitForElement } from './helpers/wait';
 
 let s: Session;
 beforeAll(async () => {
@@ -31,9 +32,9 @@ test('the list is the tabs and groups of the window, with no error, no foreign r
   const groupId = await seedGroup(s, [ids[1]!, ids[2]!], 'Pair', 'green');
   const { page, log } = await s.openPage();
   const windowId = await driverWindow(s);
-  await page.waitForFunction(
+  await waitUntil(
+    page,
     (n) => document.querySelectorAll('.data-container').length === n,
-    {},
     (await windowTabIds(s, windowId)).length,
   );
 
@@ -71,7 +72,7 @@ test('chrome_url_overrides serves newtab.html for a new tab', async () => {
   // https://developer.chrome.com/docs/extensions/develop/ui/override-chrome-pages
   const target = await s.browser.waitForTarget((t) => t.type() === 'page' && t.url() === 'chrome://newtab/');
   const page = await target.asPage();
-  await page.waitForSelector('#tabs-container .data-container');
+  await waitForElement(page, '#tabs-container .data-container');
   expect(await page.evaluate(() => location.href)).toBe(s.extensionUrl('newtab.html'));
 });
 
@@ -84,6 +85,6 @@ test.failing('a data: tab and an about:blank tab cause no console error', async 
     await chrome.tabs.create({ url: 'about:blank', active: false });
   });
   const { page, log } = await s.openPage();
-  await page.waitForFunction(() => document.querySelectorAll('.data-container').length >= 4);
+  await waitUntil(page, () => document.querySelectorAll('.data-container').length >= 4);
   expect(log.consoleErrors).toEqual([]);
 });

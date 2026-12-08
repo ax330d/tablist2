@@ -1,4 +1,5 @@
 import { FaviconHandler } from '../../../src/js/lib/Favicons';
+import { logError } from '../../../src/js/lib/logging';
 
 jest.mock('../../../src/js/lib/logging', () => ({
   logError: jest.fn(),
@@ -13,6 +14,7 @@ const BUILT_MANIFEST = {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  jest.mocked(logError).mockClear();
 });
 
 describe('FaviconHandler.faviconURL', () => {
@@ -51,5 +53,37 @@ describe('FaviconHandler.faviconURL', () => {
   it('adds https:// to an address without a scheme', async () => {
     const url = new URL(await new FaviconHandler().faviconURL('example.com/a'));
     expect(url.searchParams.get('pageUrl')).toBe('https://example.com/a');
+  });
+
+  // B1 (M3b): a scheme without `//` got `https://` in front, `new URL` threw and an error was logged.
+  const FALLBACK = '/broken_image_24dp_UNDEFINED_FILL0_wght400_GRAD0_opsz24.png';
+
+  it.each(['data:text/html,<title>D</title>', 'about:blank', 'javascript:void(0)', 'blob:null/1234', 'mailto:a@b.c'])(
+    'gives %s the fallback icon without logging an error (B1)',
+    async (page) => {
+      await expect(new FaviconHandler().faviconURL(page)).resolves.toBe(FALLBACK);
+      expect(logError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['localhost:3000', 'https://localhost:3000'],
+    ['localhost:3000/a?b#c', 'https://localhost:3000/a?b#c'],
+    ['example.com:8080/a', 'https://example.com:8080/a'],
+  ])('treats %s as a host with a port, not as a scheme (B1)', async (page, expected) => {
+    const url = new URL(await new FaviconHandler().faviconURL(page));
+    expect(url.searchParams.get('pageUrl')).toBe(expected);
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it.each(['http://', 'https://[', ':::'])('still logs an error for the malformed address %s', async (page) => {
+    await expect(new FaviconHandler().faviconURL(page)).resolves.toBe(FALLBACK);
+    expect(logError).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['http://example.com/', 'https://example.com/a?b=1#c'])('still asks _favicon for %s', async (page) => {
+    const url = new URL(await new FaviconHandler().faviconURL(page));
+    expect(url.pathname).toBe('/_favicon/');
+    expect(url.searchParams.get('pageUrl')).toBe(page);
   });
 });

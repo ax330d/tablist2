@@ -28,6 +28,12 @@ export class DragDropManager {
   // Drag operation state and configuration
   private container: HTMLDivElement; // Root container element (#tabs-container)
   private lastMouseY: number = 0; // Tracks last mouse Y to reduce unnecessary updates
+  /**
+   * Whether the mouse drag in progress is one this page started (from a drag handle or a group header). Drags of
+   * anything else (the favicon image, selected text, a file from outside) reach the same container listeners and are
+   * ignored. Not `dragState.draggedElement`: a keyboard drag leaves that set after it ends.
+   */
+  private mouseDragActive = false;
 
   // Other instance properties
   private readonly dragPlaceholder: DragPlaceholder;
@@ -116,12 +122,16 @@ export class DragDropManager {
    * @param e - The dragstart event.
    */
   private handleDragStart(e: DragEvent): void {
+    this.mouseDragActive = false; // a drag whose `dragend` never arrived (its element was re-rendered) must not leak into this one
     if (isModalOpen()) {
       e.preventDefault(); // second line of defence: no drag starts behind a popup or dialog
       return;
     }
+    // A drag of selected text starts on the Text node, which has no `closest`; it is not a drag this page handles.
+    // https://html.spec.whatwg.org/multipage/dnd.html#drag-and-drop-processing-model (the source node)
+    const target = e.target;
+    if (!(target instanceof Element)) return;
     this.dragPlaceholder.initialScrolY = window.scrollY;
-    const target = e.target as HTMLElement;
     const dragHandle = target.closest('.drag-handle') as HTMLElement | null;
     const groupHeader = target.closest('.tab-group-header') as HTMLElement | null;
 
@@ -134,6 +144,7 @@ export class DragDropManager {
 
     const isGroupDrag = !!groupHeader;
     this.initializeDrag(element, isGroupDrag);
+    this.mouseDragActive = true;
 
     const dataTransfer = e.dataTransfer!;
     dataTransfer.dropEffect = 'move';
@@ -156,6 +167,7 @@ export class DragDropManager {
    * @param e - The drag event.
    */
   private handleDrag(e: DragEvent): void {
+    if (!this.mouseDragActive) return;
     const mouseY = e.clientY + this.container.scrollTop;
     if (mouseY === 0 && e.clientY === 0) return;
 
@@ -169,7 +181,8 @@ export class DragDropManager {
    * @param e - The dragenter event.
    */
   private handleDragEnter(e: DragEvent): void {
-    e.preventDefault();
+    e.preventDefault(); // also for drags this page did not start: without it a drop would navigate the page
+    if (!this.mouseDragActive) return;
     const mouseY = e.clientY + this.container.scrollTop;
     this.lastMouseY = mouseY;
     this.dragPlaceholder.updatePlaceholderPosition(mouseY);
@@ -196,7 +209,7 @@ export class DragDropManager {
    */
   private handleDrop(e: DragEvent): void {
     e.preventDefault();
-    if (!this.dragState.draggedElement || !this.dragPlaceholder.placeholder) return;
+    if (!this.mouseDragActive || !this.dragState.draggedElement || !this.dragPlaceholder.placeholder) return;
 
     const targetContainer = this.dragPlaceholder.placeholder.parentNode as HTMLElement;
     targetContainer.insertBefore(this.dragState.draggedElement, this.dragPlaceholder.placeholder);
@@ -209,6 +222,8 @@ export class DragDropManager {
    * Cleans up after a mouse drag operation ends.
    */
   private handleDragEnd(): void {
+    if (!this.mouseDragActive) return;
+    this.mouseDragActive = false;
     const element = this.dragState.draggedElement;
     if (element) {
       element.classList.remove(this.dragState.isGroupDrag ? 'dragging-group' : 'dragging');

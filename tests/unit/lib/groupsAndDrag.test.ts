@@ -205,7 +205,7 @@ describe('keyboard move', () => {
 });
 
 describe('mouse move', () => {
-  function fire(target: Element, type: string, extra: object = {}) {
+  function fire(target: Node, type: string, extra: object = {}) {
     const e = new Event(type, { bubbles: true, cancelable: true });
     Object.assign(e, { dataTransfer: { setData: jest.fn(), setDragImage: jest.fn() }, clientY: 10 }, extra);
     target.dispatchEvent(e);
@@ -229,6 +229,78 @@ describe('mouse move', () => {
     fire(page.container, 'drop');
     await settle();
     expect(page.fake.tabs.move).not.toHaveBeenCalled();
+  });
+
+  describe('a drag this page did not start (B2)', () => {
+    /** A drag of the favicon image: it starts on the line, not on the drag handle. */
+    async function foreignDrag(page: Page) {
+      const img = page.line(1).querySelector('.favicon-container-image')!;
+      fire(img, 'dragstart');
+      fire(page.container, 'dragenter');
+      fire(page.container, 'drag');
+      fire(page.container, 'dragover');
+      // while the drag is on, not only after its `dragend` has cleaned up
+      expect(page.container.querySelector('.drop-placeholder')).toBeNull();
+      fire(page.container, 'drop');
+      fire(img, 'dragend');
+      await settle();
+    }
+
+    it('logs nothing, shows no placeholder and moves nothing', async () => {
+      const page = await setup();
+      await foreignDrag(page);
+      expect(logError).not.toHaveBeenCalled();
+      expect(page.container.querySelector('.drop-placeholder')).toBeNull();
+      expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    });
+
+    it('still lets the page cancel the drop, so that it cannot navigate away', async () => {
+      const page = await setup();
+      const events = ['dragenter', 'dragover', 'drop'].map((type) => {
+        const e = new Event(type, { bubbles: true, cancelable: true });
+        page.container.dispatchEvent(e);
+        return e.defaultPrevented;
+      });
+      expect(events).toEqual([true, true, true]);
+    });
+
+    it('is also ignored after a keyboard drag, which leaves the dragged element set', async () => {
+      const page = await setup();
+      keyboardMove(page, page.line(1), 1);
+      await settle();
+      jest.mocked(logError).mockClear();
+      await foreignDrag(page);
+      expect(logError).not.toHaveBeenCalled();
+      expect(page.container.querySelector('.drop-placeholder')).toBeNull();
+    });
+
+    it('a drag of selected text, which starts on a Text node, throws nothing', async () => {
+      const page = await setup();
+      const text = page.line(1).appendChild(document.createTextNode('selected words'));
+      const errors: unknown[] = [];
+      const onError = (e: ErrorEvent) => errors.push(e.error);
+      window.addEventListener('error', onError);
+      try {
+        fire(text, 'dragstart');
+        fire(page.container, 'dragenter');
+        fire(page.container, 'drop');
+        fire(text, 'dragend');
+        await settle();
+      } finally {
+        window.removeEventListener('error', onError);
+      }
+      expect(errors).toEqual([]);
+      expect(page.container.querySelector('.drop-placeholder')).toBeNull();
+      expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    });
+
+    it('does not take over a following drag of a tab', async () => {
+      const page = await setup();
+      await foreignDrag(page);
+      fire(page.line(1).querySelector('.drag-handle')!, 'dragstart');
+      fire(page.container, 'dragenter');
+      expect(page.container.querySelector('.drop-placeholder')).not.toBeNull();
+    });
   });
 
   it('dragging a group by its header moves the group', async () => {

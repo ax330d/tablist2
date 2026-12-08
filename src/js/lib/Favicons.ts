@@ -99,6 +99,13 @@ function extensionIcon(): string {
   return chrome.runtime.getManifest().icons?.['128'] ?? FALLBACK_ICON;
 }
 
+/**
+ * A scheme without `//` (`data:text/html,...`, `about:blank`, `javascript:...`). A colon followed by a port number
+ * (`localhost:3000/a`) is a host with a port, which gets `https://` like any address without a scheme.
+ * https://url.spec.whatwg.org/#url-parsing
+ */
+const NO_AUTHORITY_URL = /^[a-z][a-z0-9+.-]*:(?!\d+(\/|\?|#|$))(?!\/\/)/i;
+
 export class FaviconHandler {
   private favAnalyser: FaviconAnalyser;
   private baseUrl: string;
@@ -120,6 +127,11 @@ export class FaviconHandler {
     }
 
     if (!urlStr || typeof urlStr !== 'string') {
+      return FALLBACK_ICON;
+    }
+
+    // `data:`, `about:blank` and the like have a scheme but no `//` and no site to ask for an icon.
+    if (NO_AUTHORITY_URL.test(urlStr)) {
       return FALLBACK_ICON;
     }
 

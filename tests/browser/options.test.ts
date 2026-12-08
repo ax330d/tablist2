@@ -161,9 +161,6 @@ describe('Restore Defaults', () => {
 
 describe('the theme reaches the new tab page', () => {
   test('a page that is already open follows, and one opened later starts in the theme', async () => {
-    // Known bug B1 (see pageOpen.test.ts): `openPage` makes the second page with `browser.newPage()`, a tab that is
-    // `about:blank` for a moment, and the page that is already open lists it and logs the error for its favicon.
-    s.expectConsoleError(/Invalid URL for favicon: about:blank/);
     const tabs = (await s.openPage()).page;
     expect(await tabs.$eval('html', (e) => e.getAttribute('color-mode'))).toBe('light');
 

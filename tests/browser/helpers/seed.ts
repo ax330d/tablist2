@@ -10,7 +10,7 @@ import { waitForValue } from './wait';
 
 /**
  * The URL of a seeded tab: a `file:` page in the session's fixture folder, so no request leaves the browser and the
- * page has a real title. Not `data:` or `about:blank`: TabList logs an error for those (known bug B1, pageOpen.test.ts).
+ * page has a real title.
  * `title` is also the file name, so it must be unique and contain no `/`.
  */
 async function pageUrl(s: Session, title: string, body = ''): Promise<string> {

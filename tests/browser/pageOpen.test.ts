@@ -77,17 +77,24 @@ test('chrome_url_overrides serves newtab.html for a new tab', async () => {
   expect(await page.evaluate(() => location.href)).toBe(s.extensionUrl('newtab.html'));
 });
 
-// KNOWN BUG B1 (reported, not fixed in M3b): Favicons.faviconURL puts `https://` in front of any URL without `//`, so a
-// `data:` or `about:blank` tab makes `new URL` throw and TabList logs an error (the fallback icon is shown). The test
-// passes while the bug exists and fails once it is fixed: then change `test.failing` to `test`.
-test.failing('a data: tab and an about:blank tab cause no console error', async () => {
-  await s.run(async () => {
-    await chrome.tabs.create({ url: 'data:text/html,<title>D</title>', active: false });
-    await chrome.tabs.create({ url: 'about:blank', active: false });
-  });
-  // The error is named, so that the check after the test does not report it a second time; this test still fails on it.
-  s.expectConsoleError(/Invalid URL for favicon: (data:|about:blank)/);
+// B1 (fixed in M4): Favicons.faviconURL used to put `https://` in front of any URL without `//`, so a `data:` or
+// `about:blank` tab made `new URL` throw and TabList logged an error (the fallback icon was shown all the time).
+test('a data: tab and an about:blank tab cause no console error and show the fallback icon', async () => {
+  const created = (await s.run(async () => [
+    (await chrome.tabs.create({ url: 'data:text/html,<title>D</title>', active: false })).id,
+    (await chrome.tabs.create({ url: 'about:blank', active: false })).id,
+  ])) as number[];
   const { page, log } = await s.openPage();
-  await waitUntil(page, () => document.querySelectorAll('.data-container').length >= 4);
+  await waitUntil(page, (ids) => ids.every((id) => !!document.querySelector(`[data-tab-id="${id}"]`)), created);
+  // The fallback icon is the bundled picture, inlined as a `data:` URL, not an address of the `_favicon` endpoint.
+  const sources = await page.$$eval(
+    '.data-container',
+    (rows, ids) =>
+      rows
+        .filter((row) => ids.includes(Number((row as HTMLElement).dataset['tabId'])))
+        .map((row) => row.querySelector('.favicon-container-image')?.getAttribute('src')?.slice(0, 15)),
+    created,
+  );
+  expect(sources).toEqual(['data:image/png;', 'data:image/png;']);
   expect(log.consoleErrors).toEqual([]);
 });

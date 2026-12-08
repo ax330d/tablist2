@@ -210,7 +210,7 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
       await page.goto(extensionUrl(file));
       if (SHOW_DELAY_MS > 0) {
         // A tab in front of the page. It is created with its URL by the driver: `browser.newPage()` opens `about:blank`
-        // first, which TabList's list shows (known bug B1) and logs an error for. `reset` closes it with the other tabs.
+        // first, which TabList's list shows. `reset` closes it with the other tabs.
         // https://developer.chrome.com/docs/extensions/reference/api/tabs#method-create
         await driver.evaluate(async (url) => {
           await chrome.tabs.create({ url, active: true });

@@ -66,6 +66,9 @@ describe.each(POPUPS)('%s opens %s', (link, dialog) => {
 
     await page.keyboard.press('Escape');
     await waitUntil(page, (d) => !document.querySelector(d)?.matches(':modal'), dialog);
+    // The dialog's `close` event comes after `:modal` ends and returns focus to the link (popup.ts `end`); wait for
+    // it, or it can take focus from the canary line in the middle of the barrier (M3b re-check N1).
+    await waitUntil(page, (l) => document.activeElement === document.querySelector(l), link);
     await barrierByClosing(s, page, ids[2]!);
     for (const id of [ids[0]!, ids[1]!]) expect(await tabState(s, id)).not.toBeNull();
   });

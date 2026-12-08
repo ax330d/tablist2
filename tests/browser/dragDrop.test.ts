@@ -245,11 +245,40 @@ describe('the placeholder near the bottom of a group', () => {
    */
   async function holdAt(x: number, y: number, expected: string): Promise<number> {
     await page.mouse.move(x, y, { steps: 4 });
-    await waitUntil(
-      page,
-      (expected) => (window as unknown as { __places: string[] }).__places.at(-1) === expected,
-      expected,
-    );
+    try {
+      await waitUntil(
+        page,
+        (expected) => (window as unknown as { __places: string[] }).__places.at(-1) === expected,
+        expected,
+      );
+    } catch (err) {
+      const diag = await page.evaluate((y) => {
+        const w = window as unknown as { __places: string[]; __drags: number };
+        const r = (sel: string) => {
+          const e = document.querySelector(sel);
+          if (!e) return null;
+          const b = e.getBoundingClientRect();
+          return [Math.round(b.top), Math.round(b.bottom)];
+        };
+        return JSON.stringify({
+          y,
+          places: w.__places,
+          drags: w.__drags,
+          ph: r('.drop-placeholder'),
+          groups: [...document.querySelectorAll('[data-group-id]')].map((g) => [
+            g.getAttribute('data-group-id'),
+            r(`[data-group-id="${g.getAttribute('data-group-id')}"]`),
+          ]),
+          tabs: [...document.querySelectorAll('[data-tab-id]')].map((t) => [
+            t.getAttribute('data-tab-id'),
+            r(`[data-tab-id="${t.getAttribute('data-tab-id')}"]`),
+          ]),
+          scrollY: window.scrollY,
+          dragging: !!document.querySelector('.dragging'),
+        });
+      }, y);
+      throw new Error(`${(err as Error).message}\nDIAG ${diag}`);
+    }
     const arrived = await page.evaluate(() => {
       const w = window as unknown as { __places: string[]; __drags: number };
       return { moves: w.__places.length, drags: w.__drags };

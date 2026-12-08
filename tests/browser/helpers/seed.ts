@@ -6,6 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Session } from './session';
+import { waitForValue } from './wait';
 
 /**
  * The URL of a seeded tab: a `file:` page in the session's fixture folder, so no request leaves the browser and the
@@ -24,7 +25,7 @@ async function pageUrl(s: Session, title: string, body = ''): Promise<string> {
  */
 export async function seedTabs(s: Session, titles: string[], windowId?: number): Promise<number[]> {
   const urls = await Promise.all(titles.map((t) => pageUrl(s, t)));
-  return s.run(
+  const ids = await s.run(
     async (urls, windowId) => {
       const ids: number[] = [];
       for (const url of urls) {
@@ -32,30 +33,37 @@ export async function seedTabs(s: Session, titles: string[], windowId?: number):
         const tab = await chrome.tabs.create({ url, active: false, ...(windowId === undefined ? {} : { windowId }) });
         if (tab.id !== undefined) ids.push(tab.id);
       }
-      await Promise.all(
-        ids.map(
-          (id) =>
-            new Promise<void>((resolve) => {
-              const done = (tab: chrome.tabs.Tab) => tab.status === 'complete';
-              const check = async () => {
-                if (done(await chrome.tabs.get(id))) {
-                  chrome.tabs.onUpdated.removeListener(listener);
-                  resolve();
-                }
-              };
-              const listener = (tabId: number) => {
-                if (tabId === id) void check();
-              };
-              chrome.tabs.onUpdated.addListener(listener);
-              void check();
-            }),
-        ),
-      );
       return ids;
     },
     urls,
     windowId,
   );
+  // Waited for from the test process, with a deadline. A wait inside the page (a `tabs.onUpdated` listener plus one
+  // first `tabs.get`) hung in CI for 20 s ("Runtime.callFunctionOn timed out"; one run, two failures, this stack) and
+  // was reproduced locally: when the first listener is registered after a file navigation has committed, Chrome may
+  // never send the final update (tests/browser/seed.test.ts). The CI cause itself is not proven. On a timeout the
+  // message shows each tab that had not loaded; a rejected `tabs.get` (the tab is gone) fails at once with its id.
+  // https://developer.chrome.com/docs/extensions/reference/api/tabs#type-Tab (`status`, `discarded`, `frozen`)
+  await waitForValue(
+    () =>
+      s.run(
+        async (ids) =>
+          Promise.all(
+            ids.map(async (id) => {
+              try {
+                const t = await chrome.tabs.get(id);
+                if (t.status === 'complete') return 'complete';
+                return `tab ${id}: status ${t.status}, discarded ${t.discarded}, frozen ${t.frozen}, url ${t.url}, pendingUrl ${t.pendingUrl}`;
+              } catch (err) {
+                throw new Error(`seedTabs: tabs.get(${id}): ${String(err)}`);
+              }
+            }),
+          ),
+        ids,
+      ),
+    ids.map(() => 'complete'),
+  );
+  return ids;
 }
 
 /** A tab group colour. https://developer.chrome.com/docs/extensions/reference/api/tabGroups#type-Color */

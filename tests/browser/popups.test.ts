@@ -50,6 +50,11 @@ describe.each(POPUPS)('%s opens %s', (link, dialog) => {
     await page.click(link);
     await waitForElement(page, `${dialog}.active`);
     expect(await page.$eval(dialog, (d) => d.matches(':modal'))).toBe(true);
+    // Marks the dialog when its `close` event has been delivered. Added after the page's own listener (popup.ts
+    // `listen`), so when the mark is there, that listener has run too: it gives focus back to the link (`end`).
+    await page.$eval(dialog, (d) =>
+      d.addEventListener('close', () => d.setAttribute('data-test-closed', ''), { once: true }),
+    );
     // The page behind is inert: a line cannot take focus.
     await page.focus(rowSelector(ids[0]!));
     expect(await focusStaysOutOfPage(dialog)).toBe(true);
@@ -66,9 +71,12 @@ describe.each(POPUPS)('%s opens %s', (link, dialog) => {
 
     await page.keyboard.press('Escape');
     await waitUntil(page, (d) => !document.querySelector(d)?.matches(':modal'), dialog);
-    // The dialog's `close` event comes after `:modal` ends and returns focus to the link (popup.ts `end`); wait for
-    // it, or it can take focus from the canary line in the middle of the barrier (M3b re-check N1).
-    await waitUntil(page, (l) => document.activeElement === document.querySelector(l), link);
+    // `close()` ends `:modal` and puts focus back on the link at once, but Chrome delivers the `close` event with the
+    // next animation frame, about 10 ms later (observed in Chrome 158; https://developer.mozilla.org/en-US/docs/Web/API/HTMLDialogElement/close_event).
+    // The page's listener then focuses the link again. Pressing keys before that can send `x` to the link instead of
+    // the canary line (M3b re-check N1). Wait for the event, then check where focus is.
+    await waitForElement(page, `${dialog}[data-test-closed]`);
+    expect(await page.evaluate((l) => document.activeElement === document.querySelector(l), link)).toBe(true);
     await barrierByClosing(s, page, ids[2]!);
     for (const id of [ids[0]!, ids[1]!]) expect(await tabState(s, id)).not.toBeNull();
   });

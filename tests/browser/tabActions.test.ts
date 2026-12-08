@@ -52,27 +52,29 @@ describe('by key', () => {
     await expectOutcome(s, ids, before, { gone: [ids[B]!, ids[CANARY]!] });
   });
 
-  test('p pins and unpins, a mutes and unmutes, only the focused tab', async () => {
+  // Each key toggles one flag of the focused tab only. The state with the flag on is checked on every tab behind an
+  // ordered barrier (a second press would flip an extra tab's flag back, and hide it), then the key is pressed again.
+  test.each([
+    ['p', 'pinned', 'unpinned'],
+    ['a', 'muted', 'unmuted'],
+  ] as const)('%s toggles %s on the focused tab only', async (key, on, off) => {
     await page.focus(rowSelector(ids[B]!));
-    await page.keyboard.press('p');
-    await waitForTab(s, ids[B]!, 'pinned');
-    await page.keyboard.press('a');
-    await waitForTab(s, ids[B]!, 'muted');
-    await page.keyboard.press('p');
-    await waitForTab(s, ids[B]!, 'unpinned');
-    await page.keyboard.press('a');
-    await waitForTab(s, ids[B]!, 'unmuted');
-    for (const other of [A, C]) {
-      const t = await tabState(s, ids[other]!);
-      expect([t?.pinned, t?.muted]).toEqual([false, false]);
-    }
+    await page.keyboard.press(key);
+    await waitForTab(s, ids[B]!, on);
+    await barrierByClosing(s, page, ids[CANARY]!);
+    await expectOutcome(s, ids, before, { gone: [ids[CANARY]!], changed: { [ids[B]!]: { [on]: true } } });
+    await page.focus(rowSelector(ids[B]!));
+    await page.keyboard.press(key);
+    await waitForTab(s, ids[B]!, off);
   });
 
   test('m discards the focused tab', async () => {
     await page.focus(rowSelector(ids[C]!));
     await page.keyboard.press('m');
     await waitForTab(s, ids[C]!, 'discarded');
-    expect((await tabState(s, ids[A]!))?.discarded).toBe(false);
+    // Ordered barrier, then every tab: only C was discarded (not the next line's tab, D, nor any other).
+    await barrierByClosing(s, page, ids[CANARY]!);
+    await expectOutcome(s, ids, before, { gone: [ids[CANARY]!], changed: { [ids[C]!]: { discarded: true } } });
   });
 
   test('r reloads the focused tab', async () => {

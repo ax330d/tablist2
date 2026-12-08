@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { holdFromStart, type HoldMode } from './hold';
-import { PROFILE_PREFIX } from './profiles';
+import { profilePrefix } from './profiles';
 import { waitForElement, waitUntil } from './wait';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 
@@ -143,7 +143,7 @@ export function activeSession(): Session | undefined {
  * https://pptr.dev/api/puppeteer.launchoptions (`userDataDir`)
  */
 export async function startSession(): Promise<Session> {
-  const profile = await mkdtemp(join(tmpdir(), PROFILE_PREFIX));
+  const profile = await mkdtemp(join(tmpdir(), profilePrefix()));
   let browser: Browser | undefined;
   try {
     // `enableExtensions: true` allows `browser.installExtension()` (the extension is installed at runtime, which

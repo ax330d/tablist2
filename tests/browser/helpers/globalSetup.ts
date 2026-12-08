@@ -1,11 +1,13 @@
 /**
- * Jest global setup of the browser tests: remembers which temporary Chrome profiles exist before the run, so that
- * `globalTeardown.ts` can tell the ones this run left behind. Does nothing else.
+ * Jest global setup of the browser tests: gives the run an id, which is part of the name of every temporary Chrome
+ * profile it makes, so that `globalTeardown.ts` can tell this run's leftovers from another run's live profiles.
+ * Does nothing else.
  */
-import { listProfiles } from './profiles';
+import { randomUUID } from 'node:crypto';
+import { RUN_ID_VARIABLE } from './profiles';
 
-export default async function globalSetup(): Promise<void> {
-  // Global setup and teardown run in the same process; this is how Jest documents handing a value from one to the other.
+export default function globalSetup(): void {
+  // The test processes Jest starts after this inherit the environment, and global teardown runs in this process.
   // https://jestjs.io/docs/configuration#globalsetup-string
-  (globalThis as { __profilesBeforeRun?: string[] }).__profilesBeforeRun = await listProfiles();
+  process.env[RUN_ID_VARIABLE] = randomUUID().slice(0, 8);
 }

@@ -81,24 +81,25 @@ describe('the options of a line and the favicon', () => {
 
 describe('keyboard drag', () => {
   test('d, ArrowDown, Enter moves the tab down by one place in Chrome', async () => {
-    await page.focus(rowSelector(ids[0]!));
-    const before = await order();
+    const [a, b, c, d] = ids as [number, number, number, number];
+    await page.focus(rowSelector(a));
+    expect(await order()).toEqual([a, b, c, d]);
+    await page.keyboard.press('d');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await waitUntil(s.driver, async (first) => (await chrome.tabs.get(first)).index !== 1, a);
+    expect(await order()).toEqual([b, a, c, d]);
+  });
+
+  test('d, ArrowDown, ArrowDown, Enter moves the tab down by two places in Chrome', async () => {
+    const [a, b, c, d] = ids as [number, number, number, number];
+    await page.focus(rowSelector(a));
     await page.keyboard.press('d');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
-    await waitUntil(
-      s.driver,
-      async (first) => {
-        const tabs = await chrome.tabs.query({ currentWindow: true });
-        return tabs.find((t) => t.id === first)?.index !== 1;
-      },
-      ids[0]!,
-    );
-    const after = await order();
-    expect(after).not.toEqual(before);
-    expect(new Set(after)).toEqual(new Set(before));
-    expect(after[0]).not.toBe(ids[0]);
+    await waitUntil(s.driver, async (first) => (await chrome.tabs.get(first)).index !== 1, a);
+    expect(await order()).toEqual([b, c, a, d]);
   });
 
   test('Esc cancels the drag and nothing moves', async () => {
@@ -111,24 +112,20 @@ describe('keyboard drag', () => {
     expect(await order()).toEqual(before);
   });
 
-  test('the drag commands work from a theme radio, which keeps its value', async () => {
+  test('d, then ArrowDown, ArrowDown, Enter from a theme radio moves the tab by two places and keeps the radio value', async () => {
     const theme = await page
       .$eval('input[name="theme_switch"]:checked', (e) => (e as HTMLInputElement).value)
       .catch(() => '');
     const stored = await s.run(async () => (await chrome.storage.sync.get('theme_switch'))['theme_switch'] ?? null);
-    const before = await order();
-    await page.focus(rowSelector(ids[0]!));
+    const [a, b, c, d] = ids as [number, number, number, number];
+    await page.focus(rowSelector(a));
     await page.keyboard.press('d');
     await page.focus('#dark_mode'); // the drag is running and focus is somewhere else
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter'); // Enter, not Space: the drop is the drag's, the radio is not clicked
-    await waitUntil(
-      s.driver,
-      async (first) => (await chrome.tabs.query({ currentWindow: true })).find((t) => t.id === first)?.index !== 1,
-      ids[0]!,
-    );
-    expect(await order()).not.toEqual(before);
+    await waitUntil(s.driver, async (first) => (await chrome.tabs.get(first)).index !== 1, a);
+    expect(await order()).toEqual([b, c, a, d]);
     expect(
       await page.$eval('input[name="theme_switch"]:checked', (e) => (e as HTMLInputElement).value).catch(() => ''),
     ).toBe(theme);

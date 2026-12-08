@@ -1,7 +1,8 @@
 /**
  * The wrong-tab cases of M3: an action must never reach a tab the user cannot see on this page. A tab moved into a
  * folded group cannot be focused, reached by Tab or Shift+arrows, or closed with `x`; a tab that moved to another
- * window while the page was acting or rendering is never closed from this page. docs/design.md §5.
+ * window while the page was acting (`x` waiting for Chrome) is not closed, and one that moved while the page rendered
+ * from an older answer is no longer shown and stays open. docs/design.md §5.
  */
 import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
@@ -106,7 +107,7 @@ describe('a tab that moves to another window', () => {
     expect(await rowIds(page)).not.toContain(t);
   });
 
-  test('while the list renders from an older answer is never closed from this page', async () => {
+  test('while the list renders from an older answer is not shown any more and stays open', async () => {
     const [t, canary] = await seedTabs(s, ['T', 'Canary']);
     const other = await seedWindow(s, 'Other');
     const { page } = await s.openPage();
@@ -127,7 +128,7 @@ describe('a tab that moves to another window', () => {
     );
     await releaseHold(page);
 
-    // Whatever the page shows now, x on T's line (if it is still there) must not close it.
+    // The page rendered T from the older answer; it must take T's line away again, and T stays in the other window.
     await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"]`), t);
     await barrierByClosing(s, page, canary!);
     expect(await tabState(s, t!)).toMatchObject({ windowId: other.windowId });

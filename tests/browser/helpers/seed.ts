@@ -12,7 +12,7 @@ import type { Session } from './session';
  * page has a real title. Not `data:` or `about:blank`: TabList logs an error for those (known bug B1, pageOpen.test.ts).
  * `title` is also the file name, so it must be unique and contain no `/`.
  */
-export async function pageUrl(s: Session, title: string, body = ''): Promise<string> {
+async function pageUrl(s: Session, title: string, body = ''): Promise<string> {
   const file = join(s.fixtureDir, `${encodeURIComponent(title)}.html`);
   await writeFile(file, `<!doctype html><meta charset="utf-8"><title>${title}</title>${body}`);
   return pathToFileURL(file).href;

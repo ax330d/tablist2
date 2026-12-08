@@ -1,6 +1,8 @@
 /**
  * One real Chrome per test file: launch, install the built extension, seed tabs/groups/windows through the real
- * `chrome.*` APIs, open TabList pages with their console/request log, reset between tests, tear down.
+ * `chrome.*` APIs, open TabList pages with their console/request log, reset between tests, tear down. After every test
+ * (see `afterEachTest.ts`) the log of every page the test opened must be clean: no console error, uncaught exception,
+ * failed request or request to anything but this extension and `data:`.
  * Does not know what any test expects (see the test files) and fakes no Chrome API.
  */
 import { createHash } from 'node:crypto';
@@ -8,6 +10,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { holdFromStart, type HoldMode } from './hold';
+import { PROFILE_PREFIX } from './profiles';
 import { waitForElement, waitUntil } from './wait';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 
@@ -15,8 +18,8 @@ import puppeteer, { type Browser, type Page } from 'puppeteer';
 const EXTENSION_PATH = resolve(import.meta.dirname, '../../../check-build/dist');
 
 /**
- * `TABLIST_CHROME_MAJOR=132` runs on that Chrome for Testing (installed by `npm run browsers:132` into the repository's
- * .cache/puppeteer) and loads the extension with `--load-extension` at start instead of `browser.installExtension`,
+ * `TABLIST_CHROME_MAJOR=132` runs on that Chrome for Testing (installed by `npm run browsers:132`, or for another
+ * version `npx puppeteer browsers install chrome@<major>`, into the repository's .cache/puppeteer) and loads the extension with `--load-extension` at start instead of `browser.installExtension`,
  * which needs the CDP method `Extensions.loadUnpacked`: Chrome 132, the minimum version, answers "Method not available".
  * Puppeteer's own launch-time list (`enableExtensions: [path]`) installs through the same CDP method, so the Chrome flag is used.
  * https://developer.chrome.com/docs/extensions/how-to/test/end-to-end-testing (`--load-extension`)
@@ -27,8 +30,12 @@ const LOAD_AT_LAUNCH = CHROME_MAJOR !== undefined;
 /** The executable of the Chrome for Testing `major` in the repository's browser cache (see .puppeteerrc.cjs). */
 async function cachedChrome(major: string): Promise<string> {
   const cache = join(import.meta.dirname, '../../../.cache/puppeteer/chrome');
-  const dir = (await readdir(cache)).find((d) => d.includes(`-${major}.`));
-  if (!dir) throw new Error(`Chrome ${major} is not installed: run npm run browsers:132`);
+  const dir = (await readdir(cache).catch(() => [] as string[])).find((d) => d.includes(`-${major}.`));
+  if (!dir) {
+    throw new Error(
+      `Chrome ${major} is not installed in .cache/puppeteer: run npx puppeteer browsers install chrome@${major}`,
+    );
+  }
   const build = join(cache, dir);
   if (process.platform === 'linux') return join(build, 'chrome-linux64', 'chrome');
   const [folder] = (await readdir(build)).filter((d) => d.startsWith('chrome-mac'));
@@ -36,11 +43,13 @@ async function cachedChrome(major: string): Promise<string> {
 }
 
 /**
- * The id of an unpacked extension is derived from its absolute path: the first 16 bytes of the SHA-256 of the path,
- * each hex digit written as a letter `a`-`p`. Used where Chrome does not report the id (a launch-time load).
- * https://developer.chrome.com/docs/extensions/reference/manifest/key (an unpacked extension without a `key`)
+ * The id of an unpacked extension without a `key`, derived from its absolute path: the first 16 bytes of the SHA-256 of
+ * the path, each hex digit written as a letter `a`-`p`. Used where Chrome does not report the id (a launch-time load).
+ * This is observed behaviour: no page on developer.chrome.com states the algorithm (the `key` page of the manifest
+ * reference does not). The Chrome 132 run (`npm run test:browser:132`) proves it: it loads the extension at launch, and every page it
+ * opens at this id would fail to load if the id were wrong.
  */
-export function extensionIdFromPath(path: string): string {
+function extensionIdFromPath(path: string): string {
   return [...createHash('sha256').update(path).digest('hex').slice(0, 32)]
     .map((digit) => String.fromCharCode('a'.charCodeAt(0) + parseInt(digit, 16)))
     .join('');
@@ -70,10 +79,10 @@ async function installExtension(browser: Browser): Promise<string> {
 }
 
 /** Fixed window and device scale: the screenshots and the layout do not depend on the machine. */
-export const VIEWPORT = { width: 1280, height: 900, deviceScaleFactor: 1 } as const;
+const VIEWPORT = { width: 1280, height: 900, deviceScaleFactor: 1 } as const;
 
 /** What a page said and asked for since it was opened. */
-export interface PageLog {
+interface PageLog {
   consoleErrors: string[];
   pageErrors: string[];
   requests: string[];
@@ -82,7 +91,7 @@ export interface PageLog {
 }
 
 /** A TabList page together with its log. */
-export interface LoggedPage {
+interface LoggedPage {
   page: Page;
   log: PageLog;
 }
@@ -107,7 +116,26 @@ export interface Session {
   run<A extends unknown[], R>(fn: (...args: A) => Promise<R>, ...args: A): Promise<R>;
   /** Closes every page but the driver, removes other windows and tab groups, clears storage. */
   reset(): Promise<void>;
+  /**
+   * A test that expects TabList to log a console error says so here, naming it. Every other console error, uncaught
+   * exception, failed request or foreign request of a page the test opened fails the test (`assertPagesClean`).
+   */
+  expectConsoleError(pattern: RegExp): void;
+  /**
+   * Throws if a page opened by `openPage` since the last `reset` logged an error, an uncaught exception, a failed
+   * request, or a request that is neither this extension's own nor `data:` (nothing may leave the browser).
+   * Run after every test by `afterEachTest.ts`.
+   */
+  assertPagesClean(): void;
   close(): Promise<void>;
+}
+
+/** The session of the test file that is running (one per file: `startSession` in `beforeAll`, `close` in `afterAll`). */
+let active: Session | undefined;
+
+/** The running file's session, for `afterEachTest.ts`. */
+export function activeSession(): Session | undefined {
+  return active;
 }
 
 /**
@@ -115,7 +143,7 @@ export interface Session {
  * https://pptr.dev/api/puppeteer.launchoptions (`userDataDir`)
  */
 export async function startSession(): Promise<Session> {
-  const profile = await mkdtemp(join(tmpdir(), 'tablist-browser-test-'));
+  const profile = await mkdtemp(join(tmpdir(), PROFILE_PREFIX));
   let browser: Browser | undefined;
   try {
     // `enableExtensions: true` allows `browser.installExtension()` (the extension is installed at runtime, which
@@ -129,21 +157,20 @@ export async function startSession(): Promise<Session> {
       userDataDir: profile,
       defaultViewport: { ...VIEWPORT },
       ...(executablePath ? { executablePath } : {}),
+      // Puppeteer 26 already passes the flags that keep pages at full speed without a visible window and that stop
+      // sync and the first-run dialogs (`--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding`,
+      // `--disable-background-timer-throttling`, `--disable-sync`, `--no-first-run`, `--disable-background-networking`):
+      // puppeteer-core/lib/puppeteer/node/ChromeLauncher.js, `defaultArgs`. Only what it does not pass is added here.
       args: [
         ...(LOAD_AT_LAUNCH ? [`--load-extension=${EXTENSION_PATH}`] : []),
-        // Pages must run at full speed without a visible window.
-        // https://peter.sh/experiments/chromium-command-line-switches/
-        '--disable-backgrounding-occluded-windows',
-        '--disable-renderer-backgrounding',
-        '--disable-background-timer-throttling',
-        '--disable-sync',
-        '--disable-component-update',
-        '--no-default-browser-check',
-        '--no-first-run',
+        // Kept because the reference screenshots from CI were made with it. Not needed for the viewport (`defaultViewport`
+        // sets it): on a Mac a run without the flag matched all nine Mac pictures; on Linux that was not tried. The
+        // switch is not in Chrome's documentation: https://www.chromium.org/developers/how-tos/run-chromium-with-flags/
         `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
       ],
     });
-    return await makeSession(browser, await installExtension(browser), profile);
+    active = await makeSession(browser, await installExtension(browser), profile);
+    return active;
   } catch (err) {
     await browser?.close().catch(() => undefined);
     await rm(profile, { recursive: true, force: true });
@@ -161,7 +188,9 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
 
   // Pages this session opened. `browser.pages()` is not used to find them: it attaches to every tab, also the seeded
   // ones, and on Chrome 132 that hung on a discarded tab.
-  const opened: Page[] = [];
+  const opened: LoggedPage[] = [];
+  /** Console errors a test says it expects (`expectConsoleError`); cleared by `reset`. */
+  let expectedErrors: RegExp[] = [];
   const session: Session = {
     browser,
     extensionId,
@@ -170,15 +199,18 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
     fixtureDir: join(profile, 'fixtures'),
     async openPage(file = 'newtab.html', holdLoad) {
       const page = await browser.newPage();
-      opened.push(page);
       await slowDown(page);
       const log = attachLog(page);
+      opened.push({ page, log });
       if (holdLoad) await holdFromStart(page, holdLoad.path, holdLoad.mode);
       await page.goto(extensionUrl(file));
       if (SHOW_DELAY_MS > 0) {
-        const cover = await browser.newPage();
-        opened.push(cover);
-        await cover.goto(extensionUrl('options.html')); // not about:blank: TabList logs an error for it (bug B1)
+        // A tab in front of the page. It is created with its URL by the driver: `browser.newPage()` opens `about:blank`
+        // first, which TabList's list shows (known bug B1) and logs an error for. `reset` closes it with the other tabs.
+        // https://developer.chrome.com/docs/extensions/reference/api/tabs#method-create
+        await driver.evaluate(async (url) => {
+          await chrome.tabs.create({ url, active: true });
+        }, extensionUrl('options.html'));
         setTimeout(() => void page.bringToFront().catch(() => undefined), SHOW_DELAY_MS);
       } else {
         await page.bringToFront();
@@ -195,12 +227,21 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
       return { page, log };
     },
     run: (fn, ...args) => driver.evaluate(fn as (...a: unknown[]) => unknown, ...args) as never,
+    expectConsoleError(pattern) {
+      expectedErrors.push(pattern);
+    },
+    assertPagesClean() {
+      const problems = opened.flatMap(({ page, log }) =>
+        pageProblems(log, extensionId, expectedErrors).map((p) => `${page.url()}: ${p}`),
+      );
+      if (problems.length) throw new Error(`A page logged what a clean page does not:\n${problems.join('\n')}`);
+    },
     async reset() {
-      for (const page of opened.splice(0)) if (!page.isClosed()) await page.close();
+      expectedErrors = [];
+      for (const { page } of opened.splice(0)) if (!page.isClosed()) await page.close();
       await driver.evaluate(async () => {
-        const [first, ...others] = await chrome.windows.getAll();
+        const [, ...others] = await chrome.windows.getAll();
         for (const w of others) if (w.id !== undefined) await chrome.windows.remove(w.id);
-        const here = (await chrome.windows.getCurrent()).id ?? first?.id;
         const tabs = await chrome.tabs.query({});
         const driverTab = await chrome.tabs.getCurrent();
         const extra = tabs.flatMap((t) => (t.id !== undefined && t.id !== driverTab?.id ? [t.id] : []));
@@ -208,10 +249,10 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
         await chrome.storage.sync.clear();
         await chrome.storage.session.clear();
         localStorage.clear();
-        return here;
       });
     },
     async close() {
+      active = undefined;
       try {
         await browser.close();
       } finally {
@@ -235,4 +276,15 @@ function attachLog(page: Page): PageLog {
   page.on('request', (req) => log.requests.push(req.url()));
   page.on('requestfailed', (req) => log.failedRequests.push(req.url()));
   return log;
+}
+
+/** What a page logged that a clean page does not, one sentence each. */
+function pageProblems(log: PageLog, extensionId: string, expected: RegExp[]): string[] {
+  const own = `chrome-extension://${extensionId}/`;
+  return [
+    ...log.consoleErrors.filter((m) => !expected.some((e) => e.test(m))).map((m) => `console error: ${m}`),
+    ...log.pageErrors.map((m) => `uncaught exception: ${m}`),
+    ...log.failedRequests.map((u) => `failed request: ${u}`),
+    ...log.requests.filter((u) => !u.startsWith(own) && !u.startsWith('data:')).map((u) => `foreign request: ${u}`),
+  ];
 }

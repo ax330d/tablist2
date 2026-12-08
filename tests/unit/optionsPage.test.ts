@@ -9,6 +9,7 @@ import { installFakeChrome } from '../helpers/fakeChrome';
 import { loadOptionsDom } from '../helpers/optionsDom';
 import { deferred, flushPromises } from '../helpers/deferred';
 import { installDialogPolyfill } from '../helpers/dialogPolyfill';
+import { logError } from '../../src/js/lib/logging';
 
 jest.mock('../../src/js/lib/logging', () => jest.requireActual('../helpers/loggingMock').loggingMock());
 
@@ -423,5 +424,25 @@ describe('after a rejected or normalised edit the control and the preview show t
     const stored = String(DEFAULT_OPTIONS.title_font_size);
     await edit('title-font-size', '');
     expect(el('title-font-size').value).toBe(stored);
+  });
+});
+
+describe('the page is shown even when its set-up fails after the settings were read', () => {
+  afterEach(() => {
+    window.matchMedia = jest.fn().mockReturnValue({ matches: false });
+  });
+
+  it('removes `preload` and logs the error', async () => {
+    document.body.classList.add('preload'); // options.html has it on <body>; loadOptionsDom replaces only the content
+    // "Follow the OS" asks matchMedia for the theme; a throw there is a failure after the read, before the usual removal.
+    window.matchMedia = jest.fn().mockImplementation(() => {
+      throw new Error('matchMedia is unavailable');
+    });
+    (logError as jest.Mock).mockClear();
+
+    await startPage({ theme_switch: 'follow_os' });
+
+    expect(document.body.classList.contains('preload')).toBe(false);
+    expect(logError).toHaveBeenCalledWith('OptionsManager', 'Failed to initialise the options page', expect.any(Error));
   });
 });

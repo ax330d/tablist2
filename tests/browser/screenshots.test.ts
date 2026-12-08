@@ -23,13 +23,13 @@ beforeEach(() => s.reset());
 const results: string[] = [];
 async function shot(page: Page, name: string): Promise<void> {
   const c: Comparison = await checkScreenshot(s, page, name);
-  results.push(`${name}: ${c.kind}${'share' in c ? ` (${(c.share * 100).toFixed(3)} % of pixels differ)` : ''}`);
+  results.push(`${name}: ${c.kind}${'pixels' in c ? ` (${c.pixels} pixels differ)` : ''}`);
   if (c.kind === 'different') {
     throw new Error(`${name} differs from its reference; see tests/browser/__output__/diff/${name}.png`);
   }
 }
 afterAll(() => {
-  // The one report of which screenshots had a reference (no-reference does not fail).
+  // The one report of what each screenshot was compared with and how many pixels differed (0 on a clean run).
   console.log(results.join('\n'));
 });
 

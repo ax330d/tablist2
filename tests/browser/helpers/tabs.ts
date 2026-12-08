@@ -1,6 +1,6 @@
 /**
- * Reading and waiting on real tab state from the test side, and the one ordering barrier the "nothing happens" tests
- * use. Does not create state (see seed.ts) and does not press keys (see keys.ts).
+ * Reading and waiting on real tab state from the test side, recording which tabs Chrome reloaded, and the one ordering
+ * barrier the "nothing happens" tests use (it presses one key, `x`, on a canary tab). Does not create state (see seed.ts).
  */
 import type { Page } from 'puppeteer';
 import type { Session } from './session';
@@ -16,7 +16,7 @@ export function rowIds(page: Page): Promise<number[]> {
   );
 }
 
-/** The state of a tab, or `null` when it no longer exists. https://developer.chrome.com/docs/extensions/reference/api/tabs#type-Tab */
+/** What a test reads of a tab. https://developer.chrome.com/docs/extensions/reference/api/tabs#type-Tab */
 export interface TabState {
   windowId: number;
   groupId: number;
@@ -27,6 +27,7 @@ export interface TabState {
   index: number;
 }
 
+/** The state of a tab as Chrome has it now, or `null` when the tab no longer exists. */
 export function tabState(s: Session, tabId: number): Promise<TabState | null> {
   return s.run(async (id) => {
     try {
@@ -100,4 +101,62 @@ export function windowTabIds(s: Session, windowId: number): Promise<number[]> {
 /** The window of the driver page (the one the new tab page is opened in). */
 export function driverWindow(s: Session): Promise<number> {
   return s.run(async () => (await chrome.windows.getCurrent()).id as number);
+}
+
+/** What a seeded tab should look like when nothing was done to it. */
+const UNTOUCHED: Pick<TabState, 'pinned' | 'muted' | 'discarded'> = { pinned: false, muted: false, discarded: false };
+
+/**
+ * Asserts the outcome of a test for every tab in `ids`: a tab in `gone` no longer exists, a tab in `changed` has
+ * exactly those flags changed from `UNTOUCHED`, and every other tab is untouched. Also asserts that the window holds
+ * no tab but the ones in `before` minus `gone`, so a tab that was closed too much shows up, the canary included.
+ */
+export async function expectOutcome(
+  s: Session,
+  ids: number[],
+  before: number[],
+  outcome: { gone?: number[]; changed?: Record<number, Partial<typeof UNTOUCHED>> },
+): Promise<void> {
+  const gone = outcome.gone ?? [];
+  for (const id of ids) {
+    const state = await tabState(s, id);
+    if (gone.includes(id)) expect({ id, state }).toEqual({ id, state: null });
+    else expect({ id, state }).toMatchObject({ id, state: { ...UNTOUCHED, ...outcome.changed?.[id] } });
+  }
+  const now = await windowTabIds(s, await driverWindow(s));
+  expect(now.sort()).toEqual(before.filter((id) => !gone.includes(id)).sort());
+}
+
+/** Records the tabs Chrome starts loading (a reload is one) until `stop`; see `recordLoads`. */
+export interface LoadRecorder {
+  /** How many times each tab started loading since the recording began. */
+  counts(): Promise<Record<number, number>>;
+  /** Removes the listener from the driver page. */
+  stop(): Promise<void>;
+}
+
+/**
+ * Starts counting `tabs.onUpdated` events with `status: 'loading'` in the driver page. Call `stop` when the test ends.
+ * https://developer.chrome.com/docs/extensions/reference/api/tabs#event-onUpdated
+ */
+export async function recordLoads(s: Session): Promise<LoadRecorder> {
+  await s.run(async () => {
+    const w = window as unknown as {
+      loads: Record<number, number>;
+      onLoading: Parameters<typeof chrome.tabs.onUpdated.addListener>[0];
+    };
+    w.loads = {};
+    w.onLoading = (tabId, info) => {
+      if (info.status === 'loading') w.loads[tabId] = (w.loads[tabId] ?? 0) + 1;
+    };
+    chrome.tabs.onUpdated.addListener(w.onLoading);
+  });
+  return {
+    counts: () => s.driver.evaluate(() => (window as unknown as { loads: Record<number, number> }).loads),
+    stop: () =>
+      s.run(async () => {
+        const w = window as unknown as { onLoading?: Parameters<typeof chrome.tabs.onUpdated.removeListener>[0] };
+        if (w.onLoading) chrome.tabs.onUpdated.removeListener(w.onLoading);
+      }),
+  };
 }

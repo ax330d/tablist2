@@ -9,10 +9,17 @@ const config: KnipConfig = {
     'src/js/optionsPage.ts',
     // Loaded by <script src="js/theme-preload.ts"> in newtab.html and options.html, which knip does not follow
     'src/js/theme-preload.ts',
+    // The browser tests (npm run test:browser): Jest finds the test files by the pattern of jest.browser.config.js,
+    // which knip's Jest plugin does not read; the setup and global hooks are named in that config
+    'tests/browser/**/*.test.ts',
+    'tests/browser/helpers/afterEachTest.ts',
+    'tests/browser/helpers/globalSetup.ts',
+    'tests/browser/helpers/globalTeardown.ts',
   ],
   // Project files: Define which files to analyze for unused code
   project: [
     'src/**/*.ts', // Include all TypeScript files in src/
+    'tests/browser/**/*.ts', // The browser tests and their helpers: dead helpers and unused exports show up here
   ],
   // Dependencies used only through config files or the compiler, never imported
   ignoreDependencies: [

@@ -105,8 +105,8 @@ test('a value set on a second options page is not rolled back by a save from the
   await waitForElement(second, '#show-full-url');
   await second.click('label:has(#show-full-url)');
   await waitForKeys(1);
-  // The first page learns the new value from storage. (`polling`: a page in the background gets no animation frames,
-  // which the default polling waits for.)
+  // The first page learns the new value from storage; `waitUntil` asks from the test side, so it does not matter that
+  // this page is now in the background.
   await waitUntil(page, () => (document.querySelector('#show-full-url') as HTMLInputElement).checked);
   await page.bringToFront();
 
@@ -161,6 +161,9 @@ describe('Restore Defaults', () => {
 
 describe('the theme reaches the new tab page', () => {
   test('a page that is already open follows, and one opened later starts in the theme', async () => {
+    // Known bug B1 (see pageOpen.test.ts): `openPage` makes the second page with `browser.newPage()`, a tab that is
+    // `about:blank` for a moment, and the page that is already open lists it and logs the error for its favicon.
+    s.expectConsoleError(/Invalid URL for favicon: about:blank/);
     const tabs = (await s.openPage()).page;
     expect(await tabs.$eval('html', (e) => e.getAttribute('color-mode'))).toBe('light');
 

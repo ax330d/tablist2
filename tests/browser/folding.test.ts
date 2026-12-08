@@ -51,6 +51,9 @@ test('a click and Enter on a group header fold and unfold it, and the state is s
 test('two pages folding at the same moment keep both folds', async () => {
   const [a, b] = await seedTabs(s, ['A', 'B']);
   const [g1, g2] = [await seedGroup(s, [a!], 'G1'), await seedGroup(s, [b!], 'G2', 'red')];
+  // Known bug B1 (see pageOpen.test.ts): `openPage` makes the second page with `browser.newPage()`, a tab that is
+  // `about:blank` for a moment, and the page that is already open lists it and logs the error for its favicon.
+  s.expectConsoleError(/Invalid URL for favicon: about:blank/);
   const p1 = (await s.openPage()).page;
   const p2 = (await s.openPage()).page;
   for (const p of [p1, p2]) await waitForElement(p, `[data-group-id="${g2}"] .data-container`);

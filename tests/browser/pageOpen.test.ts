@@ -1,6 +1,7 @@
 /**
- * The page opens: the list matches the window, nothing is logged as an error, nothing remote is requested,
- * favicons load, and `chrome_url_overrides` really serves newtab.html.
+ * The page opens: the list matches the window, favicons come from the extension's own `_favicon` endpoint and load, and
+ * `chrome_url_overrides` really serves newtab.html. That nothing is logged as an error and nothing remote is requested
+ * is checked after every browser test (helpers/afterEachTest.ts), here as everywhere.
  */
 import { CHROME_MAJOR, type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
@@ -23,14 +24,10 @@ test('runs on the Chrome that was asked for', async () => {
   expect(version).toMatch(/Chrome\/\d+\./);
 });
 
-/** The scheme+host of every request that is not for this extension's own files. */
-const foreign = (requests: string[], extensionId: string): string[] =>
-  requests.filter((u) => !u.startsWith(`chrome-extension://${extensionId}/`) && !u.startsWith('data:'));
-
-test('the list is the tabs and groups of the window, with no error, no foreign request, and loaded favicons', async () => {
+test("the list is the tabs and groups of the window, with the extension's own favicons loaded", async () => {
   const ids = await seedTabs(s, ['Alpha', 'Beta', 'Gamma', 'Delta']);
   const groupId = await seedGroup(s, [ids[1]!, ids[2]!], 'Pair', 'green');
-  const { page, log } = await s.openPage();
+  const { page } = await s.openPage();
   const windowId = await driverWindow(s);
   await waitUntil(
     page,
@@ -49,19 +46,23 @@ test('the list is the tabs and groups of the window, with no error, no foreign r
   }));
   expect(group).toEqual({ title: 'Pair', tabs: [ids[1], ids[2]] });
 
-  // Favicons: every line shows a decoded image (data: URL made by the extension from the `favicon` permission).
-  const broken = await page.$$eval(
-    '.favicon-container-image',
-    (imgs) =>
-      imgs.filter((i) => !(i as HTMLImageElement).complete || (i as HTMLImageElement).naturalWidth === 0).length,
+  // Favicons: every line shows a decoded image. The seeded `file:` tabs must show the extension's `_favicon` URL (the
+  // `favicon` permission, Favicons.faviconURL), not the fallback icon the page shows when it fails to build one.
+  const favicons = await page.$$eval('.favicon-container-image', (imgs) =>
+    imgs.map((i) => {
+      const img = i as HTMLImageElement;
+      return {
+        tabId: Number(img.closest<HTMLElement>('[data-tab-id]')?.dataset['tabId']),
+        src: img.src,
+        decoded: img.complete && img.naturalWidth > 0,
+      };
+    }),
   );
-  expect(broken).toBe(0);
-
-  expect(log.consoleErrors).toEqual([]);
-  expect(log.pageErrors).toEqual([]);
-  expect(log.failedRequests).toEqual([]);
-  // No request to http:, https: or another extension; the own `_favicon` endpoint is the extension itself.
-  expect(foreign(log.requests, s.extensionId)).toEqual([]);
+  expect(favicons.filter((f) => !f.decoded)).toEqual([]);
+  const own = `chrome-extension://${s.extensionId}/_favicon/?pageUrl=file`;
+  for (const id of ids) {
+    expect({ id, src: favicons.find((f) => f.tabId === id)?.src.slice(0, own.length) }).toEqual({ id, src: own });
+  }
 });
 
 test('chrome_url_overrides serves newtab.html for a new tab', async () => {
@@ -84,6 +85,8 @@ test.failing('a data: tab and an about:blank tab cause no console error', async 
     await chrome.tabs.create({ url: 'data:text/html,<title>D</title>', active: false });
     await chrome.tabs.create({ url: 'about:blank', active: false });
   });
+  // The error is named, so that the check after the test does not report it a second time; this test still fails on it.
+  s.expectConsoleError(/Invalid URL for favicon: (data:|about:blank)/);
   const { page, log } = await s.openPage();
   await waitUntil(page, () => document.querySelectorAll('.data-container').length >= 4);
   expect(log.consoleErrors).toEqual([]);

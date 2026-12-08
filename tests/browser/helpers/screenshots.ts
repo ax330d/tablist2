@@ -1,8 +1,10 @@
 /**
  * Screenshots: always taken (so a page that cannot be drawn fails everywhere), compared with the reference PNGs in
- * tests/browser/screenshots/ only when `TABLIST_COMPARE_SCREENSHOTS=1`, which CI sets. The references come from CI
- * (Linux): font rendering differs between systems, so a Mac never compares. The comparison runs in the browser (canvas
- * pixels), so no image library is needed. Does not decide what a page should look like.
+ * tests/browser/screenshots/ only when `TABLIST_COMPARE_SCREENSHOTS=1`, which CI sets; then a missing reference fails.
+ * The references come from CI (Linux): font rendering differs between systems, so a Mac never compares them (to try a
+ * change on a Mac, write Mac references into a scratch copy with `TABLIST_UPDATE_SCREENSHOTS=1`, never into the
+ * repository). The comparison runs in the browser (canvas pixels), so no image library is needed. Does not decide what
+ * a page should look like.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -12,32 +14,36 @@ import { waitUntil } from './wait';
 
 const ROOT = join(import.meta.dirname, '..');
 /** Approved reference images, committed. */
-export const REFERENCE_DIR = join(ROOT, 'screenshots');
+const REFERENCE_DIR = join(ROOT, 'screenshots');
 /** What this run drew, what the references looked like, and where they differ. Git-ignored; CI uploads it. */
-export const OUTPUT_DIR = join(ROOT, '__output__');
+const OUTPUT_DIR = join(ROOT, '__output__');
 
 /**
  * A pixel differs when any colour channel (0-255) differs by more than this. Absorbs anti-aliasing noise between two
- * runs of the same Chrome on the same system; a changed colour, size or position is far above it. Starting value
- * (coordinator, 2026-12-07); tune it from the first CI runs.
+ * runs of the same Chrome on the same system; a changed colour, size or position is far above it.
  */
-export const CHANNEL_TOLERANCE = 8;
+const CHANNEL_TOLERANCE = 8;
 /**
- * A screenshot fails when more than this share of its pixels differ (0.1 %). Starting value, as above.
+ * A screenshot fails when more than this many pixels differ.
+ *
+ * Measured, not guessed (2026-12-07). Noise between two runs of the same build on the same system: 0 differing pixels
+ * on every one of the nine pictures, in five comparison runs on a Mac (Chrome for Testing 158; references and
+ * comparisons both written there, in a scratch copy), and 0.000 % (fewer than 6 of 1,152,000 pixels) on Linux in CI
+ * (GitHub Actions run 47872791852, commit `f43b207`, all nine pictures). Smallest changes tried, on the Mac, in
+ * `newtab-light-square`: group header text `#f5f5f5` to `#fff` 405 pixels, group name hidden 1,006, group name red 1,034,
+ * tab line corner radius 5 px to 7 px 230. 50 sits far above the noise and far below those, and allows a few
+ * anti-aliased edge pixels to move. A share of the picture (the first value, 0.1 % = 1,152 pixels) let both group-name
+ * breaks through. Revisit with the numbers of a CI run after any change of Chrome for Testing or of the runner image.
  */
-export const MAX_DIFFERING_SHARE = 0.001;
+const MAX_DIFFERING_PIXELS = 50;
 
 /** What happened when a screenshot was compared. */
 export type Comparison =
-  | { kind: 'skipped' }
-  | { kind: 'no-reference' }
-  | { kind: 'updated' }
-  | { kind: 'same'; share: number }
-  | { kind: 'different'; share: number };
+  { kind: 'skipped' } | { kind: 'updated' } | { kind: 'same'; pixels: number } | { kind: 'different'; pixels: number };
 
 /** Result of comparing two images in the browser. */
 interface PixelDiff {
-  share: number;
+  pixels: number;
   sizeMismatch: boolean;
   diffPng: string;
 }
@@ -107,7 +113,7 @@ async function showFixedLineText(page: Page): Promise<void> {
 }
 
 /** Makes the page ready for a stable picture: no motion, no hover, no focus ring, fonts loaded, fixed line text. */
-export async function prepareForScreenshot(page: Page): Promise<void> {
+async function prepareForScreenshot(page: Page): Promise<void> {
   // https://pptr.dev/api/puppeteer.page.emulatemediafeatures
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   await showFixedLineText(page);
@@ -140,16 +146,19 @@ export async function checkScreenshot(s: Session, page: Page, name: string): Pro
   try {
     reference = await readFile(referenceFile);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'no-reference' };
-    throw err;
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    throw new Error(
+      `No reference image ${referenceFile} for the screenshot "${name}". Create it from a CI run (the Linux picture is ` +
+        `in the artifact "browser-test-output", folder actual/) or write it with TABLIST_UPDATE_SCREENSHOTS=1.`,
+    );
   }
   await writeBinary(join(OUTPUT_DIR, 'reference', `${name}.png`), reference);
   const diff = await compareInBrowser(s, actual, reference);
-  if (diff.share > MAX_DIFFERING_SHARE || diff.sizeMismatch) {
+  if (diff.pixels > MAX_DIFFERING_PIXELS || diff.sizeMismatch) {
     await writeBinary(join(OUTPUT_DIR, 'diff', `${name}.png`), Buffer.from(diff.diffPng, 'base64'));
-    return { kind: 'different', share: diff.share };
+    return { kind: 'different', pixels: diff.pixels };
   }
-  return { kind: 'same', share: diff.share };
+  return { kind: 'same', pixels: diff.pixels };
 }
 
 async function writeBinary(file: string, data: Buffer): Promise<void> {
@@ -158,65 +167,61 @@ async function writeBinary(file: string, data: Buffer): Promise<void> {
 }
 
 /**
- * Decodes both PNGs in an empty page and counts the differing pixels.
+ * Decodes both PNGs in the session's driver page (an extension page that no list shows; a page of its own would be a
+ * tab, and the new tab page under test would list it) and counts the differing pixels.
  * https://developer.mozilla.org/en-US/docs/Web/API/createImageBitmap
  * https://developer.mozilla.org/en-US/docs/Web/API/OffscreenCanvas/convertToBlob
  */
-async function compareInBrowser(s: Session, actual: Buffer, reference: Buffer): Promise<PixelDiff> {
-  const page = await s.browser.newPage();
-  try {
-    return await page.evaluate(
-      async (actualB64: string, referenceB64: string, tolerance: number) => {
-        const decode = async (b64: string): Promise<ImageData> => {
-          const blob = await (await fetch(`data:image/png;base64,${b64}`)).blob();
-          const bitmap = await createImageBitmap(blob);
-          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-          const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
-          ctx.drawImage(bitmap, 0, 0);
-          return ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-        };
-        const a = await decode(actualB64);
-        const b = await decode(referenceB64);
-        const width = Math.max(a.width, b.width);
-        const height = Math.max(a.height, b.height);
-        const sizeMismatch = a.width !== b.width || a.height !== b.height;
-        const out = new ImageData(width, height);
-        let differing = 0;
-        for (let y = 0; y < height; y++) {
-          for (let x = 0; x < width; x++) {
-            const o = (y * width + x) * 4;
-            const inA = x < a.width && y < a.height;
-            const inB = x < b.width && y < b.height;
-            const pa = inA ? (y * a.width + x) * 4 : -1;
-            const pb = inB ? (y * b.width + x) * 4 : -1;
-            let differs = !inA || !inB;
-            if (!differs) {
-              for (let c = 0; c < 4; c++) {
-                if (Math.abs((a.data[pa + c] as number) - (b.data[pb + c] as number)) > tolerance) differs = true;
-              }
+function compareInBrowser(s: Session, actual: Buffer, reference: Buffer): Promise<PixelDiff> {
+  return s.driver.evaluate(
+    async (actualB64: string, referenceB64: string, tolerance: number) => {
+      const decode = async (b64: string): Promise<ImageData> => {
+        const blob = await (await fetch(`data:image/png;base64,${b64}`)).blob();
+        const bitmap = await createImageBitmap(blob);
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
+        ctx.drawImage(bitmap, 0, 0);
+        return ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+      };
+      const a = await decode(actualB64);
+      const b = await decode(referenceB64);
+      const width = Math.max(a.width, b.width);
+      const height = Math.max(a.height, b.height);
+      const sizeMismatch = a.width !== b.width || a.height !== b.height;
+      const out = new ImageData(width, height);
+      let differing = 0;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const o = (y * width + x) * 4;
+          const inA = x < a.width && y < a.height;
+          const inB = x < b.width && y < b.height;
+          const pa = inA ? (y * a.width + x) * 4 : -1;
+          const pb = inB ? (y * b.width + x) * 4 : -1;
+          let differs = !inA || !inB;
+          if (!differs) {
+            for (let c = 0; c < 4; c++) {
+              if (Math.abs((a.data[pa + c] as number) - (b.data[pb + c] as number)) > tolerance) differs = true;
             }
-            if (differs) differing++;
-            const grey = inA
-              ? Math.round(((a.data[pa] as number) + (a.data[pa + 1] as number) + (a.data[pa + 2] as number)) / 3)
-              : 0;
-            out.data[o] = differs ? 255 : grey;
-            out.data[o + 1] = differs ? 0 : grey;
-            out.data[o + 2] = differs ? 0 : grey;
-            out.data[o + 3] = 255;
           }
+          if (differs) differing++;
+          const grey = inA
+            ? Math.round(((a.data[pa] as number) + (a.data[pa + 1] as number) + (a.data[pa + 2] as number)) / 3)
+            : 0;
+          out.data[o] = differs ? 255 : grey;
+          out.data[o + 1] = differs ? 0 : grey;
+          out.data[o + 2] = differs ? 0 : grey;
+          out.data[o + 3] = 255;
         }
-        const canvas = new OffscreenCanvas(width, height);
-        (canvas.getContext('2d') as OffscreenCanvasRenderingContext2D).putImageData(out, 0, 0);
-        const png = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
-        let binary = '';
-        for (let i = 0; i < png.length; i += 0x8000) binary += String.fromCharCode(...png.subarray(i, i + 0x8000));
-        return { share: differing / (width * height), sizeMismatch, diffPng: btoa(binary) };
-      },
-      actual.toString('base64'),
-      reference.toString('base64'),
-      CHANNEL_TOLERANCE,
-    );
-  } finally {
-    await page.close();
-  }
+      }
+      const canvas = new OffscreenCanvas(width, height);
+      (canvas.getContext('2d') as OffscreenCanvasRenderingContext2D).putImageData(out, 0, 0);
+      const png = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < png.length; i += 0x8000) binary += String.fromCharCode(...png.subarray(i, i + 0x8000));
+      return { pixels: differing, sizeMismatch, diffPng: btoa(binary) };
+    },
+    actual.toString('base64'),
+    reference.toString('base64'),
+    CHANNEL_TOLERANCE,
+  );
 }

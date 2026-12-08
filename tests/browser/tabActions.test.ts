@@ -5,12 +5,23 @@
 import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedTabs } from './helpers/seed';
-import { barrierByClosing, rowSelector, tabState, waitForTab } from './helpers/tabs';
+import {
+  barrierByClosing,
+  driverWindow,
+  expectOutcome,
+  recordLoads,
+  rowSelector,
+  tabState,
+  waitForTab,
+  windowTabIds,
+} from './helpers/tabs';
 import { waitUntil, waitForRendered } from './helpers/wait';
 
 let s: Session;
 let page: Page;
 let ids: number[];
+/** Every tab of the window before the test acts, the driver's and the page's own included. */
+let before: number[];
 
 beforeAll(async () => {
   s = await startSession();
@@ -24,18 +35,21 @@ beforeEach(async () => {
   ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'Canary']);
   ({ page } = await s.openPage());
   await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), ids[4]);
+  before = await windowTabIds(s, await driverWindow(s));
 });
 
-const [A, B, C] = [0, 1, 2] as const;
+// Tab D (index 3) is an untouched bystander.
+const [A, B, C, , CANARY] = [0, 1, 2, 3, 4] as const;
 
 describe('by key', () => {
   test('x closes the focused tab and no other', async () => {
     await page.focus(rowSelector(ids[B]!));
     await page.keyboard.press('x');
     await waitForTab(s, ids[B]!, 'gone');
-    expect(await tabState(s, ids[A]!)).not.toBeNull();
-    expect(await tabState(s, ids[C]!)).not.toBeNull();
     await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"]`), ids[B]);
+    // Ordered barrier: an extra close (the neighbour, the next line) has reached Chrome before the canary's close has.
+    await barrierByClosing(s, page, ids[CANARY]!);
+    await expectOutcome(s, ids, before, { gone: [ids[B]!, ids[CANARY]!] });
   });
 
   test('p pins and unpins, a mutes and unmutes, only the focused tab', async () => {
@@ -62,23 +76,19 @@ describe('by key', () => {
   });
 
   test('r reloads the focused tab', async () => {
-    await s.run(async (id) => {
-      const w = window as unknown as { loads: Record<number, number> };
-      w.loads = {};
-      chrome.tabs.onUpdated.addListener((tabId, info) => {
-        if (info.status === 'loading') w.loads[tabId] = (w.loads[tabId] ?? 0) + 1;
-      });
-      return id;
-    }, 0);
-    await page.focus(rowSelector(ids[B]!));
-    await page.keyboard.press('r');
-    await waitUntil(
-      s.driver,
-      (id) => ((window as unknown as { loads: Record<number, number> }).loads[id] ?? 0) >= 1,
-      ids[B]!,
-    );
-    const w = await s.driver.evaluate(() => (window as unknown as { loads: Record<number, number> }).loads);
-    expect(Object.keys(w)).toEqual([String(ids[B])]);
+    const loads = await recordLoads(s);
+    try {
+      await page.focus(rowSelector(ids[B]!));
+      await page.keyboard.press('r');
+      await waitUntil(
+        s.driver,
+        (id) => ((window as unknown as { loads: Record<number, number> }).loads[id] ?? 0) >= 1,
+        ids[B]!,
+      );
+      expect(Object.keys(await loads.counts())).toEqual([String(ids[B])]);
+    } finally {
+      await loads.stop();
+    }
   });
 });
 
@@ -108,8 +118,12 @@ describe('by button', () => {
     await waitForTab(s, ids[B]!, 'discarded');
     await clickButton(ids[C]!, 'close');
     await waitForTab(s, ids[C]!, 'gone');
-    expect((await tabState(s, ids[B]!))?.pinned).toBe(false);
-    expect((await tabState(s, ids[A]!))?.discarded).toBe(false);
+    // Ordered barrier, then every tab: each button acted on its own line and on nothing else (D and the canary included).
+    await barrierByClosing(s, page, ids[CANARY]!);
+    await expectOutcome(s, ids, before, {
+      gone: [ids[C]!, ids[CANARY]!],
+      changed: { [ids[A]!]: { pinned: true, muted: true }, [ids[B]!]: { discarded: true } },
+    });
   });
 
   test('Enter on a focused button runs that button and nothing else', async () => {
@@ -118,22 +132,28 @@ describe('by button', () => {
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Enter');
     await waitForTab(s, ids[A]!, 'pinned');
-    expect((await tabState(s, ids[A]!))?.muted).toBe(false);
+    await barrierByClosing(s, page, ids[CANARY]!);
+    await expectOutcome(s, ids, before, { gone: [ids[CANARY]!], changed: { [ids[A]!]: { pinned: true } } });
   });
 });
 
 describe('with a modifier held nothing happens', () => {
   // Cmd on macOS, Ctrl elsewhere; the page treats Ctrl, Meta and Alt alike (shortcuts.ts hasCommandModifier).
   test.each(['Control', 'Meta', 'Alt'] as const)('%s + x, p, a, m, r', async (modifier) => {
-    await page.focus(rowSelector(ids[A]!));
-    await page.keyboard.down(modifier);
-    for (const key of ['x', 'p', 'a', 'm', 'r']) await page.keyboard.press(key as 'x');
-    await page.keyboard.up(modifier);
-    // Ordered barrier: the canary closed by a later plain key means every earlier call has reached Chrome.
-    await barrierByClosing(s, page, ids[4]!);
-    const t = await tabState(s, ids[A]!);
-    expect(t).toMatchObject({ pinned: false, muted: false, discarded: false });
-    await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"].disintegrate`), ids[A]);
+    const loads = await recordLoads(s);
+    try {
+      await page.focus(rowSelector(ids[A]!));
+      await page.keyboard.down(modifier);
+      for (const key of ['x', 'p', 'a', 'm', 'r']) await page.keyboard.press(key as 'x');
+      await page.keyboard.up(modifier);
+      // Ordered barrier: the canary closed by a later plain key means every earlier call has reached Chrome.
+      await barrierByClosing(s, page, ids[CANARY]!);
+      await expectOutcome(s, ids, before, { gone: [ids[CANARY]!] });
+      expect(await loads.counts()).toEqual({}); // `r` did not reload any tab
+      await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"].disintegrate`), ids[A]);
+    } finally {
+      await loads.stop();
+    }
   });
 });
 
@@ -146,7 +166,7 @@ describe('a held key acts once', () => {
     await waitForTab(s, ids[A]!, 'pinned'); // the press has acted; the repeats come after it
     await page.keyboard.down('p'); // one repeat: toggling twice would unpin
     await page.keyboard.up('p');
-    await barrierByClosing(s, page, ids[4]!);
+    await barrierByClosing(s, page, ids[CANARY]!);
     expect((await tabState(s, ids[A]!))?.pinned).toBe(true);
   });
 
@@ -157,7 +177,7 @@ describe('a held key acts once', () => {
     await page.keyboard.down('x');
     await page.keyboard.up('x');
     await waitForTab(s, ids[A]!, 'gone');
-    await barrierByClosing(s, page, ids[4]!);
-    for (const other of [B, C]) expect(await tabState(s, ids[other]!)).not.toBeNull();
+    await barrierByClosing(s, page, ids[CANARY]!);
+    await expectOutcome(s, ids, before, { gone: [ids[A]!, ids[CANARY]!] });
   });
 });

@@ -57,10 +57,16 @@ class OptionsManager {
       logError(E_TYPE, 'Error loading options:', error);
     }
 
-    this.wireOnce();
-    this.populateForm();
-    this.checkUserTheme(this.options);
-    this.ready = true;
+    try {
+      this.wireOnce();
+      this.populateForm();
+      this.checkUserTheme(this.options);
+      this.ready = true;
+    } finally {
+      // The page is hidden and ignores the mouse until `preload` is removed (options.css). If the set-up above fails,
+      // a visible page with a logged error (the constructor logs it) is better than a page nobody can use.
+      document.body.classList.remove('preload');
+    }
   }
 
   /** A change made on any page, this one included (its own writes come back here as echoes). */

@@ -38,7 +38,7 @@ function installGate(path: string, mode: HoldMode): void {
   };
 }
 
-/** Installs the hold for the next call of `chrome.<namespace>.<method>`, or `chrome.storage.session.get` ("storage.session"). */
+/** Installs the hold for the next call of `chrome.<path>`, with `path` such as `'tabs.get'` or `'storage.session.get'`. */
 export async function holdNextCall(page: Page, path: string, mode: HoldMode): Promise<void> {
   await page.evaluate(installGate, path, mode);
 }

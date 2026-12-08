@@ -155,6 +155,10 @@ export async function startSession(): Promise<Session> {
       // Only leaves out `--disable-extensions`; the extension is added below, at runtime or with --load-extension.
       enableExtensions: true,
       userDataDir: profile,
+      // One Chrome DevTools call that never returns fails after 20 s, naming the call, instead of being cut off without
+      // a cause by Jest's 60 s test timeout (Puppeteer's default is 180 s). No call of these tests waits that long.
+      // https://pptr.dev/api/puppeteer.connectoptions (`protocolTimeout`)
+      protocolTimeout: 20_000,
       defaultViewport: { ...VIEWPORT },
       ...(executablePath ? { executablePath } : {}),
       // Puppeteer 26 already passes the flags that keep pages at full speed without a visible window and that stop

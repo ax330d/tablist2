@@ -105,4 +105,6 @@ Verified by the coordinator on a fresh copy: `npm run check` exit 0 (654), `npm 
 
 **Open after fix round 3:** (1) the coder saw one 60 s timeout in a dialog screenshot test once, in its first run of a fresh copy, and never again in about 20 runs; cause unknown. (2) The coder observed, without investigating, that dragging a tab with the mouse out of a group to near or below the last tab can make the drop placeholder flip between two places or stay in the group; the tests avoid those targets. To check in M4 Release 2.0.3 before the release. (3) B1 (favicon error for `about:blank` and `data:`), M4.
 
+**CI after fix round 3 (2026-12-08, run 48014242038, `89a7f3e`):** `npm run check` and 71 of 72 browser tests green; all nine screenshots 0 pixels different; the folded-group test in `wrongTab.test.ts` hit Jest's 60 s timeout, as in the first CI run (open item 1 is probably the same hang). 20 local runs of that file passed (12 plain, 8 with both stress modes). Puppeteer's per-call limit (`protocolTimeout`) is now 20 s instead of 180 s, so the next hang names the stuck call and the test line (coordinator, done directly; proven with a deliberately hanging `evaluate`: "ProtocolError: Runtime.callFunctionOn timed out" at the test line; full suite 72 of 72).
+
 **Proposed spec changes:** none. The manual steps that stay are in `docs/release-checklist.md` (local).

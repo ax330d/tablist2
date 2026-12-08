@@ -253,7 +253,7 @@ describe('the placeholder near the bottom of a group', () => {
       );
     } catch (err) {
       const diag = await page.evaluate((y) => {
-        const w = window as unknown as { __places: string[]; __drags: number };
+        const w = window as unknown as { __places: string[]; __drags: number; __probe?: string[] };
         const r = (sel: string) => {
           const e = document.querySelector(sel);
           if (!e) return null;
@@ -275,6 +275,7 @@ describe('the placeholder near the bottom of a group', () => {
           ]),
           scrollY: window.scrollY,
           dragging: !!document.querySelector('.dragging'),
+          probe: w.__probe,
         });
       }, y);
       throw new Error(`${(err as Error).message}\nDIAG ${diag}`);
@@ -310,6 +311,29 @@ describe('the placeholder near the bottom of a group', () => {
     const groupEdge = await edge(`[data-group-id="${group}"]`);
     const x = handle.x + handle.width / 2;
     await page.mouse.move(x, handle.y + handle.height / 2);
+    // Diagnostic (CI runs 48090180789, 48092129211: no drag started in this case on Linux only): what the browser
+    // sends from the press on, after the page's own handlers (window, bubble phase), and what is under the pointer.
+    await page.evaluate(
+      (x, y) => {
+        const w = window as unknown as { __probe: string[] };
+        const at = document.elementFromPoint(x, y);
+        w.__probe = [`under the pointer: ${at?.nodeName}.${at?.className}`];
+        let moves = 0;
+        const note = (e: Event) => {
+          if (e.type === 'mousemove' && moves++ >= 4) return;
+          const m = e as MouseEvent;
+          const t = e.target as Element;
+          w.__probe.push(
+            `${e.type} buttons=${m.buttons} y=${Math.round(m.clientY)} on ${t.nodeName}.${t.className}${e.defaultPrevented ? ' (cancelled)' : ''}`,
+          );
+        };
+        for (const type of ['mousedown', 'mousemove', 'dragstart', 'dragend', 'mouseup']) {
+          window.addEventListener(type, note);
+        }
+      },
+      x,
+      handle.y + handle.height / 2,
+    );
     await page.mouse.down();
     await page.mouse.move(x, handle.y + handle.height / 2 + 3, { steps: 3 });
     await recordPlaces();

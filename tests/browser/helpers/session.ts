@@ -56,10 +56,22 @@ function extensionIdFromPath(path: string): string {
 }
 
 /**
+ * A number from the environment, or `fallback` when it is not set. Anything else stops the run, so that a mistyped
+ * value cannot reach Chrome as `NaN` and fail every test with a protocol error.
+ */
+function envNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) throw new Error(`${name} must be a number, not "${raw}"`);
+  return value;
+}
+
+/**
  * `TABLIST_SLOW=6` slows the CPU of every page 6 times, to show the races a slower machine (a CI runner) has and a
  * fast one hides. https://chromedevtools.github.io/devtools-protocol/tot/Emulation/#method-setCPUThrottlingRate
  */
-const SLOW_RATE = Number(process.env['TABLIST_SLOW'] ?? 1);
+const SLOW_RATE = envNumber('TABLIST_SLOW', 1);
 
 async function slowDown(page: Page): Promise<void> {
   if (SLOW_RATE <= 1) return;
@@ -71,7 +83,7 @@ async function slowDown(page: Page): Promise<void> {
  * window that is slow to show a new tab does (it happened on a CI runner). Such a page gets no animation frames and
  * is not visible yet.
  */
-const SHOW_DELAY_MS = Number(process.env['TABLIST_SHOW_DELAY'] ?? 0);
+const SHOW_DELAY_MS = envNumber('TABLIST_SHOW_DELAY', 0);
 
 async function installExtension(browser: Browser): Promise<string> {
   if (LOAD_AT_LAUNCH) return extensionIdFromPath(await realpath(EXTENSION_PATH));

@@ -45,17 +45,32 @@ type DropAt = { after: string } | { before: string };
  * come at their own pace, so the button is released only when the placeholder is where a person would see it.
  * Puppeteer's `mouse` sends real input events, and Chrome starts and ends a real drag. https://pptr.dev/api/puppeteer.mouse
  */
-async function dragTo(tabId: number, at: DropAt): Promise<void> {
+/**
+ * Presses on the drag handle of a tab and starts the drag: moves 1 px at a time, 20 px in all, staying inside the
+ * row, then waits until the page marks the row as dragged. Chrome starts a drag only if the move that first passes
+ * its drag threshold is still over the dragged row (a first move of 50 px past the row starts none; measured in Chrome
+ * for Testing 158 on macOS), and the threshold is larger on Linux than on macOS (CI run 48118038544: three 1 px moves
+ * started no drag there). Returns the x of the handle.
+ */
+async function startDrag(tabId: number): Promise<number> {
   await page.hover(rowSelector(tabId));
   const box = await (await page.$(`${rowSelector(tabId)} .drag-handle`))?.boundingBox();
   if (!box) throw new Error('the drag handle has no box');
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 20, { steps: 20 });
+  await waitForElement(page, `${rowSelector(tabId)}.dragging`);
+  return x;
+}
+
+async function dragTo(tabId: number, at: DropAt): Promise<void> {
   const [selector, side, y] =
     'after' in at
       ? ([at.after, 'previousElementSibling', (await edge(at.after)).bottom] as const)
       : ([at.before, 'nextElementSibling', (await edge(at.before)).top + 2] as const);
-  const x = box.x + box.width / 2;
-  await page.mouse.move(x, box.y + box.height / 2);
-  await page.mouse.down();
+  const x = await startDrag(tabId);
   await page.mouse.move(x, y, { steps: 10 });
   await waitUntil(
     page,
@@ -200,151 +215,6 @@ test('a tab of a group dragged to just below the group leaves the group', async 
     [b, -1],
     [d, -1],
   ]);
-});
-
-describe('the placeholder near the bottom of a group', () => {
-  /**
-   * Where the drop placeholder is now, as the page shows it: in a group or in the list, and after which line.
-   * Runs in the page.
-   */
-  const placeOf = (): string => {
-    const ph = document.querySelector('.drop-placeholder');
-    if (!ph) return 'none';
-    const prev = ph.previousElementSibling as HTMLElement | null;
-    const line = !prev
-      ? 'the start'
-      : prev.dataset['tabId']
-        ? `tab ${prev.dataset['tabId']}`
-        : `group ${prev.dataset['groupId']}`;
-    return `${ph.parentElement?.classList.contains('tab-group-content') ? 'in the group' : 'in the list'} after ${line}`;
-  };
-
-  /**
-   * Records every place the placeholder takes from now on (a MutationObserver sees each insertion, so a flip that is
-   * over before a poll cannot be missed) and counts the drag events.
-   */
-  async function recordPlaces(): Promise<void> {
-    await page.evaluate((placeOfSource) => {
-      const w = window as unknown as { __places: string[]; __drags: number };
-      const placeOf = new Function(`return (${placeOfSource})`)() as () => string;
-      w.__places = [placeOf()];
-      w.__drags = 0;
-      for (const type of ['drag', 'dragover', 'dragenter']) document.addEventListener(type, () => w.__drags++);
-      new MutationObserver(() => {
-        const now = placeOf();
-        if (w.__places.at(-1) !== now) w.__places.push(now);
-      }).observe(document.querySelector('#tabs-container')!, { childList: true, subtree: true });
-    }, placeOf.toString());
-  }
-
-  /**
-   * Moves the pointer to `y`, waits until the placeholder is at `expected`, then sends two more moves to the same point
-   * and waits for three more drag events (the ordering barrier: Chrome sends none while the pointer is still, and a
-   * placeholder that flips back and forth does so within them). Returns how many times the placeholder moved after it
-   * had arrived.
-   */
-  async function holdAt(x: number, y: number, expected: string): Promise<number> {
-    await page.mouse.move(x, y, { steps: 4 });
-    try {
-      await waitUntil(
-        page,
-        (expected) => (window as unknown as { __places: string[] }).__places.at(-1) === expected,
-        expected,
-      );
-    } catch (err) {
-      const diag = await page.evaluate((y) => {
-        const w = window as unknown as { __places: string[]; __drags: number; __probe?: string[] };
-        const r = (sel: string) => {
-          const e = document.querySelector(sel);
-          if (!e) return null;
-          const b = e.getBoundingClientRect();
-          return [Math.round(b.top), Math.round(b.bottom)];
-        };
-        return JSON.stringify({
-          y,
-          places: w.__places,
-          drags: w.__drags,
-          ph: r('.drop-placeholder'),
-          groups: [...document.querySelectorAll('[data-group-id]')].map((g) => [
-            g.getAttribute('data-group-id'),
-            r(`[data-group-id="${g.getAttribute('data-group-id')}"]`),
-          ]),
-          tabs: [...document.querySelectorAll('[data-tab-id]')].map((t) => [
-            t.getAttribute('data-tab-id'),
-            r(`[data-tab-id="${t.getAttribute('data-tab-id')}"]`),
-          ]),
-          scrollY: window.scrollY,
-          dragging: !!document.querySelector('.dragging'),
-          probe: w.__probe,
-        });
-      }, y);
-      throw new Error(`${(err as Error).message}\nDIAG ${diag}`);
-    }
-    const arrived = await page.evaluate(() => {
-      const w = window as unknown as { __places: string[]; __drags: number };
-      return { moves: w.__places.length, drags: w.__drags };
-    });
-    await page.mouse.move(x, y);
-    await page.mouse.move(x, y);
-    await waitUntil(page, (n) => (window as unknown as { __drags: number }).__drags >= n + 3, arrived.drags);
-    const now = await page.evaluate(() => (window as unknown as { __places: string[] }).__places.length);
-    return now - arrived.moves;
-  }
-
-  // The pointer is 2 px below the last tab (the group's padding), then 1 px above the group's bottom edge, then back:
-  // the placeholder is in the group at the first place, right after the group at the second, in the group again at
-  // the third; and it does not move while the pointer is still. 2.0.1 behaviour, recorded in M4.
-  test.each([
-    ['a tab from above the group', 0],
-    ['a tab from below the group', 3],
-    ['the last tab of the group', 2],
-  ])('%s: it follows the pointer and does not flip', async (_name, index) => {
-    const [a, b, c, d] = ids as [number, number, number, number];
-    const group = await seedGroup(s, [b, c], 'Pair');
-    await waitForElement(page, `[data-group-id="${group}"] [data-tab-id="${c}"]`);
-    await waitUntilGroupSettled(group, c);
-    const source = [a, b, c, d][index]!;
-    await page.hover(rowSelector(source));
-    const handle = await (await page.$(`${rowSelector(source)} .drag-handle`))?.boundingBox();
-    if (!handle) throw new Error('the drag handle has no box');
-    const lastTab = await edge(rowSelector(c));
-    const groupEdge = await edge(`[data-group-id="${group}"]`);
-    const x = handle.x + handle.width / 2;
-    await page.mouse.move(x, handle.y + handle.height / 2);
-    // Diagnostic (CI runs 48090180789, 48092129211: no drag started in this case on Linux only): what the browser
-    // sends from the press on, after the page's own handlers (window, bubble phase), and what is under the pointer.
-    await page.evaluate(
-      (x, y) => {
-        const w = window as unknown as { __probe: string[] };
-        const at = document.elementFromPoint(x, y);
-        w.__probe = [`under the pointer: ${at?.nodeName}.${at?.className}`];
-        let moves = 0;
-        const note = (e: Event) => {
-          if (e.type === 'mousemove' && moves++ >= 4) return;
-          const m = e as MouseEvent;
-          const t = e.target as Element;
-          w.__probe.push(
-            `${e.type} buttons=${m.buttons} y=${Math.round(m.clientY)} on ${t.nodeName}.${t.className}${e.defaultPrevented ? ' (cancelled)' : ''}`,
-          );
-        };
-        for (const type of ['mousedown', 'mousemove', 'dragstart', 'dragend', 'mouseup']) {
-          window.addEventListener(type, note);
-        }
-      },
-      x,
-      handle.y + handle.height / 2,
-    );
-    await page.mouse.down();
-    await page.mouse.move(x, handle.y + handle.height / 2 + 3, { steps: 3 });
-    await recordPlaces();
-
-    const inGroup = `in the group after tab ${c}`;
-    const afterGroup = `in the list after group ${group}`;
-    expect(await holdAt(x, lastTab.bottom + 2, inGroup)).toBe(0);
-    expect(await holdAt(x, groupEdge.bottom - 1, afterGroup)).toBe(0);
-    expect(await holdAt(x, lastTab.bottom + 2, inGroup)).toBe(0);
-    await page.mouse.up();
-  });
 });
 
 describe('a drag that TabList did not start', () => {

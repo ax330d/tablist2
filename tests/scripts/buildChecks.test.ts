@@ -119,6 +119,11 @@ describe('check-dist', () => {
       /content_security_policy is/,
     ],
     ['a removed permission', { permissions: ['tabs', 'tabGroups', 'storage'] }, /permissions is/],
+    [
+      'an unlisted top-level key',
+      { chrome_settings_overrides: { homepage: 'https://example.com/' } },
+      /top-level key "chrome_settings_overrides"/,
+    ],
   ])('fails when the manifest has %s that is not approved', (_name, extra, message) => {
     withManifest(extra);
     const result = checkDist();

@@ -34,14 +34,15 @@
  *    the licence link) and every local `url(...)` in a built stylesheet (fonts, images) names a file that is in the
  *    build. A page whose stylesheet or font is missing still loads, with no error from any other check.
  *    Not read: URLs built by JavaScript at run time (check 2 reads the literals), `@import` (Parcel inlines them).
- * 8. Approved manifest: the permissions, host and optional permissions, web-accessible resources, incognito mode,
- *    content-script and CSP fields equal `scripts/approved-manifest.mjs` (docs/design.md §4). A widening must change
- *    that file, which is the owner's approval.
+ * 8. Approved manifest: the built manifest has no top-level key that is not listed in `scripts/approved-manifest.mjs`,
+ *    and its permissions, host and optional permissions, web-accessible resources, incognito mode, content-script
+ *    and CSP fields equal the values there (docs/design.md §4). A widening must change that file, which is the
+ *    owner's approval.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { APPROVED_MANIFEST } from './approved-manifest.mjs';
+import { APPROVED_MANIFEST, APPROVED_MANIFEST_KEYS } from './approved-manifest.mjs';
 
 const dist = process.argv[2] ?? 'check-build/dist';
 const srcDir = process.argv[3] ?? 'src';
@@ -98,6 +99,14 @@ for (const file of [newTabPage, optionsPage, ...Object.values(manifest.icons ?? 
 }
 
 // 8. Approved manifest (placed with the manifest checks)
+for (const key of Object.keys(manifest)) {
+  if (!APPROVED_MANIFEST_KEYS.includes(key)) {
+    errors.push(
+      `manifest.json has the top-level key "${key}", which is not approved (scripts/approved-manifest.mjs, ` +
+        `docs/design.md §4)`,
+    );
+  }
+}
 for (const [field, approved] of Object.entries(APPROVED_MANIFEST)) {
   if (!isDeepStrictEqual(manifest[field], approved)) {
     errors.push(
@@ -271,5 +280,5 @@ for (const message of errors) console.error(message);
 if (errors.length > 0) process.exit(1);
 console.log(
   `Build in ${dist} matches the source: page names, manifest files, file paths in code, ` +
-    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped once and linked inside the About dialog of both pages, native slider thumb kept, ${checkedReferences} local references in pages and stylesheets (all found), approved manifest fields equal.`,
+    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped once and linked inside the About dialog of both pages, native slider thumb kept, ${checkedReferences} local references in pages and stylesheets (all found), approved manifest keys and fields equal.`,
 );

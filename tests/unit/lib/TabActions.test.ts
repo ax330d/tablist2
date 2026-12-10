@@ -244,4 +244,34 @@ describe('an action does not reach a tab that left the window while it was being
     await page.settle();
     expect(page.fake.tabs.remove).toHaveBeenCalledWith(1);
   });
+
+  // docs/design.md §5: the window is read first, then the tab. When Chrome moves the tab while the window read is
+  // pending, the tab read that follows shows the new window even though the page has not handled `onDetached` (its
+  // line is still shown). With the opposite order the stale window answer would pass the check.
+  it.each(['pin', 'mute', 'discard', 'reload'] as const)(
+    '%s: the tab moves while the window read is pending and its line is still shown',
+    async (name) => {
+      const page = await setup();
+      const getCurrent = page.fake.windows.getCurrent as jest.Mock;
+      const real = getCurrent.getMockImplementation()!;
+      const gate = deferred<void>();
+      let held = false;
+      getCurrent.mockImplementation(async (...args: unknown[]) => {
+        const answer = await real(...args);
+        if (!held) {
+          held = true;
+          await gate.promise;
+        }
+        return answer;
+      });
+      const call =
+        name === 'discard' ? page.fake.tabs.discard : name === 'reload' ? page.fake.tabs.reload : page.fake.tabs.update;
+      page.line.querySelector(`.options-container-${name}`)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flushPromises();
+      page.fake.state.tabs.get(1)!.windowId = 9;
+      gate.resolve();
+      await page.settle();
+      expect(call).not.toHaveBeenCalled();
+    },
+  );
 });

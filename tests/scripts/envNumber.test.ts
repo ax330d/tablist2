@@ -1,3 +1,8 @@
+/**
+ * `envNumber`, which reads `TABLIST_SLOW` and `TABLIST_SHOW_DELAY` for the browser test run: accepted values, defaults,
+ * and the values that stop the run (not a number, below the minimum, the zsh one-word mistake).
+ * Does not start Chrome or read the real process environment (each case passes its own environment).
+ */
 import { envNumber } from '../browser/helpers/env';
 
 const read = (value: string | undefined, min = 1, fallback = 1) =>

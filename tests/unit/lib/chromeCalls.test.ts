@@ -54,6 +54,23 @@ describe('WindowMover', () => {
     expect(fake.tabs.move).toHaveBeenCalledWith([2], { windowId: 7, index: -1 });
   });
 
+  it('does not move a group that left the list while the first group was being moved (re-check N5c)', async () => {
+    const { fake, selection, prompts } = setup();
+    selection.selectedGroupIds = new Set(['5', '6']);
+    selection.selectedTabIds = new Set();
+    let firstMoved = false;
+    (fake.tabGroups.move as jest.Mock).mockImplementation(() => {
+      firstMoved = true;
+      return Promise.resolve({});
+    });
+    const mover = new WindowMover(selection as never, prompts as never, () => {
+      if (firstMoved) selection.selectedGroupIds.delete('6'); // group 6 left while group 5 moved
+    });
+    await mover.moveToOtherWindow();
+    expect(fake.tabGroups.move).toHaveBeenCalledTimes(1);
+    expect(fake.tabGroups.move).toHaveBeenCalledWith(5, { windowId: 7, index: -1 });
+  });
+
   it('moves the groups and then the tabs to a new window', async () => {
     const { fake, mover } = setup();
     await mover.moveToNewWindow();

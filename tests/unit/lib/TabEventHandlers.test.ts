@@ -232,4 +232,53 @@ describe('the read after a created line (finding 8)', () => {
     expect(lines(page.container, 2)).toHaveLength(0);
     expect(page.debounceRender).not.toHaveBeenCalled();
   });
+
+  it('places the line in its group when the group change came during the build and another update came during the read (re-check N1)', async () => {
+    const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }, { id: 3, groupId: 5 }, { id: 4, groupId: 5 }] });
+    page.fake.addGroup({ id: 5, title: 'Reading' });
+    await renderList(page);
+    await flushPromises();
+
+    const build = deferred<void>();
+    const original = page.tabManager.createTabLine.bind(page.tabManager);
+    jest.spyOn(page.tabManager, 'createTabLine').mockImplementation(async (tab) => {
+      if (tab.id === 6) await build.promise;
+      return original(tab);
+    });
+    const created = page.fake.addTab({ id: 6, index: 4, title: 'New' });
+    const done = page.fake.emit.tabCreated.emit({ ...created });
+    await flushPromises();
+
+    // The tab joins group 5 while its line is built: that event finds no line.
+    const grouped = { ...page.fake.state.tabs.get(6)!, groupId: 5 };
+    page.fake.state.tabs.set(6, grouped);
+    await Promise.all(page.fake.emit.tabUpdated.emit(6, { groupId: 5 }, { ...grouped }));
+    await flushPromises();
+
+    const get = page.fake.tabs.get as jest.Mock;
+    const real = get.getMockImplementation()!;
+    const gate = deferred<void>();
+    get.mockImplementationOnce(async (id: number) => {
+      const answer = await real(id);
+      await gate.promise;
+      return answer;
+    });
+    build.resolve();
+    await flushPromises();
+    expect(lines(page.container, 6)).toHaveLength(1);
+
+    // A title update (a loading page sends many) arrives while the follow-up read is held.
+    const titled = { ...grouped, title: 'Loaded' };
+    page.fake.state.tabs.set(6, titled);
+    await Promise.all(page.fake.emit.tabUpdated.emit(6, { title: 'Loaded' }, { ...titled }));
+    await flushPromises();
+    gate.resolve();
+    await Promise.all(done);
+    await flushPromises();
+
+    const line = page.container.querySelector<HTMLElement>('[data-tab-id="6"]')!;
+    expect(titleOf(page.container, 6)).toBe('Loaded');
+    expect(line.closest('.tab-group-container')?.getAttribute('data-group-id')).toBe('5');
+    expect(page.debounceRender).not.toHaveBeenCalled();
+  });
 });

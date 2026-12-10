@@ -17,16 +17,30 @@ interface PendingCreate {
   cancelled: boolean;
 }
 
+/** The state of a created line's follow-up read; see `TabEventHandlers.syncing`. */
+interface SyncingTab {
+  updated: boolean;
+  latest: chrome.tabs.Tab | undefined;
+}
+
+/** The id of the group whose container holds the line, or -1 for a top-level line. */
+function lineGroupId(line: HTMLElement): number {
+  const id = line.closest<HTMLElement>('.tab-group-container')?.dataset['groupId'];
+  return id === undefined ? -1 : parseInt(id, 10);
+}
+
 /** Reacts to `chrome.tabs` events by updating the tab list. */
 export class TabEventHandlers {
   /** Tabs whose line is being built: a second `onCreated` for the same tab is ignored, and a removal cancels it. */
   private creating = new Map<number, PendingCreate>();
   /**
    * Tabs whose created line is being brought up to date by a second read (`syncCreatedLine`); `updated` is set when
-   * an `onUpdated` for the tab arrives meanwhile. That event is newer than the read that is under way, so the read
-   * must not overwrite what the event put on the line.
+   * an `onUpdated` for the tab arrives meanwhile, and `latest` is the newest tab of such an event. That event is
+   * newer than the read that is under way, so the read must not overwrite what the event put on the line; but the
+   * event may have found no line of the tab's group to move (the group change came during the build), so the line
+   * is still placed by `latest`.
    */
-  private syncing = new Map<number, { updated: boolean }>();
+  private syncing = new Map<number, SyncingTab>();
 
   /**
    * @param {HTMLElement} tabContainer - Holds reference to the tab container element.
@@ -60,7 +74,10 @@ export class TabEventHandlers {
     // Synchronous, before the first await: a render that commits while this event waits must see it (A2).
     if (typeof changeInfo.groupId === 'number') this.tabManager.noteStructureChange(tab.windowId);
     const syncing = this.syncing.get(tabId);
-    if (syncing) syncing.updated = true;
+    if (syncing) {
+      syncing.updated = true;
+      syncing.latest = tab;
+    }
     const win = await chrome.windows.getCurrent();
     if (tab.windowId !== win.id) return;
 
@@ -151,7 +168,10 @@ export class TabEventHandlers {
    * was being built found no line. Two reads (the tab and the window) are made; the answer is used only if
    *  - both succeeded: a read that failed does not show that the tab is gone, so the line stays and one debounced
    *    render decides from a full list (`debounceRenderTabs`);
-   *  - no `onUpdated` for the tab arrived meanwhile: such an event is newer and has put its change on the line already.
+   *  - no `onUpdated` for the tab arrived meanwhile: such an event is newer and has put its change on the line already,
+   *    so only the content update is skipped. The line is still placed by the group of the newest tab seen (the event's
+   *    or this read's) when that differs from the group the line is in now: a group change that came during the
+   *    build found no line, and a later event (title, load, mute) does not carry it.
    * A row is removed only when BOTH reads succeeded and show the tab in another window (confirmed foreign).
    * Remaining interval: a change of the tab that happens after Chrome answered and whose event reaches the page
    * later is applied by that event, not by this read.
@@ -160,7 +180,7 @@ export class TabEventHandlers {
     const tabId = created.id as number;
     const tabLine = this.tabContainer.querySelector<HTMLElement>(`[data-tab-id="${tabId}"]`);
     if (!tabLine) return;
-    const sync = { updated: false };
+    const sync: SyncingTab = { updated: false, latest: undefined };
     this.syncing.set(tabId, sync);
     try {
       let fresh: chrome.tabs.Tab;
@@ -180,10 +200,11 @@ export class TabEventHandlers {
         this.tabManager.removeTabLine(tabId);
         return;
       }
-      if (!tabLine.isConnected || sync.updated) return;
-      await this.tabManager.updateTabContent(tabLine, fresh);
-      if (fresh.groupId !== created.groupId && tabLine.isConnected && !sync.updated)
-        this.placement.place(tabLine, fresh);
+      if (!tabLine.isConnected) return;
+      if (!sync.updated) await this.tabManager.updateTabContent(tabLine, fresh);
+      if (!tabLine.isConnected) return;
+      const newest = sync.latest ?? fresh;
+      if ((newest.groupId ?? -1) !== lineGroupId(tabLine)) this.placement.place(tabLine, newest);
     } finally {
       if (this.syncing.get(tabId) === sync) this.syncing.delete(tabId);
     }

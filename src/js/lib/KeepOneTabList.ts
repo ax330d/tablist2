@@ -35,8 +35,9 @@ async function readTab(tabId: number): Promise<chrome.tabs.Tab | null> {
 
 /**
  * Closes the candidates that are still extra new tab pages. A candidate that cannot be read, has another address or a
- * pending one, is active, moved to another window, or whose keeper has itself gone, is left open; so is every
- * candidate once the setting is off.
+ * pending one, is active, is not in the page's window, or whose keeper has itself gone or left the page's window,
+ * is left open; so is every candidate once the setting is off. "The page's window" is the window of the snapshot's
+ * keeper: the render queries by window, so the snapshot holds only tabs of the page's window.
  * @param candidates - New tab pages of the snapshot to close (not active in it).
  * @param keeper - The new tab page to keep, as the snapshot had it.
  * @param isEnabled - Reads the setting now, not when the render started.
@@ -50,10 +51,10 @@ export async function closeExtraTabListTabs(
   if (keeper.id === undefined || ids.length === 0) return;
   const [keeperNow, ...now] = await Promise.all([keeper.id, ...ids].map(readTab));
   // Synchronous from here to the last `remove` call: nothing else of this page runs in between.
-  if (!isEnabled() || !keeperNow || !isPlainNewTab(keeperNow)) return;
+  if (!isEnabled() || !keeperNow || !isPlainNewTab(keeperNow) || keeperNow.windowId !== keeper.windowId) return;
   now.forEach((tab, i) => {
     const id = ids[i] as number;
-    if (!tab || !isPlainNewTab(tab) || tab.active || tab.windowId !== keeperNow.windowId) return;
+    if (!tab || !isPlainNewTab(tab) || tab.active || tab.windowId !== keeper.windowId) return;
     chrome.tabs.remove(id).catch((err) => logError(E_TYPE, `Failed to close the extra TabList tab ${id}`, err));
   });
 }

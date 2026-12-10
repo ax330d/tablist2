@@ -213,3 +213,48 @@ test('finding 8: a mute shown by an update is not undone by the read that follow
     await page.$eval(`${rowSelector(target!)} .text-container-mute`, (e) => (e as HTMLElement).style.display),
   ).toBe('initial');
 });
+
+test('finding 8 (re-check N1): a tab grouped while its line is built, then updated during the follow-up read, ends in its group', async () => {
+  const [a] = await seedTabs(s, ['A']);
+  const group = await seedGroup(s, [a!], 'G');
+  const { page } = await s.openPage();
+  await waitForElement(page, `[data-group-id="${group}"] ${rowSelector(a!)}`);
+  const index = await s.run(async (id) => (await chrome.tabs.get(id)).index, a!);
+
+  // Two holds, each in its own gate: the follow-up `tabs.get` (after Chrome answered) is installed first and kept
+  // aside, then the build's `tabs.query` (before Chrome is asked) takes the `__gate` slot that `releaseHold` opens.
+  await holdNextCall(page, 'tabs.get', 'after');
+  await page.evaluate(() => {
+    (window as any).__getGate = (window as any).__gate;
+    (window as any).__groupSeen = false;
+    chrome.tabs.onUpdated.addListener((_id, info) => {
+      if (typeof info.groupId === 'number') (window as any).__groupSeen = true;
+    });
+  });
+  await holdNextCall(page, 'tabs.query', 'before');
+
+  const created = await s.run(
+    async (index) => (await chrome.tabs.create({ url: 'about:blank', index, active: false })).id!,
+    index + 1,
+  );
+  await waitHeld(page);
+  await s.run(async (id, groupId) => void (await chrome.tabs.group({ tabIds: [id], groupId })), created, group);
+  await waitUntil(page, () => (window as any).__groupSeen === true);
+  // The page's own `onUpdated` handler was called before this listener; its window lookup is answered before ours.
+  await page.evaluate(() => chrome.windows.getCurrent().then(() => undefined));
+  await releaseHold(page);
+  await waitUntil(page, () => (window as any).__getGate.reached === true);
+  await waitForElement(page, rowSelector(created));
+  await s.run(async (id) => void (await chrome.tabs.update(id, { muted: true })), created);
+  await waitUntil(
+    page,
+    (id) =>
+      document.querySelector<HTMLElement>(`[data-tab-id="${id}"] .text-container-mute`)?.style.display === 'initial',
+    created,
+  );
+  await page.evaluate(() => (window as any).__getGate.release());
+  await barrier(page);
+  expect(
+    await page.$eval(rowSelector(created), (row) => row.closest('.tab-group-container')?.getAttribute('data-group-id')),
+  ).toBe(String(group));
+});

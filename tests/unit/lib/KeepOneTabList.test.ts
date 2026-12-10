@@ -78,6 +78,14 @@ describe('keep one TabList revalidates at removal time', () => {
     expect(closed(page)).toEqual([2]);
   });
 
+  it('leaves a candidate and the kept tab that both moved to another window (re-check N3)', async () => {
+    const page = await renderFromStaleSnapshot((p) => {
+      p.fake.state.tabs.get(1)!.windowId = 9;
+      p.fake.state.tabs.get(3)!.windowId = 9;
+    });
+    expect(closed(page)).toEqual([]);
+  });
+
   it('closes nothing when the tab to keep has navigated away', async () => {
     const page = await renderFromStaleSnapshot((p) => {
       p.fake.state.tabs.get(3)!.url = OPTIONS_PAGE;

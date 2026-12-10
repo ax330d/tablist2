@@ -138,3 +138,23 @@ describe('a selected tab that left the window while a dialog was open is left al
     },
   );
 });
+
+/** The same, when the tab leaves during the second dialog (the group's name, or the choice of an existing group). */
+describe('a selected tab that left the window during the second dialog is left alone (re-check N4)', () => {
+  it.each([
+    ['create', 'showNameDialog', 'Name', { tabIds: [9] }],
+    ['move', 'showGroupNameDialog', '12', { tabIds: [9], groupId: 12 }],
+  ] as const)('%s: only the tab that stayed is grouped', async (choice, second, answer, expected) => {
+    const { manager, internals, group } = setup();
+    const container = (manager as unknown as { tabContainer: HTMLElement }).tabContainer;
+    chrome.tabGroups = { update: jest.fn().mockResolvedValue(undefined) } as never;
+    internals.selectionState.selectedTabIds = new Set(['4', '9']);
+    jest.spyOn(internals.prompts, 'showActionDialog').mockResolvedValue(choice);
+    jest.spyOn(internals.prompts, second).mockImplementation(() => {
+      container.querySelector('[data-tab-id="4"]')!.remove(); // what `onDetached` does to the line
+      return Promise.resolve(answer as never);
+    });
+    await internals.endSelection();
+    expect(group).toHaveBeenCalledWith(expected);
+  });
+});

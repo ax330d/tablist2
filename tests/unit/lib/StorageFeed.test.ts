@@ -1,3 +1,9 @@
+/**
+ * `StorageFeed`, the one `chrome.storage.onChanged` listener of the new tab page: applying sync changes to the
+ * options, ignoring the wrong storage area, unknown keys and wrong types, keeping a change that arrives before the
+ * first read, and telling subscribers (docs/design.md §3.1 and §3.3).
+ * Does not test what a subscriber does with a change (see the tests of each manager) and does not write storage.
+ */
 import { DEFAULT_OPTIONS } from '../../../src/js/lib/constants';
 import { parseOptions } from '../../../src/js/lib/settings';
 import { StorageFeed } from '../../../src/js/lib/StorageFeed';

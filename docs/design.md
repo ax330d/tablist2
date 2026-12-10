@@ -52,16 +52,19 @@ Synced across the user's Chrome profiles; written by the options page and the th
 
 A copy of `theme_switch`, read synchronously by `theme-preload.ts` so the page paints in the right theme before `chrome.storage` answers. Same values as 3.1.
 
+With `theme_switch` set to `'follow_os'`, an open new tab or options page follows a change of the system's colour scheme (Arthur, 2026-12-10, M4 release review fixes).
+
 ### 3.3 Group fold state: `chrome.storage.session['groupStates']`
 
 Map from tab group id to `true`/`false` (collapsed in the TabList view). Lost when the browser closes, by design. Not a compatibility contract, but its shape must stay readable by all open TabList pages of one version.
 
 Every write (a fold, or removing a closed group's entry) reads the stored map, changes one entry and writes it back, under the exclusive Web Lock `tablist-group-states` that all TabList pages share, so two pages cannot overwrite each other's folds (Arthur, 2026-12-06, M3 R6).
 
-With `theme_switch` set to `'follow_os'`, an open new tab or options page follows a change of the system's colour scheme. A new tab page listens for changes to settings (3.1) and to this map before it first reads them, so a change made in another TabList page while it starts is applied, and the older read never replaces it; that includes a fold made meanwhile (Arthur, 2026-12-10, M4 release review fixes).
+A new tab page listens for changes to settings (3.1) and to this map before it first reads them, so a change made in another TabList page while it starts is applied, and the older read never replaces it; that includes a fold made meanwhile (Arthur, 2026-12-10, M4 release review fixes).
 
 ## 4. Permissions and manifest
 
+- **Top-level keys:** `manifest_version`, `name`, `version`, `description`, `minimum_chrome_version`, `chrome_url_overrides`, `icons`, `options_page`, `permissions`, `incognito`. Any other key needs the owner's approval; `check:dist` fails on a key not listed in `scripts/approved-manifest.mjs` (Arthur, 2026-12-10, M4 release review fixes).
 - `permissions`: `tabs`, `tabGroups`, `storage`, `favicon`. **Rule:** adding a permission needs the owner's approval: Chrome disables an updated extension until the user accepts new permission warnings.
 - `incognito: "split"`: incognito windows get their own instance and see only incognito tabs.
 - `chrome_url_overrides.newtab`: `newtab.html`; `options_page`: `options.html`.
@@ -90,7 +93,7 @@ As documented in `README.md` and the in-app shortcuts page (`src/html/newtab-a11
 
 The pin and mute buttons are named for what they do now: "Pin tab" or "Unpin tab", "Mute tab" or "Unmute tab" (name and tooltip). Close, discard, reload, pin and mute (key or button) act only after Chrome confirms the tab still exists in this page's window; otherwise nothing happens to the tab. A line whose tab is in another window is removed. A line whose tab Chrome cannot read is removed and one list refresh is requested, so a tab that still exists comes back; if Chrome cannot say which window the page is in, the line stays and the error is logged. Lines inside a folded group cannot be focused or clicked (Arthur, 2026-12-06, M3 R6).
 
-The check runs right before the Chrome call: the page's window is read first, then the tab, and the call follows at once if the tab is still in this window and its line is still in the list. A selection's action (new group, existing group, another window, new window) checks its tabs again after its last dialog and acts only on those still in this window; if none is left, it does nothing (no empty window is created). A mouse drag ends when the line it started from leaves the list, and a drag the page did not start (selected text, a file, a favicon) is ignored. Keep one TabList closes another new tab only if, read again just before closing, it is still an inactive new tab page in this window with no navigation pending, the tab it keeps is still one, and the setting is still on; otherwise it closes nothing. Chrome has no call that acts only if a tab is still in a window, so a change in the moment between the last check and the call is not seen (Arthur, 2026-12-10, M4 release review fixes).
+The check runs right before the Chrome call: the page's window is read first, then the tab, and the call follows at once if the tab is still in this window and its line is still in the list. A selection's action (new group, existing group, another window, new window) checks its tabs again after each of its dialogs and acts only on those still in this window; a move to another window also checks again before each group is moved and before the tabs are moved. If none is left, it does nothing and creates no window; when they all leave while Chrome is creating the new window, that window stays. A mouse drag ends when the line it started from leaves the list, and a drag the page did not start (selected text, a file, a favicon) is ignored. Keep one TabList closes another new tab only if, read again just before closing, it is still an inactive new tab page in this page's window with no navigation pending, the tab it keeps is still one and still in that window, and the setting is still on; otherwise it closes nothing. A new tab's line follows a group change that arrives while the line is being built, also when other updates of the tab (title, load, mute) arrive meanwhile. Chrome has no call that acts only if a tab is still in a window, so a change in the moment between the last check and the call is not seen (Arthur, 2026-12-10, M4 release review fixes).
 
 ## 6. Supported browsers
 

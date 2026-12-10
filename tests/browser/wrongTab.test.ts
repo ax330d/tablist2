@@ -8,7 +8,7 @@ import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs, seedWindow } from './helpers/seed';
 import { holdNextCall, releaseHold, waitHeld } from './helpers/hold';
-import { barrierByClosing, driverWindow, rowIds, rowSelector, tabState } from './helpers/tabs';
+import { barrierByClosing, driverWindow, recordCalls, rowIds, rowSelector, tabState } from './helpers/tabs';
 import { waitUntil, waitForElement } from './helpers/wait';
 
 let s: Session;
@@ -87,6 +87,7 @@ describe('a tab that moves to another window', () => {
     const other = await seedWindow(s, 'Other');
     const { page } = await s.openPage();
     await waitForElement(page, rowSelector(canary!));
+    const removeCalls = await recordCalls(page, ['tabs.remove']);
 
     // x -> the page asks Chrome for the tab; the page is held right before that call.
     await holdNextCall(page, 'tabs.get', 'before');
@@ -105,6 +106,8 @@ describe('a tab that moves to another window', () => {
     await barrierByClosing(s, page, canary!);
     expect(await tabState(s, t!)).toMatchObject({ windowId: other.windowId });
     expect(await rowIds(page)).not.toContain(t);
+    // Never dispatched at all (a held-up call could still land after the canary, which "still open" cannot show).
+    expect((await removeCalls()).filter((c) => c.firstArg !== canary)).toEqual([]);
   });
 
   test('while the list renders from an older answer is not shown any more and stays open', async () => {
@@ -112,6 +115,7 @@ describe('a tab that moves to another window', () => {
     const other = await seedWindow(s, 'Other');
     const { page } = await s.openPage();
     await waitForElement(page, rowSelector(t!));
+    const removeCalls = await recordCalls(page, ['tabs.remove']);
 
     // A render asks for the tabs; Chrome answers (T is in this window); the answer is held back.
     await holdNextCall(page, 'tabs.query', 'after');
@@ -133,5 +137,6 @@ describe('a tab that moves to another window', () => {
     await barrierByClosing(s, page, canary!);
     expect(await tabState(s, t!)).toMatchObject({ windowId: other.windowId });
     expect(await driverWindow(s)).not.toBe(other.windowId);
+    expect((await removeCalls()).filter((c) => c.firstArg !== canary)).toEqual([]);
   });
 });

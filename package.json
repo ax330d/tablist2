@@ -25,7 +25,7 @@
     "start": "parcel watch src/manifest.json src/options.html --no-hmr --dist-dir dist_dev",
     "build": "rm -rf dist && parcel build src/manifest.json src/options.html --no-content-hash --no-source-maps --no-scope-hoist --dist-dir dist",
     "knip": "knip",
-    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tests/browser",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tests/browser && tsc --noEmit -p tests/scripts",
     "lint": "eslint --max-warnings 0 src tests",
     "stylelint": "stylelint \"src/**/*.css\"",
     "format": "prettier --write .",

@@ -25,12 +25,23 @@
  *    from inside their About dialog (`<dialog id="menu-about">`, not anywhere else on the page) (Ubuntu Font Licence 1.0, condition 1: each copy of the fonts comes with the licence text). Two
  *    copies would mean the two pages were built in different Parcel environments (see check-version.mjs).
  * 6. Slider thumb: no built CSS rule gives `::-webkit-slider-thumb` or `::-webkit-slider-runnable-track`
- *    `appearance: none`, in either spelling (`-webkit-appearance` or the standard `appearance`). Users have always seen the browser's own thumb on the options page; a rule that
+ *    `appearance: none`, in either spelling (`-webkit-appearance` or the standard `appearance`), whichever place the
+ *    selector has in a selector list (`.a,::-webkit-slider-thumb{...}` fails as `::-webkit-slider-thumb,.a{...}` does).
+ *    Users have always seen the browser's own thumb on the options page; a rule that
  *    removes it leaves a slider with no handle (found after M3 part 3, where a merge of two CSS blocks changed which
  *    selectors the minifier kept). A narrow check: it pins this one look, not CSS in general.
+ * 7. Local references: every local `href`, `src` and `srcset` URL in a built page (stylesheets, scripts, images,
+ *    the licence link) and every local `url(...)` in a built stylesheet (fonts, images) names a file that is in the
+ *    build. A page whose stylesheet or font is missing still loads, with no error from any other check.
+ *    Not read: URLs built by JavaScript at run time (check 2 reads the literals), `@import` (Parcel inlines them).
+ * 8. Approved manifest: the permissions, host and optional permissions, web-accessible resources, incognito mode,
+ *    content-script and CSP fields equal `scripts/approved-manifest.mjs` (docs/design.md §4). A widening must change
+ *    that file, which is the owner's approval.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { APPROVED_MANIFEST } from './approved-manifest.mjs';
 
 const dist = process.argv[2] ?? 'check-build/dist';
 const srcDir = process.argv[3] ?? 'src';
@@ -84,6 +95,16 @@ if (optionsPage !== 'options.html') {
 }
 for (const file of [newTabPage, optionsPage, ...Object.values(manifest.icons ?? {})].filter(Boolean)) {
   if (!existsSync(join(dist, file))) errors.push(`manifest.json points to ${file}, which is not in ${dist}`);
+}
+
+// 8. Approved manifest (placed with the manifest checks)
+for (const [field, approved] of Object.entries(APPROVED_MANIFEST)) {
+  if (!isDeepStrictEqual(manifest[field], approved)) {
+    errors.push(
+      `manifest.json ${field} is ${JSON.stringify(manifest[field])}, the approved value (scripts/approved-manifest.mjs, ` +
+        `docs/design.md §4) is ${JSON.stringify(approved)}`,
+    );
+  }
 }
 
 // 2. File paths in built JavaScript
@@ -191,18 +212,64 @@ for (const page of [newTabPage, optionsPage]) {
   if (!linksLicence) errors.push(`${page} has no link to ${FONT_LICENCE} inside its About dialog`);
 }
 
-// 6. Slider thumb. Matches the minified, possibly nested form: a block whose selector ends in the pseudo-element.
-const SLIDER_APPEARANCE_NONE = /::-webkit-slider-(?:thumb|runnable-track)(?::[\w-]+)*\s*\{[^{}]*appearance:\s*none/;
+// 6. Slider thumb. Reads every `prelude { declarations }` pair of the minified, possibly nested CSS; the rule fails when
+// any selector of the prelude's list ends in the pseudo-element and the declarations hold `appearance: none`.
+const SLIDER_PSEUDO = /::-webkit-slider-(?:thumb|runnable-track)(?::[\w-]+)*\s*$/;
+const APPEARANCE_NONE = /appearance:\s*none/;
+/** @param {string} css @returns {boolean} whether a rule removes the native look of the slider thumb or track */
+function removesSliderLook(css) {
+  for (const [, prelude = '', declarations = ''] of css.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    if (!APPEARANCE_NONE.test(declarations)) continue;
+    const selectors = prelude.split(',').map((selector) => selector.trim());
+    if (selectors.some((selector) => SLIDER_PSEUDO.test(selector))) return true;
+  }
+  return false;
+}
 for (const file of listFiles(dist).filter((f) => f.endsWith('.css'))) {
-  if (SLIDER_APPEARANCE_NONE.test(readFileSync(file, 'utf8')))
+  if (removesSliderLook(readFileSync(file, 'utf8')))
     errors.push(
       `${file}: a rule removes the native look of the range slider thumb or track (appearance: none, standard or -webkit-)`,
     );
+}
+
+// 7. Local references of built pages and stylesheets
+/** A URL that names a file of the package: no scheme (other than none), not a fragment, not `//host`. */
+const isLocalReference = (url) => url !== '' && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(url);
+/**
+ * @param {string} from the file that holds the reference, @param {string} url the reference
+ * @returns {string} the path in `dist` it names: root-relative (`/x.css`) from the package root, else from `from`'s folder
+ */
+function resolveReference(from, url) {
+  const path = decodeURIComponent(url.split(/[?#]/)[0] ?? '');
+  return path.startsWith('/') ? join(dist, path) : join(dirname(from), posix.normalize(path));
+}
+let checkedReferences = 0;
+for (const file of listFiles(dist).filter((f) => f.endsWith('.html'))) {
+  for (const { attrs } of parseTags(readFileSync(file, 'utf8'))) {
+    for (const name of ['href', 'src', 'srcset']) {
+      const value = attrs.get(name);
+      if (value === undefined) continue;
+      const urls = name === 'srcset' ? value.split(',').map((part) => part.trim().split(/\s+/)[0] ?? '') : [value];
+      for (const url of urls.filter(isLocalReference)) {
+        checkedReferences += 1;
+        if (!existsSync(resolveReference(file, url))) errors.push(`${file}: ${name}="${url}" is not in ${dist}`);
+      }
+    }
+  }
+}
+for (const file of listFiles(dist).filter((f) => f.endsWith('.css'))) {
+  const css = readFileSync(file, 'utf8');
+  for (const match of css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)/gi)) {
+    const url = match[1] ?? match[2] ?? match[3] ?? '';
+    if (!isLocalReference(url)) continue;
+    checkedReferences += 1;
+    if (!existsSync(resolveReference(file, url))) errors.push(`${file}: url(${url}) is not in ${dist}`);
+  }
 }
 
 for (const message of errors) console.error(message);
 if (errors.length > 0) process.exit(1);
 console.log(
   `Build in ${dist} matches the source: page names, manifest files, file paths in code, ` +
-    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped once and linked inside the About dialog of both pages, native slider thumb kept.`,
+    `${checkedElements} source elements with an id (all found), no inline script, font licence shipped once and linked inside the About dialog of both pages, native slider thumb kept, ${checkedReferences} local references in pages and stylesheets (all found), approved manifest fields equal.`,
 );

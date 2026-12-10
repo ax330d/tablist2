@@ -30,6 +30,6 @@
     "allowUnreachableCode": false
   },
   "include": ["src/**/*", "tests/**/*"],
-  // The browser tests run in Node and have their own tsconfig; Node globals must not type-check in src/.
-  "exclude": ["tests/browser"]
+  // The browser tests and the tests of the build scripts run in Node and have their own tsconfig; Node globals must not type-check in src/.
+  "exclude": ["tests/browser", "tests/scripts"]
 }

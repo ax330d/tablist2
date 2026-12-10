@@ -114,6 +114,12 @@ const NO_SITE_SCHEME = /^(about|javascript|tel|data|blob|mailto|view-source):/i;
  */
 const NO_AUTHORITY_URL = /^[a-z][a-z0-9+.-]*:(?!\d+(\/|\?|#|$))(?!\/\/)/i;
 
+/**
+ * Builds the favicon URL of a page for the browser's `_favicon` endpoint (the `favicon` permission), or the fallback
+ * icon for a page that has no site to ask (`data:`, `about:blank`, an invalid address), and tells whether an icon is
+ * almost all white or all black so the page can invert it (`analyzeColor`). Does not fetch, cache or show icons.
+ * https://developer.chrome.com/docs/extensions/how-to/ui/favicons
+ */
 export class FaviconHandler {
   private favAnalyser: FaviconAnalyser;
   private baseUrl: string;

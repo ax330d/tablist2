@@ -27,27 +27,49 @@ export interface TabState {
   index: number;
 }
 
-/** The state of a tab as Chrome has it now, or `null` when the tab no longer exists. */
-export function tabState(s: Session, tabId: number): Promise<TabState | null> {
-  return s.run(async (id) => {
-    try {
-      const t = await chrome.tabs.get(id);
-      return {
-        windowId: t.windowId,
-        groupId: t.groupId,
-        pinned: t.pinned,
-        muted: t.mutedInfo?.muted ?? false,
-        discarded: t.discarded,
-        active: t.active,
-        index: t.index,
-      };
-    } catch {
-      return null;
-    }
-  }, tabId);
+/**
+ * The tab as Chrome has it now, or `null` when it is gone. "Gone" means that a read failed AND a successful
+ * `tabs.query({})` of every window does not list the tab. A read that fails for a tab that is still listed (a
+ * transient driver error) is not "gone": it is thrown, as is a failing enumeration, so a broken read can never
+ * pass for a closed tab. Runs in the page that evaluates it (it uses nothing from outside).
+ * https://developer.chrome.com/docs/extensions/reference/api/tabs#method-query
+ */
+async function readTabOrNull(id: number): Promise<chrome.tabs.Tab | null> {
+  try {
+    return await chrome.tabs.get(id);
+  } catch (err) {
+    const listed = (await chrome.tabs.query({})).some((t) => t.id === id);
+    if (listed) throw err;
+    return null;
+  }
 }
 
-/** Resolves when `test` holds for the tab state (`null` = gone). */
+/** The state of a tab as Chrome has it now, or `null` when the tab no longer exists (see `readTabOrNull`). */
+export function tabState(s: Session, tabId: number): Promise<TabState | null> {
+  return s.run(
+    async (read: string, id: number) => {
+      const t = await (new Function(`return (${read})`)() as typeof readTabOrNull)(id);
+      return t
+        ? {
+            windowId: t.windowId,
+            groupId: t.groupId,
+            pinned: t.pinned,
+            muted: t.mutedInfo?.muted ?? false,
+            discarded: t.discarded,
+            active: t.active,
+            index: t.index,
+          }
+        : null;
+    },
+    readTabOrNull.toString(),
+    tabId,
+  );
+}
+
+/**
+ * Resolves when `test` holds for the tab state (`null` = gone). "Gone" needs a successful enumeration of the tabs
+ * without the id (see `readTabOrNull`); an unexpected error from Chrome fails the wait instead of being counted.
+ */
 export async function waitForTab(
   s: Session,
   tabId: number,
@@ -55,13 +77,9 @@ export async function waitForTab(
 ): Promise<void> {
   await waitUntil(
     s.driver,
-    async (id: number, what: string) => {
-      let t: chrome.tabs.Tab | undefined;
-      try {
-        t = await chrome.tabs.get(id);
-      } catch {
-        return what === 'gone';
-      }
+    async (read: string, id: number, what: string) => {
+      const t = await (new Function(`return (${read})`)() as typeof readTabOrNull)(id);
+      if (t === null) return what === 'gone';
       switch (what) {
         case 'pinned':
           return t.pinned;
@@ -77,9 +95,41 @@ export async function waitForTab(
           return false;
       }
     },
+    readTabOrNull.toString(),
     tabId,
     test,
   );
+}
+
+/** One call that a page made to a `chrome.*` method: the method and its first argument (a tab id or a list of them). */
+export interface RecordedCall {
+  path: string;
+  firstArg: unknown;
+}
+
+/**
+ * Records the calls the page makes to the given `chrome.*` methods (`'tabs.remove'`, `'tabs.update'`, ...), from the
+ * moment of the call, before Chrome answers. A "nothing happened" test asserts that the forbidden call was never
+ * dispatched, which a canary tab cannot prove: an action whose earlier reads are held (or slow) is dispatched after the
+ * canary has closed (M4 release review, finding 13). Wait for the operation under test, then read the calls.
+ * @returns A function that reads the calls made so far.
+ */
+export async function recordCalls(page: Page, paths: string[]): Promise<() => Promise<RecordedCall[]>> {
+  await page.evaluate((list: string[]) => {
+    const w = window as unknown as { recordedCalls?: RecordedCall[] };
+    w.recordedCalls = [];
+    for (const path of list) {
+      const parts = path.split('.');
+      const method = parts.pop() as string;
+      const api = parts.reduce((o: any, k) => o[k], chrome as any);
+      const real = api[method].bind(api);
+      api[method] = (...args: unknown[]) => {
+        w.recordedCalls!.push({ path, firstArg: args[0] });
+        return real(...args);
+      };
+    }
+  }, paths);
+  return () => page.evaluate(() => (window as unknown as { recordedCalls: RecordedCall[] }).recordedCalls);
 }
 
 /**

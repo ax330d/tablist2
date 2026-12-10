@@ -1,0 +1,10 @@
+{
+  // These tests run the build-check scripts in Node (child processes and temp folders). Node types are limited to this
+  // folder so that src/ stays checked without Node globals.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "jest"]
+  },
+  "include": ["./**/*"],
+  "exclude": []
+}

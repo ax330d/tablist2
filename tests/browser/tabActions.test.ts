@@ -7,6 +7,7 @@ import { type Session, startSession } from './helpers/session';
 import { seedTabs } from './helpers/seed';
 import {
   barrierByClosing,
+  recordCalls,
   driverWindow,
   expectOutcome,
   recordLoads,
@@ -143,6 +144,7 @@ describe('with a modifier held nothing happens', () => {
   // Cmd on macOS, Ctrl elsewhere; the page treats Ctrl, Meta and Alt alike (shortcuts.ts hasCommandModifier).
   test.each(['Control', 'Meta', 'Alt'] as const)('%s + x, p, a, m, r', async (modifier) => {
     const loads = await recordLoads(s);
+    const calls = await recordCalls(page, ['tabs.remove', 'tabs.update', 'tabs.discard', 'tabs.reload']);
     try {
       await page.focus(rowSelector(ids[A]!));
       await page.keyboard.down(modifier);
@@ -152,6 +154,8 @@ describe('with a modifier held nothing happens', () => {
       await barrierByClosing(s, page, ids[CANARY]!);
       await expectOutcome(s, ids, before, { gone: [ids[CANARY]!] });
       expect(await loads.counts()).toEqual({}); // `r` did not reload any tab
+      // No call was dispatched at all, apart from the barrier's own close of the canary.
+      expect((await calls()).filter((c) => !(c.path === 'tabs.remove' && c.firstArg === ids[CANARY]))).toEqual([]);
       await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"].disintegrate`), ids[A]);
     } finally {
       await loads.stop();

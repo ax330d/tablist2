@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { envNumber } from './env';
 import { holdFromStart, type HoldMode } from './hold';
 import { profilePrefix } from './profiles';
 import { waitForElement, waitUntil } from './wait';
@@ -56,22 +57,10 @@ function extensionIdFromPath(path: string): string {
 }
 
 /**
- * A number from the environment, or `fallback` when it is not set. Anything else stops the run, so that a mistyped
- * value cannot reach Chrome as `NaN` and fail every test with a protocol error.
- */
-function envNumber(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw === '') return fallback;
-  const value = Number(raw);
-  if (!Number.isFinite(value)) throw new Error(`${name} must be a number, not "${raw}"`);
-  return value;
-}
-
-/**
  * `TABLIST_SLOW=6` slows the CPU of every page 6 times, to show the races a slower machine (a CI runner) has and a
  * fast one hides. https://chromedevtools.github.io/devtools-protocol/tot/Emulation/#method-setCPUThrottlingRate
  */
-const SLOW_RATE = envNumber('TABLIST_SLOW', 1);
+const SLOW_RATE = envNumber('TABLIST_SLOW', 1, { min: 1 });
 
 async function slowDown(page: Page): Promise<void> {
   if (SLOW_RATE <= 1) return;
@@ -83,7 +72,7 @@ async function slowDown(page: Page): Promise<void> {
  * window that is slow to show a new tab does (it happened on a CI runner). Such a page gets no animation frames and
  * is not visible yet.
  */
-const SHOW_DELAY_MS = envNumber('TABLIST_SHOW_DELAY', 0);
+const SHOW_DELAY_MS = envNumber('TABLIST_SHOW_DELAY', 0, { min: 0 });
 
 async function installExtension(browser: Browser): Promise<string> {
   if (LOAD_AT_LAUNCH) return extensionIdFromPath(await realpath(EXTENSION_PATH));
@@ -256,12 +245,46 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
       expectedErrors = [];
       for (const { page } of opened.splice(0)) if (!page.isClosed()) await page.close();
       await driver.evaluate(async () => {
-        const [, ...others] = await chrome.windows.getAll();
-        for (const w of others) if (w.id !== undefined) await chrome.windows.remove(w.id);
-        const tabs = await chrome.tabs.query({});
+        // The driver's own window is found by id, not by position in `getAll()`. Every other window is removed, and
+        // `getAll()` is asked until it lists only the driver's: a window removal and the tabs of a window that was just
+        // created or just received a moved tab settle in Chrome after `remove` returns.
+        // https://developer.chrome.com/docs/extensions/reference/api/windows#method-remove
+        const driverWindow = (await chrome.windows.getCurrent()).id;
         const driverTab = await chrome.tabs.getCurrent();
-        const extra = tabs.flatMap((t) => (t.id !== undefined && t.id !== driverTab?.id ? [t.id] : []));
-        if (extra.length) await chrome.tabs.remove(extra);
+        const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+        const deadline = Date.now() + 10_000;
+        let lastError = '';
+        for (;;) {
+          const others = (await chrome.windows.getAll()).filter((w) => w.id !== driverWindow);
+          if (others.length === 0) break;
+          if (Date.now() > deadline) throw new Error(`reset: ${others.length} window(s) did not close`);
+          for (const w of others) {
+            try {
+              await chrome.windows.remove(w.id as number);
+            } catch (err) {
+              // Closed by Chrome since `getAll()`: the next round finds it gone. Anything else is not tolerated.
+              const still = (await chrome.windows.getAll()).some((x) => x.id === w.id);
+              if (still) throw err;
+            }
+          }
+          await pause();
+        }
+        for (;;) {
+          const extra = (await chrome.tabs.query({ windowId: driverWindow })).flatMap((t) =>
+            t.id !== undefined && t.id !== driverTab?.id ? [t.id] : [],
+          );
+          if (extra.length === 0) break;
+          if (Date.now() > deadline)
+            throw new Error(`reset: ${extra.length} tab(s) did not close; last error: ${lastError}`);
+          try {
+            await chrome.tabs.remove(extra);
+          } catch (err) {
+            // A tab that closed by itself since the query makes the batch fail with "No tab with id": ask again. A
+            // failure that leaves the tabs alive is thrown by the deadline above, with this error.
+            lastError = String(err);
+          }
+          await pause();
+        }
         await chrome.storage.sync.clear();
         await chrome.storage.session.clear();
         localStorage.clear();

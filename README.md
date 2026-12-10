@@ -11,7 +11,7 @@ TabList is available on the Chrome Web Store: https://chromewebstore.google.com/
 ## ✨ Quick Start
 
 1. **Install the extension** - Once installed, TabList automatically replaces your new tab page
-2. **Open a new tab** - You'll see all your open tabs organized in a clean list
+2. **Open a new tab** - You'll see the open tabs of this window organized in a clean list
 3. **Navigate with ease** - Click a tab's favicon to switch to it, or use keyboard shortcuts
 4. **Organize with groups** - Put selected tabs into groups, and move tabs between groups, directly from the interface
 5. **Customize your experience** - Access Options to personalize themes and behavior
@@ -19,7 +19,7 @@ TabList is available on the Chrome Web Store: https://chromewebstore.google.com/
 ## 🎯 Key Features
 
 ### **Complete Tab Overview**
-See all your open tabs in one place, no matter how many you have. Each tab shows its favicon, title, URL, and status indicators for insecure, pinned, muted, audible, or frozen tabs.
+See all open tabs and tab groups of the current window in one place, no matter how many you have. Each tab shows its favicon, title, URL, and status indicators for insecure, pinned, muted, audible, or frozen tabs.
 
 ### **Tab Group Management**
 - Create groups from selected tabs; groups show the name and color they have in Chrome (rename and recolor them in Chrome)
@@ -63,7 +63,7 @@ Navigate entirely with your keyboard for maximum efficiency.
 | Multi-select mode | `s` to start, `s` again to finish and open the action dialog, `Esc` to cancel (or hold `Shift` and click); `Esc` in an open popup or dialog only closes it: closing Help, About or Shortcuts keeps the selection, cancelling an action dialog ends it |
 | Change theme | `←/→` (on theme buttons) |
 
-Single-letter shortcuts work on a focused tab line, and not while you type in a field, with `Ctrl`, `Cmd` or `Alt` held, or during a keyboard drag. `←`/`→` with `Ctrl`, `Cmd` or `Alt` are left to the browser.
+The tab-line letters (`x`, `m`, `r`, `p`, `a`, and `d`, which also works on a group header) act on the focused line; `s` works anywhere on the page. No single-letter shortcut works while you type in a field, with `Ctrl`, `Cmd` or `Alt` held, or during a keyboard drag. `←`/`→` with `Ctrl`, `Cmd` or `Alt` are left to the browser.
 
 *Press the "Shortcuts" link in TabList for the complete list.*
 
@@ -77,7 +77,7 @@ Single-letter shortcuts work on a focused tab line, and not while you type in a 
 
 ### Behavior Settings
 - **Hide TabList tabs** from the list to reduce clutter
-- **Keep one TabList**: when this window has several tabs showing the new tab page (`chrome://newtab/`), all but the last of them in the tab strip are closed, except the tab you are on; other windows and pages with other addresses are never touched
+- **Keep one TabList**: when this window has several tabs showing the new tab page (`chrome://newtab/`), all but the last of them in the tab strip are closed, except the tab you are on. Each one is checked again just before it is closed, so other windows and pages with other addresses are left alone (a change in the instant between that check and Chrome closing the tab cannot be seen)
 - **Sync group folding** between browser and TabList interface
 - **Display options** for URLs, titles, and tab information
 

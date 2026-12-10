@@ -40,17 +40,12 @@ async function expectTabs(expected: Array<[number, number]>): Promise<void> {
 type DropAt = { after: string } | { before: string };
 
 /**
- * Drags the line of `tabId` by its handle with the real mouse to `at` and drops it there, once the page shows its drop
- * placeholder there. The page moves the placeholder on the `drag` events Chrome sends while the button is down, which
- * come at their own pace, so the button is released only when the placeholder is where a person would see it.
- * Puppeteer's `mouse` sends real input events, and Chrome starts and ends a real drag. https://pptr.dev/api/puppeteer.mouse
- */
-/**
  * Presses on the drag handle of a tab and starts the drag: moves 1 px at a time, 20 px in all, staying inside the
  * row, then waits until the page marks the row as dragged. Chrome starts a drag only if the move that first passes
- * its drag threshold is still over the dragged row (a first move of 50 px past the row starts none; measured in Chrome
- * for Testing 158 on macOS), and the threshold is larger on Linux than on macOS (CI run 48118038544: three 1 px moves
- * started no drag there). Returns the x of the handle.
+ * its drag threshold is still over the dragged row (a first move of 50 px past the row starts none; observed in Chrome
+ * for Testing 158 on macOS), and the threshold is larger on Linux than on macOS (observed in the same Chrome version
+ * on CI run 48118038544: three 1 px moves started no drag there). No documentation states the threshold; both
+ * observations hold for that Chrome version only. Returns the x of the handle.
  */
 async function startDrag(tabId: number): Promise<number> {
   await page.hover(rowSelector(tabId));
@@ -65,6 +60,12 @@ async function startDrag(tabId: number): Promise<number> {
   return x;
 }
 
+/**
+ * Drags the line of `tabId` by its handle with the real mouse to `at` and drops it there, once the page shows its drop
+ * placeholder there. The page moves the placeholder on the `drag` events Chrome sends while the button is down, which
+ * come at their own pace, so the button is released only when the placeholder is where a person would see it.
+ * Puppeteer's `mouse` sends real input events, and Chrome starts and ends a real drag. https://pptr.dev/api/puppeteer.mouse
+ */
 async function dragTo(tabId: number, at: DropAt): Promise<void> {
   const [selector, side, y] =
     'after' in at

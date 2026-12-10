@@ -18,6 +18,8 @@ module.exports = {
     '^data-url:.*/([^/]+)$': '<rootDir>/src/assets/icons/$1',
   },
   transform: {
+    // The tests of the build scripts use Node globals, which the root tsconfig keeps out of src/.
+    '^.+/tests/scripts/.+\\.ts$': ['ts-jest', { tsconfig: '<rootDir>/tests/scripts/tsconfig.json' }],
     '^.+\\.ts$': 'ts-jest',
     '^.+\\.png$': '<rootDir>/tests/helpers/fileTransform.cjs',
     '^.+\\.html$': '<rootDir>/tests/helpers/textTransform.cjs',

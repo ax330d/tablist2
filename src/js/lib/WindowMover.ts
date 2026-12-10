@@ -18,7 +18,7 @@ export class WindowMover {
    *   `await` in between: a tab or group that was moved to another window meanwhile must not be moved again from here.
    *   Remaining intervals: a tab or group that left whose `onDetached` has not reached the page yet is still in the
    *   list; and `moveToNewWindow` creates the window before its last prune, so when everything left during
-   *   `windows.create` the new window stays, empty.
+   *   `windows.create` the new window stays, with only its own new tab.
    */
   constructor(
     private selectionState: SelectionState,

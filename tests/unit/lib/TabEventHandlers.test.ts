@@ -281,4 +281,37 @@ describe('the read after a created line (finding 8)', () => {
     expect(line.closest('.tab-group-container')?.getAttribute('data-group-id')).toBe('5');
     expect(page.debounceRender).not.toHaveBeenCalled();
   });
+
+  it('places the line by the newer event, not by the read, when the group change arrives during the read (re-check N7)', async () => {
+    const page = buildPage({ tabs: [{ id: 1 }, { id: 2, groupId: 7 }] });
+    page.fake.addGroup({ id: 7, title: 'Seven' });
+    await renderList(page);
+    await flushPromises();
+
+    const get = page.fake.tabs.get as jest.Mock;
+    const real = get.getMockImplementation()!;
+    const gate = deferred<void>();
+    get.mockImplementationOnce(async (id: number) => {
+      const answer = await real(id); // Chrome answered before the group change: no group
+      await gate.promise;
+      return answer;
+    });
+    const created = page.fake.addTab({ id: 6, index: 2, title: 'New' });
+    const done = page.fake.emit.tabCreated.emit({ ...created });
+    await flushPromises();
+    expect(lines(page.container, 6)).toHaveLength(1);
+
+    // The tab joins group 7 while the follow-up read is held; its event finds the line and places it.
+    const grouped = { ...page.fake.state.tabs.get(6)!, groupId: 7 };
+    page.fake.state.tabs.set(6, grouped);
+    await Promise.all(page.fake.emit.tabUpdated.emit(6, { groupId: 7 }, { ...grouped }));
+    await flushPromises();
+    gate.resolve();
+    await Promise.all(done);
+    await flushPromises();
+
+    expect(lines(page.container, 6)).toHaveLength(1);
+    const line = page.container.querySelector<HTMLElement>('[data-tab-id="6"]')!;
+    expect(line.closest('.tab-group-container')?.getAttribute('data-group-id')).toBe('7');
+  });
 });

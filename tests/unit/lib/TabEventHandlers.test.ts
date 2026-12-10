@@ -148,3 +148,88 @@ describe('N5: overlapping renders', () => {
     expect(page.tabManager.tabCount).toBe(3);
   });
 });
+
+/**
+ * M4 release review, finding 8: the read that follows a created line (`syncCreatedLine`) must not undo a newer update
+ * and must not remove the line of a live tab because a read failed. The row is removed only when both reads succeed
+ * and show the tab in another window. The two cases of the reviewer's probe (`createRecovery.probe.test.ts`) are here.
+ */
+describe('the read after a created line (finding 8)', () => {
+  /** Tab 2 is created and its line is in the list; the follow-up reads start. */
+  async function createdTab() {
+    const page = buildPage({ tabs: [{ id: 1 }] });
+    await renderList(page);
+    const tab = page.fake.addTab({ id: 2, title: 'Initial' });
+    return { page, tab };
+  }
+
+  it('keeps a newer title received while the window lookup is pending', async () => {
+    const { page, tab } = await createdTab();
+    const held = deferred<chrome.windows.Window>();
+    const getCurrent = page.fake.windows.getCurrent as jest.Mock;
+    getCurrent.mockResolvedValueOnce({ id: 1 }).mockReturnValueOnce(held.promise);
+
+    page.fake.emit.tabCreated.emit(tab);
+    await flushPromises();
+    expect(titleOf(page.container, 2)).toBe('Initial');
+    const changed = { ...tab, title: 'Updated' };
+    page.fake.state.tabs.set(2, changed);
+    page.fake.emit.tabUpdated.emit(2, { title: 'Updated' }, changed);
+    await flushPromises();
+    expect(titleOf(page.container, 2)).toBe('Updated');
+
+    held.resolve({ id: 1 } as chrome.windows.Window);
+    await flushPromises();
+    expect(titleOf(page.container, 2)).toBe('Updated');
+  });
+
+  it('keeps a mute indicator that an update showed while the tab read was held (the old answer says unmuted)', async () => {
+    const { page, tab } = await createdTab();
+    const get = page.fake.tabs.get as jest.Mock;
+    const real = get.getMockImplementation()!;
+    const gate = deferred<void>();
+    get.mockImplementationOnce(async (id: number) => {
+      const answer = await real(id); // Chrome answered: not muted
+      await gate.promise;
+      return answer;
+    });
+    page.fake.emit.tabCreated.emit(tab);
+    await flushPromises();
+    const muted = { ...tab, mutedInfo: { muted: true } };
+    page.fake.state.tabs.set(2, muted);
+    page.fake.emit.tabUpdated.emit(2, { mutedInfo: { muted: true } }, muted);
+    await flushPromises();
+    const indicator = () => page.container.querySelector<HTMLElement>('[data-tab-id="2"] .text-container-mute')!;
+    expect(indicator().style.display).toBe('initial');
+    gate.resolve();
+    await flushPromises();
+    expect(indicator().style.display).toBe('initial');
+  });
+
+  it.each([
+    ['the tab read', (p: Awaited<ReturnType<typeof createdTab>>['page']) => p.fake.tabs.get as jest.Mock],
+    ['the window read', (p: Awaited<ReturnType<typeof createdTab>>['page']) => p.fake.windows.getCurrent as jest.Mock],
+  ])('a failed %s leaves the line of a live tab and asks for one render', async (_name, mockOf) => {
+    const { page, tab } = await createdTab();
+    // The first window read belongs to `onCreated` itself; the follow-up fails.
+    if (mockOf(page) === (page.fake.windows.getCurrent as jest.Mock)) {
+      (page.fake.windows.getCurrent as jest.Mock).mockResolvedValueOnce({ id: 1 });
+    }
+    mockOf(page).mockRejectedValueOnce(new Error('one failed read'));
+    await Promise.all(page.fake.emit.tabCreated.emit(tab));
+    await flushPromises();
+    expect(lines(page.container, 2)).toHaveLength(1);
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the line when both reads succeed and show the tab in another window', async () => {
+    const { page, tab } = await createdTab();
+    const get = page.fake.tabs.get as jest.Mock;
+    const real = get.getMockImplementation()!;
+    get.mockImplementationOnce(async (id: number) => ({ ...(await real(id)), windowId: 9 }));
+    await Promise.all(page.fake.emit.tabCreated.emit(tab));
+    await flushPromises();
+    expect(lines(page.container, 2)).toHaveLength(0);
+    expect(page.debounceRender).not.toHaveBeenCalled();
+  });
+});

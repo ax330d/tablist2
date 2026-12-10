@@ -5,6 +5,7 @@
 import { DragDropManager } from '../../../src/js/lib/DragDropManager';
 import { FaviconHandler } from '../../../src/js/lib/Favicons';
 import { logError } from '../../../src/js/lib/logging';
+import { dragFirer } from '../../helpers/dragData';
 import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 
@@ -60,11 +61,8 @@ describe('P10: the drag listener is registered once', () => {
     await render(page);
     const line = page.container.querySelector('.data-container') as HTMLElement;
     const handle = line.querySelector('.drag-handle') as HTMLElement;
-    const fire = (type: string, extra: object = {}) => {
-      const e = new Event(type, { bubbles: true, cancelable: true });
-      Object.assign(e, { dataTransfer: { setData: jest.fn(), setDragImage: jest.fn() }, clientY: 100 }, extra);
-      handle.dispatchEvent(e);
-    };
+    const fireOn = dragFirer(100);
+    const fire = (type: string) => fireOn(handle, type);
 
     for (let i = 0; i < 3; i++) {
       fire('dragstart');

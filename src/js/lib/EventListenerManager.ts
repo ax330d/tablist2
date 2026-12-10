@@ -1,5 +1,5 @@
 /**
- * Registers the Chrome event listeners (tabs, tab groups, storage) of the new tab page and passes each event to its handler.
+ * Registers the Chrome event listeners (tabs, tab groups) and subscribes to the storage feed of the new tab page and passes each event to its handler.
  * Does not contain the tab and group handlers (see TabEventHandlers and GroupEventHandlers).
  */
 import { TabManager } from './TabManager';
@@ -9,7 +9,7 @@ import { TabPlacement } from './TabPlacement';
 import { TabEventHandlers } from './TabEventHandlers';
 import { GroupEventHandlers } from './GroupEventHandlers';
 import type { Options } from './constants';
-import { applyOptionChanges } from './settings';
+import type { StorageFeed } from './StorageFeed';
 import { DEBUG, logError, logInfo } from './logging';
 import { UIManager } from './UIManager';
 
@@ -32,6 +32,7 @@ export class EventListenerManager {
    * @param {UIManager} uiManager - Manages UI-related updates and states.
    * @param {Options} options - Configuration options for the extension.
    * @param {() => void} debounceRenderTabs - Debounced function to re-render tabs.
+   * @param {StorageFeed} feed - The page's storage listener; this manager subscribes in its last step.
    */
   constructor(
     tabContainer: HTMLElement,
@@ -39,8 +40,9 @@ export class EventListenerManager {
     private groupManager: GroupManager,
     dragDropManager: DragDropManager,
     private uiManager: UIManager,
-    private options: Options,
+    options: Options,
     private debounceRenderTabs: () => void,
+    feed: StorageFeed,
   ) {
     this.tabHandlers = new TabEventHandlers(
       tabContainer,
@@ -53,10 +55,11 @@ export class EventListenerManager {
     dragDropManager.setReconcile(debounceRenderTabs);
     this.groupHandlers = new GroupEventHandlers(tabManager, groupManager, dragDropManager, options, debounceRenderTabs);
     this.attachListeners();
+    this.subscribeToStorage(feed);
   }
 
   /**
-   * Attaches Chrome event listeners for tabs, groups, and storage changes.
+   * Attaches Chrome event listeners for tabs and groups.
    */
   private attachListeners(): void {
     // Tabs updated (title, URL, favicon, etc.)
@@ -121,32 +124,22 @@ export class EventListenerManager {
     chrome.tabGroups.onRemoved.addListener((group) => {
       this.groupHandlers.handleGroupRemoved(group).catch((err) => logError(E_TYPE, 'handleGroupRemoved failed', err));
     });
-
-    // Storage changes
-    chrome.storage.onChanged.addListener((changes, areaName) => {
-      this.handleStorageChanged(changes, areaName);
-    });
   }
 
   /**
-   * Handles changes in Chrome storage, updating options if applicable.
-   * @param {{ [key: string]: chrome.storage.StorageChange }} changes - The storage changes.
-   * @param {string} areaName - The storage area (e.g., 'sync' or 'session').
+   * The page's storage events (applied to `options` and the revisions by the StorageFeed already): a re-render for a
+   * setting that was applied, the fold state for a session change.
    */
-  private handleStorageChanged(changes: { [key: string]: chrome.storage.StorageChange }, areaName: string): void {
-    if (DEBUG) logInfo(E_TYPE, 'chrome.storage.onChanged');
-
-    if (areaName === 'sync') {
-      if (this.uiManager.consumeOwnThemeEcho(changes)) return;
-
-      const { applied, unknown } = applyOptionChanges(this.options, changes);
-      unknown.forEach((key) => logError(E_TYPE, `Such option does not exist: ${key}!`));
-      if (applied.length === 0) return;
-
-      this.debounceRenderTabs();
-    } else if (areaName === 'session' && changes['groupStates']) {
+  private subscribeToStorage(feed: StorageFeed): void {
+    feed.subscribe({
+      onSyncChanged: (changes, applied) => {
+        if (DEBUG) logInfo(E_TYPE, 'chrome.storage.onChanged');
+        if (this.uiManager.consumeOwnThemeEcho(changes)) return;
+        if (applied.length === 0) return;
+        this.debounceRenderTabs();
+      },
       // Another new tab page folded or unfolded a group; this page shows the same state.
-      this.groupManager.applyStoredStates(changes['groupStates'].newValue);
-    }
+      onGroupStates: (newValue) => this.groupManager.applyStoredStates(newValue),
+    });
   }
 }

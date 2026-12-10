@@ -36,9 +36,23 @@ describe('WindowMover', () => {
     fake.addGroup({ id: 5 });
     const selection = { selectedTabIds: new Set(['1', '2']), selectedGroupIds: new Set(['5']) };
     const prompts = { showWindowSelectionDialog: jest.fn().mockResolvedValue(7) };
-    const mover = new WindowMover(selection as never, prompts as never);
-    return { fake, mover, prompts };
+    const mover = new WindowMover(selection as never, prompts as never, () => undefined);
+    return { fake, mover, prompts, selection };
   }
+
+  it('asks again what is still selected after a group was moved, before it moves the tabs (finding 5)', async () => {
+    const { fake, selection, prompts } = setup();
+    let groupMoved = false;
+    (fake.tabGroups.move as jest.Mock).mockImplementationOnce(() => {
+      groupMoved = true;
+      return Promise.resolve({ id: 5 });
+    });
+    const mover = new WindowMover(selection as never, prompts as never, () => {
+      if (groupMoved) selection.selectedTabIds.delete('1'); // tab 1 left the window while the group moved
+    });
+    await mover.moveToOtherWindow();
+    expect(fake.tabs.move).toHaveBeenCalledWith([2], { windowId: 7, index: -1 });
+  });
 
   it('moves the groups and then the tabs to a new window', async () => {
     const { fake, mover } = setup();
@@ -236,7 +250,7 @@ describe('UIManager integrity check (debug button)', () => {
     const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }] });
     document.body.insertAdjacentHTML('beforeend', '<span id="footer-check"></span>');
     await renderList(page);
-    const ui = new UIManager(DEFAULT_OPTIONS);
+    const ui = new UIManager(DEFAULT_OPTIONS, page.feed);
     ui.setupUI(page.container, page.tabManager);
 
     (ui as unknown as { checkIntegrity(): void }).checkIntegrity();

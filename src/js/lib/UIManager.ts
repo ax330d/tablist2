@@ -6,7 +6,8 @@
 import type { Options } from './constants';
 import { DEBUG, logError, logInfo } from './logging';
 import { showPopup } from './popup';
-import { OptionRevisions, validOption } from './settings';
+import { validOption, type OptionRevisions } from './settings';
+import type { StorageFeed } from './StorageFeed';
 import { mirrorTheme } from './themeMirror';
 import { TabManager } from './TabManager';
 
@@ -35,26 +36,26 @@ export class UIManager {
   /** The theme this page has just saved, until the matching `storage.onChanged` echo arrives (or the save fails). */
   private pendingThemeSave: string | null = null;
 
+  private revisions: OptionRevisions;
+
   /**
    * @param options - The page's settings; may still be the defaults while the first read is under way.
-   * @param revisions - Which theme value this page has seen last: a write or read that finishes after a newer change
-   *   (see `OptionRevisions`) neither sets the theme nor the mirror. Build the manager BEFORE the first read.
+   * @param feed - The page's storage listener (see StorageFeed): it has applied a theme change to `options` and noted
+   *   it in its revisions before this manager hears of it, so a write or read that finishes after a newer change
+   *   neither sets the theme nor the mirror. Build the feed and this manager BEFORE the first read.
    */
-  constructor(
-    options: Options,
-    private revisions = new OptionRevisions(),
-  ) {
+  constructor(options: Options, feed: StorageFeed) {
     this.options = options;
+    this.revisions = feed.revisions;
 
     // Re-apply styles whenever theme_switch changes in sync storage
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'sync' && changes['theme_switch']) {
-        this.options.theme_switch = validOption('theme_switch', changes['theme_switch'].newValue);
-        this.revisions.observe(['theme_switch']);
+    feed.subscribe({
+      onSyncChanged: (_changes, applied) => {
+        if (!applied.includes('theme_switch')) return;
         mirrorTheme(this.options.theme_switch);
         this.checkStyles();
         this.checkUserTheme();
-      }
+      },
     });
   }
 

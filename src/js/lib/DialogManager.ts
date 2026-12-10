@@ -46,7 +46,7 @@ export class DialogManager {
       isKbdMode: false,
       inDialog: false,
     };
-    this.windowMover = new WindowMover(this.selectionState, this.prompts);
+    this.windowMover = new WindowMover(this.selectionState, this.prompts, () => this.pruneSelection());
   }
 
   /**
@@ -251,6 +251,18 @@ export class DialogManager {
   }
 
   /**
+   * The selected tabs that are still in the list, asked for after the last dialog and right before the Chrome call: a
+   * tab that left the window while a dialog was open (its line is gone) must not be moved or grouped from here.
+   * `chrome.tabs.group` types `tabIds` as a non-empty tuple, so an empty selection gives `null`.
+   * Remaining interval: a tab that left whose `onDetached` has not reached the page yet (its line is still shown).
+   */
+  private stillSelectedTabs(): [number, ...number[]] | null {
+    this.pruneSelection();
+    const [firstId, ...otherIds] = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10));
+    return firstId === undefined ? null : [firstId, ...otherIds];
+  }
+
+  /**
    * Ends the selection process, showing the action dialog if tabs are selected.
    */
   private async endSelection(): Promise<void> {
@@ -319,16 +331,15 @@ export class DialogManager {
         return;
       }
 
-      // chrome.tabs.group types tabIds as a non-empty tuple. The selection can be cleared while the dialogs
-      // above are open, so the first id is checked here, not assumed from `hasTabs`.
-      const [firstId, ...otherIds] = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10));
-      if (firstId === undefined) return;
-      const tabIds: [number, ...number[]] = [firstId, ...otherIds];
+      // Nothing left to group (it was cleared, or every tab left): no second dialog. Checked again after it.
+      if (!this.stillSelectedTabs()) return;
       if (choice === 'create') {
         const groupName = await this.prompts.showNameDialog();
         if (!groupName || groupName.trim() === '') {
           return;
         }
+        const tabIds = this.stillSelectedTabs();
+        if (!tabIds) return;
         chrome.tabs
           .group({ tabIds })
           .then((groupId) => chrome.tabGroups.update(groupId, { title: groupName }))
@@ -339,6 +350,8 @@ export class DialogManager {
           return;
         }
         const groupId = parseInt(groupIdStr, 10);
+        const tabIds = this.stillSelectedTabs();
+        if (!tabIds) return;
         if (!isNaN(groupId)) {
           chrome.tabs
             .group({ tabIds, groupId })

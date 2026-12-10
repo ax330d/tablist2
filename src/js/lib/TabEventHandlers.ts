@@ -21,6 +21,12 @@ interface PendingCreate {
 export class TabEventHandlers {
   /** Tabs whose line is being built: a second `onCreated` for the same tab is ignored, and a removal cancels it. */
   private creating = new Map<number, PendingCreate>();
+  /**
+   * Tabs whose created line is being brought up to date by a second read (`syncCreatedLine`); `updated` is set when
+   * an `onUpdated` for the tab arrives meanwhile. That event is newer than the read that is under way, so the read
+   * must not overwrite what the event put on the line.
+   */
+  private syncing = new Map<number, { updated: boolean }>();
 
   /**
    * @param {HTMLElement} tabContainer - Holds reference to the tab container element.
@@ -53,6 +59,8 @@ export class TabEventHandlers {
   ): Promise<void> {
     // Synchronous, before the first await: a render that commits while this event waits must see it (A2).
     if (typeof changeInfo.groupId === 'number') this.tabManager.noteStructureChange(tab.windowId);
+    const syncing = this.syncing.get(tabId);
+    if (syncing) syncing.updated = true;
     const win = await chrome.windows.getCurrent();
     if (tab.windowId !== win.id) return;
 
@@ -140,29 +148,45 @@ export class TabEventHandlers {
 
   /**
    * Brings a line that was just built up to date with its tab: updates and removals that arrived while the line
-   * was being built found no line. A tab that cannot be read is treated as gone, and one that now belongs to
-   * another window has no line here.
+   * was being built found no line. Two reads (the tab and the window) are made; the answer is used only if
+   *  - both succeeded: a read that failed does not show that the tab is gone, so the line stays and one debounced
+   *    render decides from a full list (`debounceRenderTabs`);
+   *  - no `onUpdated` for the tab arrived meanwhile: such an event is newer and has put its change on the line already.
+   * A row is removed only when BOTH reads succeeded and show the tab in another window (confirmed foreign).
+   * Remaining interval: a change of the tab that happens after Chrome answered and whose event reaches the page
+   * later is applied by that event, not by this read.
    */
   private async syncCreatedLine(created: chrome.tabs.Tab): Promise<void> {
     const tabId = created.id as number;
     const tabLine = this.tabContainer.querySelector<HTMLElement>(`[data-tab-id="${tabId}"]`);
     if (!tabLine) return;
-    let fresh: chrome.tabs.Tab;
-    let windowId: number | undefined;
+    const sync = { updated: false };
+    this.syncing.set(tabId, sync);
     try {
-      [fresh, windowId] = await Promise.all([chrome.tabs.get(tabId), chrome.windows.getCurrent().then((w) => w.id)]);
-    } catch (err) {
-      logError(E_TYPE, `Tab ${tabId} is gone, removing its line`, err);
-      this.tabManager.removeTabLine(tabId);
-      return;
+      let fresh: chrome.tabs.Tab;
+      let windowId: number | undefined;
+      try {
+        [fresh, windowId] = await Promise.all([chrome.tabs.get(tabId), chrome.windows.getCurrent().then((w) => w.id)]);
+      } catch (err) {
+        logError(
+          E_TYPE,
+          `Tab ${tabId} could not be read after it was created; keeping its line and asking for a render`,
+          err,
+        );
+        this.debounceRenderTabs();
+        return;
+      }
+      if (fresh.windowId !== windowId) {
+        this.tabManager.removeTabLine(tabId);
+        return;
+      }
+      if (!tabLine.isConnected || sync.updated) return;
+      await this.tabManager.updateTabContent(tabLine, fresh);
+      if (fresh.groupId !== created.groupId && tabLine.isConnected && !sync.updated)
+        this.placement.place(tabLine, fresh);
+    } finally {
+      if (this.syncing.get(tabId) === sync) this.syncing.delete(tabId);
     }
-    if (fresh.windowId !== windowId) {
-      this.tabManager.removeTabLine(tabId);
-      return;
-    }
-    if (!tabLine.isConnected) return;
-    await this.tabManager.updateTabContent(tabLine, fresh);
-    if (fresh.groupId !== created.groupId && tabLine.isConnected) this.placement.place(tabLine, fresh);
   }
 
   /** Drops the unfinished creation of a tab, if there is one, so its line is never put in the list. */
@@ -188,6 +212,7 @@ export class TabEventHandlers {
 
     this.cancelPendingCreate(tabId);
     this.tabManager.removeTabLine(tabId);
+    this.dragDropManager.cancelIfOriginGone();
   }
 
   /**
@@ -253,6 +278,7 @@ export class TabEventHandlers {
 
     this.cancelPendingCreate(tabId);
     this.tabManager.removeTabLine(tabId);
+    this.dragDropManager.cancelIfOriginGone();
   }
 
   /**

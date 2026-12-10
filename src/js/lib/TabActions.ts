@@ -28,21 +28,44 @@ const ACTION_KEYS: Record<string, ActionName> = { x: 'close', m: 'discard', r: '
 /** Time the line plays its `disintegrate` animation before the tab is closed. */
 const CLOSE_DELAY_MS = 400;
 
+/** Whether the list still has a line for the tab. A tab that left the window (or closed) loses its line at once. */
+function hasLine(tabId: number): boolean {
+  return document.querySelector(`.data-container[data-tab-id="${tabId}"]`) !== null;
+}
+
 /**
- * Asks Chrome whether the tab of a line still exists and is in this page's window, right before an action acts on it.
- * A line can outlive its tab or show a tab that went to another window (a render's snapshot that was overtaken by an
- * event), and acting on it would close, discard, reload, pin or mute a tab the user cannot see here. When the tab is gone
- * or elsewhere, the line is removed (`onGone`) and nothing is done; when Chrome cannot tell, nothing is done either.
- * A tab that could not be read may still exist, so one render is requested (`requestRender`) to bring its line back.
+ * Runs `act` on a tab only if the tab still exists and is in this page's window, deciding as late as it can. A line can
+ * outlive its tab or show a tab that went to another window (a render's snapshot that was overtaken by an event), and
+ * acting on it would close, discard, reload, pin or mute a tab the user cannot see here.
+ *
+ * Order: the page's window first, then the tab (so a move between the two reads shows up as a different window),
+ * then one synchronous step that checks the answer, checks that the tab's line is still in the list (the page learns
+ * of a move or a removal by `onDetached` / `onRemoved`, which take the line out) and calls `act`. `act` must issue its
+ * Chrome call before its first `await`.
+ * When the tab is gone or elsewhere the line is removed (`onGone`) and nothing is done; when Chrome cannot tell,
+ * nothing is done either. A tab that could not be read may still exist, so one render is requested (`requestRender`)
+ * to bring its line back.
+ *
+ * What remains: Chrome has no "act only if the tab is still in window W" call. A move that happens after the tab was
+ * read and whose event has not reached this page yet, until Chrome handles the call that `act` makes (one call to the
+ * browser process), is not seen.
  * https://developer.chrome.com/docs/extensions/reference/api/tabs#method-get
  * https://developer.chrome.com/docs/extensions/reference/api/windows#method-getCurrent
- * @returns The tab as Chrome has it now, or `null` when the action must not run.
+ * @returns Whether `act` ran.
  */
-async function confirmTabHere(
+async function withTabHere(
   tabId: number,
   onGone: (tabId: number) => void,
   requestRender: () => void,
-): Promise<chrome.tabs.Tab | null> {
+  act: (tab: chrome.tabs.Tab) => Promise<void>,
+): Promise<boolean> {
+  let windowId: number | undefined;
+  try {
+    windowId = (await chrome.windows.getCurrent()).id;
+  } catch (err) {
+    logError(E_TYPE, `Cannot tell which window this page is in; leaving tab ${tabId} alone`, err);
+    return false;
+  }
   let tab: chrome.tabs.Tab;
   try {
     tab = await chrome.tabs.get(tabId);
@@ -51,21 +74,19 @@ async function confirmTabHere(
     logError(E_TYPE, `Tab ${tabId} cannot be read, removing its line`, err);
     onGone(tabId);
     requestRender();
-    return null;
-  }
-  let windowId: number | undefined;
-  try {
-    windowId = (await chrome.windows.getCurrent()).id;
-  } catch (err) {
-    logError(E_TYPE, `Cannot tell which window this page is in; leaving tab ${tabId} alone`, err);
-    return null;
+    return false;
   }
   if (tab.windowId !== windowId) {
     logInfo(E_TYPE, `Tab ${tabId} is in another window now, removing its line`);
     onGone(tabId);
-    return null;
+    return false;
   }
-  return tab;
+  if (!hasLine(tabId)) {
+    logInfo(E_TYPE, `Tab ${tabId} left this window while it was read; leaving it alone`);
+    return false;
+  }
+  await act(tab);
+  return true;
 }
 
 /**
@@ -80,31 +101,30 @@ async function closeTab(
   requestRender: () => void,
 ): Promise<void> {
   // The line played its animation for 400 ms: the tab may have moved to another window meanwhile.
-  if (!(await confirmTabHere(tabId, onGone, requestRender))) {
-    tabLine.classList.remove('disintegrate');
-    return;
-  }
-  try {
-    await chrome.tabs.remove(tabId);
-    onGone(tabId);
-  } catch (err) {
+  const closed = await withTabHere(tabId, onGone, requestRender, async () => {
     try {
-      await chrome.tabs.get(tabId);
-    } catch (getErr) {
-      // The tab is gone (the message text is not relied on): there is nothing left to show. Both errors are logged.
-      logError(E_TYPE, `Failed to close tab ${tabId}; it is gone`, err);
-      logError(E_TYPE, `Tab ${tabId} could not be read after the failed close`, getErr);
+      await chrome.tabs.remove(tabId);
       onGone(tabId);
-      return;
+    } catch (err) {
+      try {
+        await chrome.tabs.get(tabId);
+      } catch (getErr) {
+        // The tab is gone (the message text is not relied on): there is nothing left to show. Both errors are logged.
+        logError(E_TYPE, `Failed to close tab ${tabId}; it is gone`, err);
+        logError(E_TYPE, `Tab ${tabId} could not be read after the failed close`, getErr);
+        onGone(tabId);
+        return;
+      }
+      tabLine.classList.remove('disintegrate');
+      logError(E_TYPE, `Failed to close tab ${tabId}`, err);
     }
-    tabLine.classList.remove('disintegrate');
-    logError(E_TYPE, `Failed to close tab ${tabId}`, err);
-  }
+  });
+  if (!closed) tabLine.classList.remove('disintegrate');
 }
 
 /**
  * Sets up actions (discard, close, reload, pin, mute) for a tab line, including keyboard shortcuts. Every action
- * first checks that the tab still exists in this page's window (see `confirmTabHere`).
+ * first checks that the tab still exists in this page's window (see `withTabHere`).
  * @param tabLine - The tab line element to configure actions for.
  * @param onGone - Called with the tab id when the tab is closed or found gone; it removes the line and its bookkeeping.
  * @param requestRender - Asks the page for one debounced render, after a line was removed because its tab could not be read.
@@ -117,19 +137,24 @@ export function setupTabActions(
 ): void {
   const run: Record<ActionName, (tabId: number) => Promise<void>> = {
     pin: async (tabId) => {
-      const tab = await confirmTabHere(tabId, onGone, requestRender);
-      if (tab) await chrome.tabs.update(tabId, { pinned: !tab.pinned });
+      await withTabHere(tabId, onGone, requestRender, async (tab) => {
+        await chrome.tabs.update(tabId, { pinned: !tab.pinned });
+      });
     },
     mute: async (tabId) => {
-      const tab = await confirmTabHere(tabId, onGone, requestRender);
-      if (tab) await chrome.tabs.update(tabId, { muted: !tab.mutedInfo?.muted });
+      await withTabHere(tabId, onGone, requestRender, async (tab) => {
+        await chrome.tabs.update(tabId, { muted: !tab.mutedInfo?.muted });
+      });
     },
     discard: async (tabId) => {
-      if (await confirmTabHere(tabId, onGone, requestRender)) await chrome.tabs.discard(tabId);
+      await withTabHere(tabId, onGone, requestRender, async () => {
+        await chrome.tabs.discard(tabId);
+      });
     },
     close: async (tabId) => {
       if (tabLine.classList.contains('disintegrate')) return;
-      if (!(await confirmTabHere(tabId, onGone, requestRender))) return;
+      // The first check only decides whether to start the animation; `closeTab` checks again right before `remove`.
+      if (!(await withTabHere(tabId, onGone, requestRender, async () => undefined))) return;
       tabLine.classList.add('disintegrate');
       setTimeout(() => {
         closeTab(tabLine, tabId, onGone, requestRender).catch((err) =>
@@ -138,9 +163,10 @@ export function setupTabActions(
       }, CLOSE_DELAY_MS);
     },
     reload: async (tabId) => {
-      if (!(await confirmTabHere(tabId, onGone, requestRender))) return;
-      tabLine.classList.add('reload');
-      await chrome.tabs.reload(tabId);
+      await withTabHere(tabId, onGone, requestRender, async () => {
+        tabLine.classList.add('reload');
+        await chrome.tabs.reload(tabId);
+      });
     },
   };
 

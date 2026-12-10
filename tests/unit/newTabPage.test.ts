@@ -4,6 +4,7 @@ import { installFakeChrome } from '../helpers/fakeChrome';
 import { loadPageDom } from '../helpers/dom';
 import { deferred, flushPromises } from '../helpers/deferred';
 import { UIManager } from '../../src/js/lib/UIManager';
+import { StorageFeed } from '../../src/js/lib/StorageFeed';
 
 jest.mock('../../src/js/lib/logging', () => jest.requireActual('../helpers/loggingMock').loggingMock());
 jest.mock('../../src/js/lib/Favicons', () => jest.requireActual('../helpers/faviconsMock').faviconsMock());
@@ -79,7 +80,8 @@ describe('the theme mirror and an older read or save (M3 re-check item 4, D2)', 
       document.body.innerHTML =
         '<input type="radio" name="theme_switch" value="dark_mode" id="dark_mode" />' +
         '<input type="radio" name="theme_switch" value="light_mode" id="light_mode" />';
-      const ui = new UIManager(parseOptions(undefined));
+      const options = parseOptions(undefined);
+      const ui = new UIManager(options, new StorageFeed(options));
       ui.initializeToggleButton();
       const choose = (id: string) => {
         const radio = document.getElementById(id) as HTMLInputElement;
@@ -184,5 +186,75 @@ describe('the new tab page starts with bad stored data', () => {
 
     expect(container.querySelectorAll('.tab-group-container')).toHaveLength(1);
     expect(container.querySelectorAll('.data-container')).toHaveLength(1);
+  });
+});
+
+/**
+ * M4 release review, findings 3 and 7: a change that reaches the starting page while one of its first reads is under
+ * way must win over the older answer, and must be applied before the first render and before the keep-one cleanup.
+ * The starting page's `StorageFeed` listens from before the first read.
+ */
+describe('a storage change that arrives while a first read is under way (findings 3 and 7)', () => {
+  const NEWTAB = 'chrome://newtab/';
+
+  it('a setting changed during the session read is used by the first render', async () => {
+    const fake = installFakeChrome([{ id: 1 }]);
+    loadPageDom();
+    const read = deferred<Record<string, unknown>>();
+    (chrome.storage.session.get as jest.Mock).mockImplementationOnce(() => read.promise);
+    await startPage(); // the session read is held
+
+    fake.emit.storageChanged.emit({ title_font_size: { newValue: 1.75 } } as never, 'sync');
+    read.resolve({});
+    await flushPromises(300);
+
+    expect(document.documentElement.style.getPropertyValue('--dynamic-font-size-title')).toBe('1.75rem');
+  });
+
+  it('a setting changed during the sync read is not replaced by the older read', async () => {
+    const fake = installFakeChrome([{ id: 1 }]);
+    loadPageDom();
+    const read = deferred<Record<string, unknown>>();
+    (chrome.storage.sync.get as jest.Mock).mockImplementationOnce(() => read.promise);
+    await startPage();
+
+    fake.emit.storageChanged.emit({ title_font_size: { newValue: 1.75 } } as never, 'sync');
+    read.resolve({ title_font_size: 1.2 });
+    await flushPromises(300);
+
+    expect(document.documentElement.style.getPropertyValue('--dynamic-font-size-title')).toBe('1.75rem');
+  });
+
+  it('keep-one switched off during the read closes nothing', async () => {
+    const fake = installFakeChrome([
+      { id: 1, index: 0, url: NEWTAB },
+      { id: 2, index: 1, url: NEWTAB },
+    ]);
+    loadPageDom();
+    await chrome.storage.sync.set({ keep_one_tablist: true });
+    const read = deferred<Record<string, unknown>>();
+    (chrome.storage.session.get as jest.Mock).mockImplementationOnce(() => read.promise);
+    await startPage();
+
+    fake.emit.storageChanged.emit({ keep_one_tablist: { oldValue: true, newValue: false } } as never, 'sync');
+    read.resolve({});
+    await flushPromises(300);
+
+    expect(fake.tabs.remove).not.toHaveBeenCalled();
+  });
+
+  it('a fold saved by another page during the session read is shown, not the older answer', async () => {
+    const fake = installFakeChrome([{ id: 1, groupId: 5 }]);
+    fake.addGroup({ id: 5, title: 'G' });
+    const container = loadPageDom();
+    const read = deferred<Record<string, unknown>>();
+    (chrome.storage.session.get as jest.Mock).mockImplementationOnce(() => read.promise);
+    await startPage();
+
+    fake.emit.storageChanged.emit({ groupStates: { newValue: { 5: true } } } as never, 'session');
+    read.resolve({ groupStates: { 5: false } });
+    await flushPromises(300);
+
+    expect(container.querySelector('.tab-group-container')!.classList.contains('collapsed')).toBe(true);
   });
 });

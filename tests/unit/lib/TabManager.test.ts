@@ -236,6 +236,6 @@ describe('keep_one_tablist closes the extra new tab pages of this window (findin
     (page.fake.tabs.remove as jest.Mock).mockRejectedValueOnce(new Error('boom'));
     await renderList(page);
     await flushPromises();
-    expect(logError).toHaveBeenCalledWith('TabManager', expect.stringContaining('1'), expect.any(Error));
+    expect(logError).toHaveBeenCalledWith('KeepOneTabList', expect.stringContaining('1'), expect.any(Error));
   });
 });

@@ -74,3 +74,67 @@ describe('DialogManager keeps its state when a dialog step fails (N6)', () => {
     expect(document.querySelector('dialog')).toBeNull();
   });
 });
+
+/**
+ * M4 release review, finding 5: a selected tab moved to another window while an action dialog was open (its line is
+ * gone). The choice made afterwards must not act on it; Chrome has no "only if still here" call, so the selection is
+ * pruned right before each Chrome call.
+ */
+describe('a selected tab that left the window while a dialog was open is left alone (finding 5)', () => {
+  function setupLeaving(choice: string) {
+    const { manager, internals, group } = setup();
+    const container = (manager as unknown as { tabContainer: HTMLElement }).tabContainer;
+    internals.selectionState.selectedTabIds = new Set(['4', '9']);
+    const leave = () => container.querySelector('[data-tab-id="4"]')!.remove(); // what `onDetached` does to the line
+    jest.spyOn(internals.prompts, 'showActionDialog').mockImplementation(() => {
+      leave();
+      return Promise.resolve(choice);
+    });
+    jest.spyOn(internals.prompts, 'showNameDialog').mockResolvedValue('Name');
+    jest.spyOn(internals.prompts, 'showGroupNameDialog').mockResolvedValue('12');
+    jest.spyOn(internals.prompts, 'showWindowSelectionDialog').mockResolvedValue(7);
+    const create = jest.fn().mockResolvedValue({ id: 8 });
+    const move = jest.fn().mockResolvedValue(undefined);
+    chrome.windows = { create } as never;
+    chrome.tabs.move = move as never;
+    chrome.tabGroups = { update: jest.fn().mockResolvedValue(undefined), move: jest.fn() } as never;
+    return { internals, group, create, move };
+  }
+
+  it('create group: only the tab that stayed is grouped', async () => {
+    const { internals, group } = setupLeaving('create');
+    await internals.endSelection();
+    expect(group).toHaveBeenCalledWith({ tabIds: [9] });
+  });
+
+  it('move to group: only the tab that stayed is grouped', async () => {
+    const { internals, group } = setupLeaving('move');
+    await internals.endSelection();
+    expect(group).toHaveBeenCalledWith({ tabIds: [9], groupId: 12 });
+  });
+
+  it('move to another window: only the tab that stayed is moved', async () => {
+    const { internals, move } = setupLeaving('window');
+    await internals.endSelection();
+    expect(move).toHaveBeenCalledWith([9], { windowId: 7, index: -1 });
+  });
+
+  it('move to a new window: only the tab that stayed is moved', async () => {
+    const { internals, create, move } = setupLeaving('new-window');
+    await internals.endSelection();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(move).toHaveBeenCalledWith([9], { windowId: 8, index: -1 });
+  });
+
+  it.each(['create', 'move', 'window', 'new-window'])(
+    '%s: when every selected tab left, nothing is done and no window is created',
+    async (choice) => {
+      const { internals, group, create, move } = setupLeaving(choice);
+      (internals as unknown as { tabContainer: HTMLElement }).tabContainer.querySelector('[data-tab-id="9"]')!.remove();
+      await internals.endSelection();
+      expect(group).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+      expect(move).not.toHaveBeenCalled();
+    },
+  );
+});

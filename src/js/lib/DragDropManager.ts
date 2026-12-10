@@ -21,6 +21,16 @@ export interface DragState {
 const E_TYPE = 'DragDropManager';
 
 /**
+ * A data type this page puts on every drag it starts itself. `dataTransfer.types` can be read in every drag event,
+ * while the data itself is hidden until `drop` (the "protected mode" of the drag data store), so `dragenter`,
+ * `dragover` and `drag` can tell this page's own drag from selected text, a file or a drag from another window.
+ * It is not a stored contract.
+ * https://developer.mozilla.org/en-US/docs/Web/API/DataTransfer/types
+ * https://html.spec.whatwg.org/multipage/dnd.html#the-drag-data-store
+ */
+const OWN_DRAG_TYPE = 'application/x-tablist-row';
+
+/**
  * Manages drag-and-drop operations for a tab list extension.
  * Handles dragging of tabs and groups via mouse and keyboard, including placeholder positioning and group height adjustments.
  */
@@ -34,6 +44,12 @@ export class DragDropManager {
    * ignored. Not `dragState.draggedElement`: a keyboard drag leaves that set after it ends.
    */
   private mouseDragActive = false;
+  /**
+   * The row or group the mouse drag started on. When a render or a tab removal takes it out of the list the browser
+   * never sends `dragend` to it, so the drag is ended here (`cancelIfOriginGone`) and, as a second line, a drag event
+   * finds the source gone (`isOwnDrag`).
+   */
+  private mouseSource: HTMLElement | null = null;
 
   // Other instance properties
   private readonly dragPlaceholder: DragPlaceholder;
@@ -83,9 +99,32 @@ export class DragDropManager {
     this.dropHandler.setReconcile(reconcile);
   }
 
-  /** Ends a keyboard drag whose row has left the page (after a render). See KeyboardDrag. */
+  /**
+   * Ends a drag, mouse or keyboard, whose row has left the page (after a render, or when its tab left the window or
+   * closed): the placeholder goes and the state is cleared, so nothing that follows (a drop from somewhere else, a
+   * hover) is taken for the old drag. The mouse drag has no event to tell: the browser sends `dragend` to the source,
+   * which is gone. See KeyboardDrag for the keyboard side.
+   * @returns Whether a drag was cancelled.
+   */
   public cancelIfOriginGone(): boolean {
-    return this.keyboard.cancelIfOriginGone();
+    const keyboard = this.keyboard.cancelIfOriginGone();
+    if (!this.mouseDragActive || this.mouseSource?.isConnected) return keyboard;
+    this.endMouseDrag();
+    return true;
+  }
+
+  /**
+   * Whether a drag event belongs to the mouse drag this page started and that is still running: the source is still in
+   * the list and the event carries the marker of this page's drag. A source that is gone ends the drag here.
+   * Anything else (text, a file, another window's tab, a drag with no `dragstart` of this page) is not ours.
+   */
+  private isOwnDrag(e: DragEvent): boolean {
+    if (!this.mouseDragActive) return false;
+    if (!this.mouseSource?.isConnected) {
+      this.endMouseDrag();
+      return false;
+    }
+    return e.dataTransfer?.types.includes(OWN_DRAG_TYPE) ?? false;
   }
 
   /**
@@ -123,6 +162,7 @@ export class DragDropManager {
    */
   private handleDragStart(e: DragEvent): void {
     this.mouseDragActive = false; // a drag whose `dragend` never arrived (its element was re-rendered) must not leak into this one
+    this.mouseSource = null;
     if (isModalOpen()) {
       e.preventDefault(); // second line of defence: no drag starts behind a popup or dialog
       return;
@@ -145,11 +185,13 @@ export class DragDropManager {
     const isGroupDrag = !!groupHeader;
     this.initializeDrag(element, isGroupDrag);
     this.mouseDragActive = true;
+    this.mouseSource = element;
 
     const dataTransfer = e.dataTransfer!;
     dataTransfer.dropEffect = 'move';
     dataTransfer.effectAllowed = 'move';
     dataTransfer.setData('text/plain', isGroupDrag ? element.dataset['groupId']! : element.dataset['tabId']!);
+    dataTransfer.setData(OWN_DRAG_TYPE, '1');
 
     if (!isGroupDrag) {
       const rect = element.getBoundingClientRect();
@@ -167,7 +209,7 @@ export class DragDropManager {
    * @param e - The drag event.
    */
   private handleDrag(e: DragEvent): void {
-    if (!this.mouseDragActive) return;
+    if (!this.isOwnDrag(e)) return;
     const mouseY = e.clientY + this.container.scrollTop;
     if (mouseY === 0 && e.clientY === 0) return;
 
@@ -182,7 +224,7 @@ export class DragDropManager {
    */
   private handleDragEnter(e: DragEvent): void {
     e.preventDefault(); // also for drags this page did not start: without it a drop would navigate the page
-    if (!this.mouseDragActive) return;
+    if (!this.isOwnDrag(e)) return;
     const mouseY = e.clientY + this.container.scrollTop;
     this.lastMouseY = mouseY;
     this.dragPlaceholder.updatePlaceholderPosition(mouseY);
@@ -194,6 +236,9 @@ export class DragDropManager {
    * @param e - The dragleave event.
    */
   private handleDragLeave(e: DragEvent): void {
+    // A `dragleave` of a drag that is not this page's mouse drag (a favicon image dragged out of the list during a
+    // keyboard drag, selected text) must not take the placeholder of another operation away.
+    if (!this.isOwnDrag(e)) return;
     const rect = this.container.getBoundingClientRect();
     const mouseY = e.clientY;
     if (mouseY < rect.top || mouseY > rect.bottom) {
@@ -209,7 +254,7 @@ export class DragDropManager {
    */
   private handleDrop(e: DragEvent): void {
     e.preventDefault();
-    if (!this.mouseDragActive || !this.dragState.draggedElement || !this.dragPlaceholder.placeholder) return;
+    if (!this.isOwnDrag(e) || !this.dragState.draggedElement || !this.dragPlaceholder.placeholder) return;
 
     const targetContainer = this.dragPlaceholder.placeholder.parentNode as HTMLElement;
     targetContainer.insertBefore(this.dragState.draggedElement, this.dragPlaceholder.placeholder);
@@ -223,7 +268,13 @@ export class DragDropManager {
    */
   private handleDragEnd(): void {
     if (!this.mouseDragActive) return;
+    this.endMouseDrag();
+  }
+
+  /** Ends the mouse drag in progress: the row is shown again, the placeholder and the drag state are cleared. */
+  private endMouseDrag(): void {
     this.mouseDragActive = false;
+    this.mouseSource = null;
     const element = this.dragState.draggedElement;
     if (element) {
       element.classList.remove(this.dragState.isGroupDrag ? 'dragging-group' : 'dragging');

@@ -6,6 +6,7 @@
 import type { Options } from './constants';
 import { FaviconHandler } from './Favicons';
 import { GroupManager } from './GroupManager';
+import { closeExtraTabListTabs, NEW_TAB_URL } from './KeepOneTabList';
 import { logError, logInfo } from './logging';
 import { setupFaviconActivation, setupTabActions } from './TabActions';
 import { TabKeyboardNavigation } from './TabKeyboardNavigation';
@@ -293,22 +294,6 @@ export class TabManager {
     this.clearList(groupManager);
     const fragment = document.createDocumentFragment();
     const sortedTabs = tabs.sort((a, b) => a.index - b.index);
-    // Find all newtab instances
-    const newtabInstances = sortedTabs.filter((tab) => tab.url === 'chrome://newtab/');
-    if (newtabInstances.length > 1) {
-      // Remove all newtab instances except the last one
-      if (this.options?.keep_one_tablist) {
-        // Remove all newtab instances except the last one
-        newtabInstances.slice(0, -1).forEach((tab) => {
-          if (tab.id && !tab.active) {
-            chrome.tabs
-              .remove(tab.id)
-              .catch((err) => logError(E_TYPE, `Failed to close the extra TabList tab ${tab.id}`, err));
-          }
-        });
-      }
-    }
-
     const tabLinePromises = sortedTabs.map((tab) => {
       return this.createTabLine(tab);
     });
@@ -336,7 +321,24 @@ export class TabManager {
     sortedTabs.forEach((tab, index) => {
       if (tabLines[index]) this.trackRecent(tab);
     });
+    this.closeExtraNewTabs(sortedTabs);
     return 'committed';
+  }
+
+  /**
+   * "Keep one TabList": with more than one new tab page in the window, closes the inactive ones except the last.
+   * Only after a committed render, and each candidate is read again right before it is closed (KeepOneTabList).
+   */
+  private closeExtraNewTabs(sortedTabs: chrome.tabs.Tab[]): void {
+    if (!this.options?.keep_one_tablist) return;
+    const newTabs = sortedTabs.filter((tab) => tab.url === NEW_TAB_URL);
+    const keeper = newTabs[newTabs.length - 1];
+    if (!keeper || newTabs.length < 2) return;
+    closeExtraTabListTabs(
+      newTabs.slice(0, -1).filter((tab) => !tab.active),
+      keeper,
+      () => !!this.options?.keep_one_tablist,
+    ).catch((err) => logError(E_TYPE, 'The cleanup of extra TabList tabs failed', err));
   }
 
   /** Empties the list and everything that describes its lines, so the page's state matches the empty DOM. */

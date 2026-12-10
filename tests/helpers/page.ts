@@ -7,6 +7,7 @@ import { TabManager } from '../../src/js/lib/TabManager';
 import { GroupManager } from '../../src/js/lib/GroupManager';
 import { DragDropManager } from '../../src/js/lib/DragDropManager';
 import { EventListenerManager } from '../../src/js/lib/EventListenerManager';
+import { StorageFeed } from '../../src/js/lib/StorageFeed';
 import { UIManager } from '../../src/js/lib/UIManager';
 import { installFakeChrome, WINDOW_ID } from './fakeChrome';
 import { loadPageDom } from './dom';
@@ -26,9 +27,19 @@ export function buildPage(
   const tabManager = new TabManager(container, options, debounceRender);
   const groupManager = new GroupManager(container, opts.groupStates ?? {}, options);
   const dragDropManager = new DragDropManager(container, groupManager);
-  const uiManager = new UIManager(options);
-  new EventListenerManager(container, tabManager, groupManager, dragDropManager, uiManager, options, debounceRender);
-  return { fake, container, options, tabManager, groupManager, dragDropManager, uiManager, debounceRender };
+  const feed = new StorageFeed(options);
+  const uiManager = new UIManager(options, feed);
+  new EventListenerManager(
+    container,
+    tabManager,
+    groupManager,
+    dragDropManager,
+    uiManager,
+    options,
+    debounceRender,
+    feed,
+  );
+  return { fake, feed, container, options, tabManager, groupManager, dragDropManager, uiManager, debounceRender };
 }
 
 /**

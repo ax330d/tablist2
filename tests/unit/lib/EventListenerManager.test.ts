@@ -56,7 +56,7 @@ describe('storage.onChanged for sync settings', () => {
       'sync',
     );
     expect(page.options.show_full_title).toBe(true);
-    expect(logError).toHaveBeenCalledWith('EventListenerManager', expect.stringContaining('not_an_option'));
+    expect(logError).toHaveBeenCalledWith('StorageFeed', expect.stringContaining('not_an_option'));
   });
 
   it('does not re-render when only unknown keys changed', () => {

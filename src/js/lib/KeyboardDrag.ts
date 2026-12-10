@@ -172,10 +172,16 @@ export class KeyboardDrag {
    */
   private dropKeyboardDrag(): void {
     const draggedElement = this.dragState.draggedElement;
+    if (!draggedElement) return;
     const dropPlaceholder = this.dragPlaceholder.placeholder;
-    if (!draggedElement || !dropPlaceholder) return;
-
-    const targetContainer = dropPlaceholder.parentNode as HTMLElement;
+    const targetContainer = dropPlaceholder?.parentNode as HTMLElement | null | undefined;
+    if (!dropPlaceholder || !targetContainer) {
+      // Nothing to drop at (something else took the placeholder out): end the drag without moving anything.
+      this.dragPlaceholder.removePlaceholder();
+      this.resetDragState(draggedElement);
+      logError(E_TYPE, 'The drop placeholder is not in the list; the keyboard drag is cancelled');
+      return;
+    }
     targetContainer.insertBefore(draggedElement, dropPlaceholder);
     this.dropHandler.handleDropLogic(draggedElement, targetContainer);
     this.dropHandler.finalizeDrop(targetContainer);

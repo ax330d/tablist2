@@ -4,6 +4,7 @@
  * order of the drag positions, not from pixels; what pixels decide goes into the smoke test.
  */
 import { DialogManager } from '../../../src/js/lib/DialogManager';
+import { dragFirer } from '../../helpers/dragData';
 import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { logError } from '../../../src/js/lib/logging';
@@ -205,11 +206,7 @@ describe('keyboard move', () => {
 });
 
 describe('mouse move', () => {
-  function fire(target: Node, type: string, extra: object = {}) {
-    const e = new Event(type, { bubbles: true, cancelable: true });
-    Object.assign(e, { dataTransfer: { setData: jest.fn(), setDragImage: jest.fn() }, clientY: 10 }, extra);
-    target.dispatchEvent(e);
-  }
+  const fire = dragFirer();
 
   it('dragging a tab by its handle and dropping it moves the tab in Chrome', async () => {
     const page = await setup();
@@ -311,6 +308,105 @@ describe('mouse move', () => {
     fire(page.header(), 'dragend');
     await settle();
     expect(page.fake.tabGroups.move).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a mouse drag whose source leaves the list (M4 release review, finding 4)', () => {
+  /** Starts a mouse drag on tab 1's handle and moves over the list, so a placeholder is showing. */
+  async function dragTabOne(page: Page) {
+    const fire = dragFirer();
+    const handle = page.line(1).querySelector('.drag-handle')!;
+    fire(handle, 'dragstart');
+    fire(page.container, 'dragenter');
+    expect(page.container.querySelector('.drop-placeholder')).not.toBeNull();
+    return { fire, handle };
+  }
+
+  /** What Chrome sends for text dragged in from outside: no `dragstart` on this page. */
+  const foreignDrop = (page: Page) => {
+    const fire = dragFirer();
+    ['dragenter', 'dragover', 'drop'].forEach((type) => fire(page.container, type));
+  };
+
+  it.each([
+    ['its tab left the window (onDetached)', (p: Page) => p.tabManager.removeTabLine(1)],
+    ['a render replaced its row', (p: Page) => (p.container.innerHTML = '')],
+  ])('ends the drag when %s, and a later foreign drop moves nothing', async (_name, takeOut) => {
+    const page = await setup();
+    await dragTabOne(page);
+    takeOut(page);
+    expect(page.dragDropManager.cancelIfOriginGone()).toBe(true);
+    expect(page.container.querySelector('.drop-placeholder')).toBeNull();
+    expect(page.dragDropManager.dragState.draggedElement).toBeNull();
+
+    foreignDrop(page);
+    await settle();
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    expect(page.container.querySelector('.drop-placeholder')).toBeNull();
+  });
+
+  it('does not use the old source even when nothing called cancelIfOriginGone (second line of defence)', async () => {
+    const page = await setup();
+    const { fire } = await dragTabOne(page);
+    page.tabManager.removeTabLine(1);
+    fire(page.container, 'dragenter'); // still carries the marker of the old drag
+    fire(page.container, 'drop');
+    await settle();
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    expect(page.dragDropManager.dragState.draggedElement).toBeNull();
+  });
+
+  it('a foreign drop with no dragstart of this page moves nothing, even right after a finished mouse drag', async () => {
+    const page = await setup();
+    const { fire, handle } = await dragTabOne(page);
+    fire(handle, 'dragend');
+    foreignDrop(page);
+    await settle();
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+  });
+
+  it('a foreign drop while the source is still in the list but its dragend never came moves nothing', async () => {
+    const page = await setup();
+    await dragTabOne(page); // no dragend
+    foreignDrop(page);
+    await settle();
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+  });
+
+  it("a drop of the page's own drag still moves the tab (the control)", async () => {
+    const page = await setup();
+    const { fire, handle } = await dragTabOne(page);
+    fire(page.container, 'drop');
+    fire(handle, 'dragend');
+    await settle();
+    expect(page.fake.tabs.move).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a foreign dragleave during a keyboard drag (M4 release review, finding 6)', () => {
+  it('keeps the keyboard placeholder, and Enter drops without an error', async () => {
+    const page = await setup();
+    key(page.line(1), 'd');
+    expect(page.container.querySelector('.drop-placeholder')).not.toBeNull();
+    const leave = new Event('dragleave', { bubbles: true });
+    Object.assign(leave, { clientY: -50, dataTransfer: { types: [] } }); // the favicon image dragged above the list
+    page.container.dispatchEvent(leave);
+    expect(page.container.querySelector('.drop-placeholder')).not.toBeNull();
+    key(page.line(1), 'ArrowDown');
+    key(page.line(1), 'Enter');
+    await settle();
+    expect(page.container.querySelector('.dragging')).toBeNull();
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it('a drop with no placeholder in the list cancels the keyboard drag cleanly', async () => {
+    const page = await setup();
+    key(page.line(1), 'd');
+    page.container.querySelector('.drop-placeholder')!.remove();
+    key(page.line(1), 'Enter');
+    await settle();
+    expect(page.container.querySelector('.dragging')).toBeNull();
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
   });
 });
 

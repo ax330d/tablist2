@@ -9,7 +9,8 @@ import { DragDropManager } from './lib/DragDropManager';
 import { EventListenerManager } from './lib/EventListenerManager';
 import { DialogManager } from './lib/DialogManager';
 import { KEY_OPTIONS, type Options } from './lib/constants';
-import { OptionRevisions, parseOptions } from './lib/settings';
+import { parseOptions } from './lib/settings';
+import { StorageFeed } from './lib/StorageFeed';
 import { logError } from './lib/logging';
 import { mirrorTheme } from './lib/themeMirror';
 import { UIManager } from './lib/UIManager';
@@ -45,10 +46,12 @@ export class NewTabPage {
    * Initializes the NewTabPage with UI manager and options, setting up all managers.
    * @param {UIManager} uiManager - The UI manager instance.
    * @param {Options} options - Configuration options for the extension.
+   * @param {StorageFeed} feed - The page's storage listener, created before the first read.
    */
   constructor(
     private uiManager: UIManager,
     private options: Options,
+    private feed: StorageFeed,
   ) {
     this.container = document.getElementById('tabs-container') as HTMLDivElement;
     if (!this.container) throw new Error('Tabs container not found');
@@ -78,16 +81,17 @@ export class NewTabPage {
   }
 
   /**
-   * Reads the saved fold state of the groups; an unreadable or malformed value gives an empty state.
+   * Reads the saved fold state of the groups; an unreadable or malformed value gives an empty state. A fold another
+   * page saved while the read was under way is newer than the answer and wins (`StorageFeed.groupStatesOr`).
    */
   private async readGroupStates(): Promise<ReturnType<typeof parseGroupStates>> {
+    let read: unknown;
     try {
-      const data = await chrome.storage.session.get('groupStates');
-      return parseGroupStates(data['groupStates']);
+      read = (await chrome.storage.session.get('groupStates'))['groupStates'];
     } catch (err) {
       logError('initRendering', 'Failed to read the group fold states', err);
-      return {};
     }
+    return parseGroupStates(this.feed.groupStatesOr(read));
   }
 
   /**
@@ -108,6 +112,7 @@ export class NewTabPage {
       this.uiManager,
       this.options,
       this.requestRender,
+      this.feed,
     );
 
     this.uiManager.setupUI(this.container, this.tabManager);
@@ -122,20 +127,21 @@ export class NewTabPage {
 }
 
 async function main() {
-  // The manager listens for theme changes from here on, before the first read, so a change that arrives while the
-  // read is under way is kept and the older read does not replace it (or the theme mirror).
-  const revisions = new OptionRevisions();
+  // The feed listens to every sync and session change from here on, before the first read, so a change that arrives
+  // while a read is under way is already in `options` (or kept for the folds) and the older answer does not replace
+  // it. The first render, the style and the keep-one cleanup all happen after this point.
   const options = parseOptions(undefined);
-  const uiManager = new UIManager(options, revisions);
+  const feed = new StorageFeed(options);
+  const uiManager = new UIManager(options, feed);
   try {
-    revisions.mergeRead(options, parseOptions(await chrome.storage.sync.get(KEY_OPTIONS)));
-    if (!revisions.wasObserved('theme_switch')) mirrorTheme(options.theme_switch);
+    feed.revisions.mergeRead(options, parseOptions(await chrome.storage.sync.get(KEY_OPTIONS)));
+    if (!feed.revisions.wasObserved('theme_switch')) mirrorTheme(options.theme_switch);
   } catch (err) {
     logError('main', 'Failed to read the settings, using the defaults', err);
   }
   uiManager.checkStyles();
   uiManager.checkUserTheme();
-  const page = new NewTabPage(uiManager, options);
+  const page = new NewTabPage(uiManager, options, feed);
   await page.initRendering();
 }
 

@@ -13,11 +13,22 @@ export class WindowMover {
   /**
    * @param selectionState - The selection owned by DialogManager (shared, read only here).
    * @param prompts - Where the target window is asked for.
+   * @param pruneSelection - Drops the tabs and groups that have left the list from the selection (DialogManager).
+   *   Called right before each Chrome call that acts on the selection, after every dialog and every `await`: a tab
+   *   that was moved to another window meanwhile must not be moved again from here.
+   *   Remaining interval: a tab that left whose `onDetached` has not reached the page yet is still in the list.
    */
   constructor(
     private selectionState: SelectionState,
     private prompts: DialogPrompts,
+    private pruneSelection: () => void,
   ) {}
+
+  /** Whether anything is selected that is still in the list (after pruning). */
+  private hasSelection(): boolean {
+    this.pruneSelection();
+    return this.selectionState.selectedTabIds.size > 0 || this.selectionState.selectedGroupIds.size > 0;
+  }
 
   /**
    * Moves selected tabs and/or groups to a new window.
@@ -25,6 +36,7 @@ export class WindowMover {
    */
   public async moveToNewWindow(): Promise<void> {
     try {
+      if (!this.hasSelection()) return; // everything selected left the list while the dialog was open: no empty window
       const newWindow = await chrome.windows.create({});
       // windows.create can resolve with undefined when the window could not be created.
       if (!newWindow?.id) {
@@ -61,12 +73,15 @@ export class WindowMover {
    * https://developer.chrome.com/docs/extensions/reference/api/tabs#method-move
    */
   private async moveSelectionTo(windowId: number): Promise<void> {
+    // The window may have been created or chosen long after the selection was made: ask again what is still selected.
+    if (!this.hasSelection()) return;
     for (const groupIdStr of this.selectionState.selectedGroupIds) {
       const groupId = parseInt(groupIdStr, 10);
       if (!isNaN(groupId)) {
         await chrome.tabGroups.move(groupId, { windowId, index: -1 });
       }
     }
+    this.pruneSelection(); // a group's move was awaited above; a tab may have left meanwhile
     if (this.selectionState.selectedTabIds.size > 0) {
       const tabIds = Array.from(this.selectionState.selectedTabIds).map((id) => parseInt(id, 10));
       await chrome.tabs.move(tabIds, { windowId, index: -1 });

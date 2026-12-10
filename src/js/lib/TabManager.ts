@@ -14,6 +14,18 @@ import { isSecureUrl, days, updateDomIndices } from './utils';
 
 const E_TYPE = 'TabManager';
 
+/**
+ * Shows what a toggle button does now: its glyph, tooltip and accessible name change together (the button shows the
+ * action, so "Unpin tab" while the tab is pinned). Written only when the state changed since the last call, as
+ * this runs for every line on every render and update (a hot path); the template starts in the "Pin" / "Mute" state.
+ */
+function setActionState(button: HTMLElement, glyph: string, label: string): void {
+  if (button.textContent === glyph) return;
+  button.textContent = glyph;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+}
+
 /** What a render needs to tell whether the tabs it was given are still the window's tabs: see `currentRevision`. */
 export interface SnapshotMark {
   revision: number;
@@ -184,9 +196,7 @@ export class TabManager {
     const pinIcon = tabLine.querySelector(selectors.pin) as HTMLElement | null;
     if (pinIcon) {
       const spanIcon = tabLine.querySelector('.options-container-pin') as HTMLElement | null;
-      if (spanIcon) {
-        tab.pinned ? (spanIcon.textContent = 'keep_off') : (spanIcon.textContent = 'keep');
-      }
+      if (spanIcon) setActionState(spanIcon, tab.pinned ? 'keep_off' : 'keep', tab.pinned ? 'Unpin tab' : 'Pin tab');
       pinIcon.style.display = tab.pinned ? 'initial' : 'none';
     }
 
@@ -194,7 +204,8 @@ export class TabManager {
     if (muteIcon) {
       const spanIcon = tabLine.querySelector('.options-container-mute') as HTMLElement | null;
       if (spanIcon) {
-        tab.mutedInfo?.muted ? (spanIcon.textContent = 'music_note') : (spanIcon.textContent = 'music_off');
+        const muted = !!tab.mutedInfo?.muted;
+        setActionState(spanIcon, muted ? 'music_note' : 'music_off', muted ? 'Unmute tab' : 'Mute tab');
       }
       muteIcon.style.display = tab.mutedInfo?.muted ? 'initial' : 'none';
     }

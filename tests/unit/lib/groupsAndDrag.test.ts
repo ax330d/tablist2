@@ -500,3 +500,31 @@ describe('group from the selection dialog', () => {
     expect(window.alert).toHaveBeenCalledTimes(1);
   });
 });
+
+/**
+ * M4 release review, finding 9: with "Hide TabList" a row that is `display: none` cannot take focus, so Shift+arrow
+ * must go on to the next visible row, forward, backward and around the end. jsdom has no layout, so the hidden row is
+ * marked with the class the page puts on it (`.hidden`, `display: none` in newtab.css). Order in the list: tab 1,
+ * tab 2, the header of group 5, tabs 3 and 4, tab 5.
+ */
+describe('Shift+arrow skips hidden TabList rows (finding 9)', () => {
+  const shiftArrow = (el: Element, key: 'ArrowUp' | 'ArrowDown') =>
+    el.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true, cancelable: true }));
+  const focusedId = () => Number((document.activeElement as HTMLElement | null)?.dataset['tabId'] ?? 0);
+
+  it.each([
+    ['forward past a hidden row', [2], 1, 'ArrowDown', 'header'],
+    ['backward past a hidden row', [2], 'header', 'ArrowUp', 1],
+    ['forward around the end past a hidden last row', [5], 4, 'ArrowDown', 1],
+    ['backward around the start past a hidden first row', [1], 2, 'ArrowUp', 5],
+    ['forward past two hidden rows', [1, 2], 5, 'ArrowDown', 'header'],
+  ] as const)('%s', async (_name, hidden, from, key, to) => {
+    const page = await setup();
+    hidden.forEach((id) => page.line(id).classList.add('hidden'));
+    const start = from === 'header' ? page.header() : page.line(from);
+    start.focus();
+    shiftArrow(start, key);
+    if (to === 'header') expect(document.activeElement).toBe(page.header());
+    else expect(focusedId()).toBe(to);
+  });
+});

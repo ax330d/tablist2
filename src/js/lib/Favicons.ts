@@ -100,6 +100,14 @@ function extensionIcon(): string {
 }
 
 /**
+ * Schemes of pages that have no site to ask for an icon, with or without `//` after the colon and whatever follows
+ * (`javascript:123`, `about:123`, `tel:123` and `data://host/x` are not hosts with a port). Checked before
+ * `NO_AUTHORITY_URL`, whose port exception is only for schemes that are not known.
+ * https://url.spec.whatwg.org/#url-parsing
+ */
+const NO_SITE_SCHEME = /^(about|javascript|tel|data|blob|mailto|view-source):/i;
+
+/**
  * A scheme without `//` (`data:text/html,...`, `about:blank`, `javascript:...`). A colon followed by a port number
  * (`localhost:3000/a`) is a host with a port, which gets `https://` like any address without a scheme.
  * https://url.spec.whatwg.org/#url-parsing
@@ -131,7 +139,7 @@ export class FaviconHandler {
     }
 
     // `data:`, `about:blank` and the like have a scheme but no `//` and no site to ask for an icon.
-    if (NO_AUTHORITY_URL.test(urlStr)) {
+    if (NO_SITE_SCHEME.test(urlStr) || NO_AUTHORITY_URL.test(urlStr)) {
       return FALLBACK_ICON;
     }
 

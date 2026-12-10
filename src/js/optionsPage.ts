@@ -10,6 +10,7 @@ import { type Options, type SelectedStyle, DEFAULT_OPTIONS, KEY_OPTIONS, RESTRIC
 import { applyOptionChanges, isOptionKey, OptionRevisions, parseOptions, validOption } from './lib/settings';
 import { showPopup } from './lib/popup';
 import { mirrorTheme } from './lib/themeMirror';
+import { systemPrefersDark, watchSystemTheme } from './lib/systemTheme';
 import { logError } from './lib/logging';
 
 import {
@@ -59,6 +60,10 @@ class OptionsManager {
 
     try {
       this.wireOnce();
+      // "Follow OS" follows the system while the page is open; the preview colours of the form stay.
+      watchSystemTheme(() => {
+        if (this.ready && this.options.theme_switch === 'follow_os') this.checkUserTheme(this.previewOptions());
+      });
       this.populateForm();
       this.checkUserTheme(this.options);
       this.ready = true;
@@ -246,9 +251,7 @@ class OptionsManager {
   /** Applies the theme to the page for `opts` (colours, angles) and marks the chosen theme button. */
   private checkUserTheme(opts: Options): void {
     const themeSwitch = this.options.theme_switch;
-    const dark =
-      themeSwitch === 'dark_mode' ||
-      (themeSwitch === 'follow_os' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    const dark = themeSwitch === 'dark_mode' || (themeSwitch === 'follow_os' && systemPrefersDark());
     if (dark) setThemeStyles(opts.dark_from_color, opts.dark_to_color, opts.dark_radius, 'dark');
     else setThemeStyles(opts.light_from_color, opts.light_to_color, opts.light_radius, 'light');
 

@@ -235,7 +235,7 @@ npm skips the install scripts of dependencies unless `allowScripts` in `package.
 
 ```bash
 npm run browsers        # once after npm ci: Chrome for Testing into .cache/puppeteer (git-ignored), nothing in your home folder
-npm run test:browser    # builds check-build/ and runs the 90 tests (about 40 s)
+npm run test:browser    # builds check-build/ and runs the 95 tests (about 42 s)
 npm run browsers:132 && npm run test:browser:132   # the behaviour tests on Chrome 132, the minimum (screenshots skipped)
 ```
 

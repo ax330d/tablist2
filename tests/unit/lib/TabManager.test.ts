@@ -239,3 +239,50 @@ describe('keep_one_tablist closes the extra new tab pages of this window (findin
     expect(logError).toHaveBeenCalledWith('KeepOneTabList', expect.stringContaining('1'), expect.any(Error));
   });
 });
+
+/**
+ * M4 release review, finding 14: the pin and mute buttons show the action, so while a tab is pinned or muted their
+ * glyph, tooltip and accessible name all say "Unpin tab" / "Unmute tab", and go back when the state does.
+ */
+describe('pin and mute buttons name the action they do now (finding 14)', () => {
+  async function lineOf(tab: Partial<chrome.tabs.Tab>) {
+    getManifest.mockReturnValue(manifestWithNewTab());
+    const page = buildPage({ tabs: [{ ...tab, id: 1 }] });
+    await renderList(page);
+    const line = page.container.querySelector<HTMLElement>('[data-tab-id="1"]')!;
+    const names = () =>
+      (['pin', 'mute'] as const).map((n) => {
+        const b = line.querySelector<HTMLElement>(`.options-container-${n}`)!;
+        return [b.textContent, b.title, b.getAttribute('aria-label')];
+      });
+    return { page, line, names };
+  }
+
+  it('starts as "Pin tab" and "Mute tab" for a tab that is neither', async () => {
+    const { names } = await lineOf({});
+    expect(names()).toEqual([
+      ['keep', 'Pin tab', 'Pin tab'],
+      ['music_off', 'Mute tab', 'Mute tab'],
+    ]);
+  });
+
+  it('says "Unpin tab" and "Unmute tab" for a pinned, muted tab', async () => {
+    const { names } = await lineOf({ pinned: true, mutedInfo: { muted: true } });
+    expect(names()).toEqual([
+      ['keep_off', 'Unpin tab', 'Unpin tab'],
+      ['music_note', 'Unmute tab', 'Unmute tab'],
+    ]);
+  });
+
+  it('follows an update in both directions', async () => {
+    const { page, line, names } = await lineOf({});
+    const tab = page.fake.state.tabs.get(1)!;
+    await page.tabManager.updateTabContent(line, { ...tab, pinned: true, mutedInfo: { muted: true } });
+    expect(names().map(([, title]) => title)).toEqual(['Unpin tab', 'Unmute tab']);
+    await page.tabManager.updateTabContent(line, { ...tab, pinned: false, mutedInfo: { muted: false } });
+    expect(names()).toEqual([
+      ['keep', 'Pin tab', 'Pin tab'],
+      ['music_off', 'Mute tab', 'Mute tab'],
+    ]);
+  });
+});

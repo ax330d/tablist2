@@ -4,6 +4,7 @@
  * changes from other pages; Restore Defaults wires nothing twice (finding 12); the theme mirror in `localStorage`
  * only ever holds a value that sync confirmed (finding 15, docs/design.md §3.2). The markup is the real page.
  */
+import { installFakeMatchMedia, setSystemDark } from '../helpers/fakeMatchMedia';
 import { DEFAULT_OPTIONS } from '../../src/js/lib/constants';
 import { installFakeChrome } from '../helpers/fakeChrome';
 import { loadOptionsDom } from '../helpers/optionsDom';
@@ -15,8 +16,6 @@ jest.mock('../../src/js/lib/logging', () => jest.requireActual('../helpers/loggi
 
 beforeAll(() => {
   installDialogPolyfill();
-  // jsdom has no matchMedia; the page asks it for "follow the OS" themes.
-  window.matchMedia = jest.fn().mockReturnValue({ matches: false });
 });
 
 type Fake = ReturnType<typeof installFakeChrome>;
@@ -428,9 +427,7 @@ describe('after a rejected or normalised edit the control and the preview show t
 });
 
 describe('the page is shown even when its set-up fails after the settings were read', () => {
-  afterEach(() => {
-    window.matchMedia = jest.fn().mockReturnValue({ matches: false });
-  });
+  afterEach(() => installFakeMatchMedia());
 
   it('removes `preload` and logs the error', async () => {
     document.body.classList.add('preload'); // options.html has it on <body>; loadOptionsDom replaces only the content
@@ -444,5 +441,28 @@ describe('the page is shown even when its set-up fails after the settings were r
 
     expect(document.body.classList.contains('preload')).toBe(false);
     expect(logError).toHaveBeenCalledWith('OptionsManager', 'Failed to initialise the options page', expect.any(Error));
+  });
+});
+
+/** M4 release review, finding 15: "Follow OS" follows a change of the system colour scheme while the page is open. */
+describe('the options page follows the system colour scheme (finding 15)', () => {
+  it('re-applies the theme when the system switches, under "Follow OS"', async () => {
+    await startPage({ theme_switch: 'follow_os' });
+    expect(document.documentElement.getAttribute('color-mode')).toBe('light');
+    setSystemDark(true);
+    expect(document.documentElement.getAttribute('color-mode')).toBe('dark');
+    setSystemDark(false);
+    expect(document.documentElement.getAttribute('color-mode')).toBe('light');
+  });
+
+  it.each(['dark_mode', 'light_mode'])('ignores a system change under %s', async (theme) => {
+    await startPage({ theme_switch: theme });
+    const before = document.documentElement.getAttribute('color-mode');
+    // Re-applying would give the same result, so the test counts the style writes instead.
+    const write = jest.spyOn(CSSStyleDeclaration.prototype, 'setProperty');
+    setSystemDark(true);
+    expect(write).not.toHaveBeenCalled();
+    write.mockRestore();
+    expect(document.documentElement.getAttribute('color-mode')).toBe(before);
   });
 });

@@ -1,7 +1,11 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'jsdom',
-  setupFilesAfterEnv: ['jest-webextension-mock', '<rootDir>/tests/helpers/setupFakeLocks.ts'],
+  setupFilesAfterEnv: [
+    'jest-webextension-mock',
+    '<rootDir>/tests/helpers/setupFakeLocks.ts',
+    '<rootDir>/tests/helpers/setupMatchMedia.ts',
+  ],
   testMatch: ['**/tests/**/*.test.ts'],
   // Real-Chrome tests: run by `npm run test:browser` (jest.browser.config.js), not by `npm test`.
   testPathIgnorePatterns: ['/node_modules/', '/tests/browser/'],

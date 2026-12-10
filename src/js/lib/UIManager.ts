@@ -9,6 +9,7 @@ import { showPopup } from './popup';
 import { validOption, type OptionRevisions } from './settings';
 import type { StorageFeed } from './StorageFeed';
 import { mirrorTheme } from './themeMirror';
+import { systemPrefersDark, watchSystemTheme } from './systemTheme';
 import { TabManager } from './TabManager';
 
 const E_TYPE = 'UIManager';
@@ -57,6 +58,10 @@ export class UIManager {
         this.checkUserTheme();
       },
     });
+    // "Follow OS" follows the system while the page is open, not only at load.
+    watchSystemTheme(() => {
+      if (this.options.theme_switch === 'follow_os') this.checkStyles();
+    });
   }
 
   /** Applies the font sizes, the theme, the interface style and the compact view from the settings. */
@@ -67,7 +72,7 @@ export class UIManager {
 
     switch (this.options.theme_switch) {
       case 'follow_os':
-        window.matchMedia('(prefers-color-scheme: dark)').matches ? this.enableDarkTheme() : this.enableLightTheme();
+        systemPrefersDark() ? this.enableDarkTheme() : this.enableLightTheme();
         break;
       case 'dark_mode':
         this.enableDarkTheme();
@@ -86,8 +91,14 @@ export class UIManager {
     this.options.compact_view ? root.setAttribute('ui-view', 'compact') : root.removeAttribute('ui-view');
   }
 
-  /** Marks the chosen theme button and shows the page (removes the `preload` class). */
+  /**
+   * Marks the chosen theme button, checks its radio (the radio shows the applied theme, also when it was set by a
+   * saved choice or another page, and again after a save failed) and shows the page (removes the `preload` class).
+   */
   public checkUserTheme(): void {
+    document
+      .querySelectorAll<HTMLInputElement>('input[name="theme_switch"]')
+      .forEach((radio) => (radio.checked = radio.value === this.options.theme_switch));
     document.querySelectorAll('.mode-item').forEach((label) => label.classList.remove('selected'));
     const label = document.querySelector(`label[for="${this.options.theme_switch}"]`) as HTMLElement | null;
     if (label) label.classList.add('selected');
@@ -131,6 +142,7 @@ export class UIManager {
           .catch((err) => {
             this.pendingThemeSave = null;
             logError(E_TYPE, 'Failed to save the theme', err);
+            this.checkUserTheme(); // the radio goes back to the theme that is stored and applied
           });
       }),
     );

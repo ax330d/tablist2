@@ -58,6 +58,19 @@ describe('FaviconHandler.faviconURL', () => {
   // B1 (M3b): a scheme without `//` got `https://` in front, `new URL` threw and an error was logged.
   const FALLBACK = '/broken_image_24dp_UNDEFINED_FILL0_wght400_GRAD0_opsz24.png';
 
+  // M4 release review, finding 16: a number after a known page scheme is not a port (`javascript:123` is no host).
+  it.each([
+    'javascript:123',
+    'about:123',
+    'tel:123',
+    'javascript:123456',
+    'data://host/path,hello',
+    'view-source:https://example.com/',
+  ])('gives %s the fallback icon without logging an error (finding 16)', async (page) => {
+    await expect(new FaviconHandler().faviconURL(page)).resolves.toBe(FALLBACK);
+    expect(logError).not.toHaveBeenCalled();
+  });
+
   it.each(['data:text/html,<title>D</title>', 'about:blank', 'javascript:void(0)', 'blob:null/1234', 'mailto:a@b.c'])(
     'gives %s the fallback icon without logging an error (B1)',
     async (page) => {

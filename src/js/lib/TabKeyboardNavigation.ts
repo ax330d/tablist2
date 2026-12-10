@@ -79,10 +79,11 @@ export class TabKeyboardNavigation {
       if (!e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
       e.preventDefault();
 
-      // Lines inside the content of a folded group are inert: not reachable, so not in the cycle.
+      // Lines inside the content of a folded group are inert and "Hide TabList" rows are `display: none`: focus cannot
+      // land on either, so they are not in the cycle (a hidden row in it made the key stay on the current row).
       const focusableElements = Array.from(
         this.container.querySelectorAll<HTMLElement>('.data-container[tabindex="0"], .tab-group-header[tabindex="0"]'),
-      ).filter((el) => !el.closest('[inert]'));
+      ).filter((el) => !el.closest('[inert], .hidden'));
       const currentIndex = focusableElements.indexOf(activeElement);
       if (currentIndex === -1) return;
 

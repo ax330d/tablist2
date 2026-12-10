@@ -5,6 +5,7 @@ import { loadPageDom } from '../helpers/dom';
 import { deferred, flushPromises } from '../helpers/deferred';
 import { UIManager } from '../../src/js/lib/UIManager';
 import { StorageFeed } from '../../src/js/lib/StorageFeed';
+import { setSystemDark } from '../helpers/fakeMatchMedia';
 
 jest.mock('../../src/js/lib/logging', () => jest.requireActual('../helpers/loggingMock').loggingMock());
 jest.mock('../../src/js/lib/Favicons', () => jest.requireActual('../helpers/faviconsMock').faviconsMock());
@@ -256,5 +257,68 @@ describe('a storage change that arrives while a first read is under way (finding
     await flushPromises(300);
 
     expect(container.querySelector('.tab-group-container')!.classList.contains('collapsed')).toBe(true);
+  });
+});
+
+/**
+ * M4 release review, finding 15: the theme radio shows the applied theme, and "Follow OS" follows a change of the
+ * system colour scheme while the page is open.
+ */
+describe('the theme radios and the system colour scheme on the new tab page (finding 15)', () => {
+  function setupTheme(theme: 'follow_os' | 'dark_mode' | 'light_mode') {
+    const fake = installFakeChrome([{ id: 1 }]);
+    document.body.innerHTML = ['dark_mode', 'light_mode', 'follow_os']
+      .map(
+        (id) =>
+          `<label for="${id}" class="mode-item"><input type="radio" name="theme_switch" value="${id}" id="${id}" /></label>`,
+      )
+      .join('');
+    const options = { ...parseOptions(undefined), theme_switch: theme };
+    const ui = new UIManager(options, new StorageFeed(options));
+    ui.initializeToggleButton();
+    const radio = (id: string) => document.getElementById(id) as HTMLInputElement;
+    return { fake, ui, radio, options };
+  }
+
+  it('checks the radio of the applied theme, whatever the markup says', () => {
+    const { ui, radio } = setupTheme('dark_mode');
+    ui.checkStyles();
+    ui.checkUserTheme();
+    expect([radio('dark_mode').checked, radio('light_mode').checked, radio('follow_os').checked]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it('puts the radio back on the stored theme when a save fails', async () => {
+    const { ui, radio } = setupTheme('light_mode');
+    ui.checkUserTheme();
+    (chrome.storage.sync.set as jest.Mock).mockRejectedValueOnce(new Error('quota'));
+    radio('dark_mode').checked = true;
+    radio('dark_mode').dispatchEvent(new Event('change', { bubbles: true }));
+    await flushPromises(50);
+    expect(radio('light_mode').checked).toBe(true);
+    expect(radio('dark_mode').checked).toBe(false);
+  });
+
+  it('re-applies the theme when the system switches, under "Follow OS" only', () => {
+    const { ui } = setupTheme('follow_os');
+    ui.checkStyles();
+    expect(document.documentElement.getAttribute('color-mode')).toBe('light');
+    setSystemDark(true);
+    expect(document.documentElement.getAttribute('color-mode')).toBe('dark');
+    setSystemDark(false);
+    expect(document.documentElement.getAttribute('color-mode')).toBe('light');
+  });
+
+  it.each(['dark_mode', 'light_mode'] as const)('ignores a system change under %s', (theme) => {
+    const { ui } = setupTheme(theme);
+    ui.checkStyles();
+    const before = document.documentElement.getAttribute('color-mode');
+    const restyle = jest.spyOn(ui, 'checkStyles'); // re-applying would give the same result: count the calls
+    setSystemDark(true);
+    expect(restyle).not.toHaveBeenCalled();
+    expect(document.documentElement.getAttribute('color-mode')).toBe(before);
   });
 });

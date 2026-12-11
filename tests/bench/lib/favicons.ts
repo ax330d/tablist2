@@ -14,7 +14,7 @@ function chunk(type: string, data: Buffer): Buffer {
 }
 
 /** A 16 x 16 pixel PNG of one colour, as a `data:` URL. */
-function solidPng(red: number, green: number, blue: number): string {
+export function solidPng(red: number, green: number, blue: number): string {
   const size = 16;
   const header = Buffer.alloc(13);
   header.writeUInt32BE(size, 0);

@@ -257,21 +257,23 @@ npm run browsers:132 && npm run test:browser:132   # the behaviour tests on Chro
 
 ### Benchmark (real Chrome, by hand)
 
-`tests/bench/` measures the hot paths in Chrome for Testing with hundreds of tabs: opening a TabList page, a burst of tab events (100 loaded tabs reloading; 50 tabs created, then closed) and a mouse drag over the list. It is run by hand on one machine to compare builds; it is not part of `npm run check` or CI, and its numbers are not a promise about a user's computer.
+`tests/bench/` measures the hot paths in Chrome for Testing with hundreds of tabs: opening a TabList page, an idle page, a burst of tab events (100 loaded tabs reloading; 50 tabs created, then closed), a mouse drag over the list, and favicon changes. It is run by hand on one machine to compare builds; it is not part of `npm run check` or CI, and its numbers are not a promise about a user's computer.
 
 ```bash
-npm run bench    # builds check-build/, then 500 tabs, all cases, the current build (about 8 min)
-BENCH_TABS=1000 BENCH_BUILDS="2.0.1=/path/to/old/dist;current=check-build/dist" npm run bench
+npm run bench    # builds check-build/, then 500 tabs, all cases, the current build
+BENCH_TABS=1000 BENCH_BUILDS="2.0.3=/path/to/2.0.3/dist;current=check-build/dist" npm run bench
 ```
 
-- **Settings** (environment): `BENCH_BUILDS` (`label=folder;…`, unpacked builds; the first is the reference), `BENCH_TABS` (500), `BENCH_RUNS` (15 per case and build), `BENCH_WARMUP` (2 uncounted runs per session), `BENCH_CASES` (`open,reload,createClose,drag`), `BENCH_NOISE_BUILD` and `BENCH_NOISE=0`, `BENCH_PROFILE=1` (one CPU profile per case and build, with the 20 functions that took the most time). Full list in `tests/bench/bench.bench.ts`.
-- **The seeded window:** titles of 20 to 90 characters, `data:` favicons (no request leaves the machine), 100 tabs loaded and the rest discarded, 5 pinned, about 30 % in groups with two folded.
-- **How it times:** a script injected before the page loads (`evaluateOnNewDocument`) records when every row is in the list, the next frame, long tasks and long animation frames, the synchronous part of each tab event listener and each drag event; Chrome's own counters (`Performance.getMetrics` over CDP) give the main-thread busy time. Nothing is added to the extension.
-- **Noise first:** unless `BENCH_NOISE=0`, two sessions of one build run first (A against A). A difference between builds is reported as real only when it is larger than the largest of: the A-against-A difference of the medians, and either session's middle half (p25 to p75) as a fraction of the median. Builds run in the order A1, B1, A2, B2, so a slow drift of the machine hits every build.
-- **Each run checks that something happened** (every row shown, the events arrived, the drop placeholder appeared) and fails instead of recording a number.
-- **Proving it can fail:** build a scratch copy of the source with a deliberate busy loop (5 ms in each `onUpdated` handler, or 20 ms at the start of `renderTabs`) into a scratch folder and compare it with `BENCH_BUILDS`; the reload or open numbers must move by about that amount, and the other case must not (M5 step 1 report).
-- **Busy numbers:** use `busy.taskMs`. `ScriptDuration` misses some work, and the time to the next frame varies widely between runs.
-- Results: `report.md`, `noise.json` and `builds.json` in `tests/bench/__output__/<time>/` (git-ignored). Close other heavy programs while it runs.
+- **Settings** (environment), all checked before Chrome starts: `BENCH_TABS` (a whole number of at least 200; default 500), `BENCH_RUNS` (at least 2; default 15 per case and build), `BENCH_WARMUP` (default 2 uncounted runs per session), `BENCH_CASES` (`open,idle,reload,createClose,drag,favicon`), `BENCH_BUILDS` (`label=folder;…`, unpacked builds; the first is the reference), `BENCH_PROFILE=1` (extra, untimed runs with a CPU profile of each case's own part and the 20 functions that took the most time), `BENCH_REPORT_FROM=<results folder>` (prints the report again from saved results).
+- **The seeded window:** titles of 20 to 90 characters, `data:` favicons, exactly 100 tabs loaded and the rest discarded, 2 pinned, groups of 20 to 40 tabs covering about 30 % of the tabs with two folded. The favicon case serves its pages from a local server on 127.0.0.1.
+- **Nothing leaves the machine:** a run fails on any request other than the extension's own, `data:`, the `file:` fixtures and the local server, on every page including the driver.
+- **How it times:** a script injected before the page loads (`evaluateOnNewDocument`) records the first commit of the correct list, long tasks and long animation frames, the synchronous part of each tab event listener and each drag event; Chrome's own counters (`Performance.getMetrics` over CDP) give the page's main-thread busy time (`busy.taskMs`). The tab events are sent from the test process over CDP, because extension pages share one renderer process: work in the driver page would be counted (measured: a 120 ms loop there added 120 ms, in the test process 0). Nothing is added to the extension.
+- **Each case checks its end state** and fails instead of recording a number: open, the exact tab ids in Chrome's order, each once, folded groups included; reload, every target complete in Chrome and its row showing the new load; create and close, the row count and ids; drag, the drop placeholder moving out across known rows and back; favicon, each change reaching the row.
+- **Spread, not proof:** the reference build also runs under a second label, and the builds run in order, then reversed (for example 2.0.3, current, repeat, repeat, current, 2.0.3). A difference is reported as "over this run's spread" when it is larger than the reference against its repeat and either session's middle half; this is not a significance test. Long tasks and long frames are reported as runs affected out of runs, with the longest, beside the median.
+- **Proving it can fail:** build a scratch copy of the source with a deliberate change into a scratch folder and compare it with `BENCH_BUILDS`. Added work must raise the right numbers (5 ms in each `onUpdated` listener, 20 ms in `renderTabs`); less work must fail the case (a placeholder that never moves, a duplicated row, a favicon never updated, reloads that never finish).
+- **Interrupting** (Ctrl-C or `kill`) closes this run's Chrome and removes its profile folders; this also holds for `npm run test:browser`.
+- Results: `report.md` and the raw results in `tests/bench/__output__/<time>/` (git-ignored). Close other heavy programs while it runs.
+- `npm run check:globals` (part of `npm run check`) fails if Node globals would type-check in `src/` or if `tests/bench` is part of the root `tsconfig.json`.
 
 ### Code Review Guidelines
 - `npm run check` passes (TypeScript, lint, Stylelint, Prettier, knip, tests, build)

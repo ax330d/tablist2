@@ -63,18 +63,24 @@ interface CpuProfile {
   timeDeltas?: number[];
 }
 
-/** Starts the CDP Profiler on `page`, 100 µs between samples. Only used with `BENCH_PROFILE=1`. */
-export async function startProfile(page: Page): Promise<{ stop(file: string): Promise<string> }> {
+/**
+ * Starts the CDP Profiler on `page`, 100 microseconds between samples (`interval` is in microseconds:
+ * https://chromedevtools.github.io/devtools-protocol/tot/Profiler/#method-setSamplingInterval). Only used with `BENCH_PROFILE=1`,
+ * in an extra run that is not timed, and started and stopped at the boundaries of the measured stretch.
+ */
+export async function startProfile(page: Page): Promise<{ stop(file: string): Promise<void> }> {
   const session: CDPSession = await page.createCDPSession();
   await session.send('Profiler.enable');
   await session.send('Profiler.setSamplingInterval', { interval: 100 });
   await session.send('Profiler.start');
   return {
-    /** Stops, writes `<file>.cpuprofile` (loadable in DevTools) and returns the top 20 functions by self time. */
+    /** Stops and writes `<file>.cpuprofile` (loadable in DevTools) and `<file>.top20.txt`; both writes are awaited. */
     async stop(file) {
       const { profile } = (await session.send('Profiler.stop')) as { profile: CpuProfile };
-      await writeFile(`${file}.cpuprofile`, JSON.stringify(profile));
-      return topSelfTime(profile);
+      await Promise.all([
+        writeFile(`${file}.cpuprofile`, JSON.stringify(profile)),
+        writeFile(`${file}.top20.txt`, `${topSelfTime(profile)}\n`),
+      ]);
     },
   };
 }

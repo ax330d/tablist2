@@ -19,15 +19,6 @@ import puppeteer, { type Browser, type Page } from 'puppeteer';
 const DEFAULT_EXTENSION_PATH = resolve(import.meta.dirname, '../../../check-build/dist');
 
 /**
- * The folder of the unpacked extension to load: `TABLIST_EXTENSION_PATH` when set (the benchmark compares builds, see
- * tests/bench), else the check build. The path is read when a session starts, not when the module loads.
- */
-function extensionPath(): string {
-  const fromEnv = process.env['TABLIST_EXTENSION_PATH'];
-  return fromEnv === undefined || fromEnv === '' ? DEFAULT_EXTENSION_PATH : resolve(fromEnv);
-}
-
-/**
  * `TABLIST_CHROME_MAJOR=132` runs on that Chrome for Testing (installed by `npm run browsers:132`, or for another
  * version `npx puppeteer browsers install chrome@<major>`, into the repository's .cache/puppeteer) and loads the extension with `--load-extension` at start instead of `browser.installExtension`,
  * which needs the CDP method `Extensions.loadUnpacked`: Chrome 132, the minimum version, answers "Method not available".
@@ -96,8 +87,8 @@ interface PageLog {
   consoleErrors: string[];
   pageErrors: string[];
   requests: string[];
-  /** Requests that failed (blocked, not found). */
-  failedRequests: string[];
+  /** Requests that failed (blocked, not found, cancelled), with Chrome's error text. */
+  failedRequests: { url: string; reason: string }[];
 }
 
 /** A TabList page together with its log. */
@@ -139,9 +130,15 @@ export interface Session {
   /**
    * Throws if a page opened by `openPage` since the last `reset` logged an error, an uncaught exception, a failed
    * request, or a request that is neither this extension's own nor `data:` (nothing may leave the browser).
-   * Run after every test by `afterEachTest.ts`.
+   * Requests under a `cancellable` prefix may end `net::ERR_ABORTED` (an image whose `src` changed before it loaded);
+   * any other failure fails the check. Run after every test by `afterEachTest.ts`.
    */
-  assertPagesClean(): void;
+  assertPagesClean(allowedRequests?: string[], cancellable?: string[]): void;
+  /**
+   * The same check for the driver page, whose log `assertPagesClean` does not read. The benchmark calls it; the browser
+   * tests do not (the driver's console is not part of what they assert).
+   */
+  assertDriverClean(allowedRequests?: string[], cancellable?: string[]): void;
   close(): Promise<void>;
 }
 
@@ -154,12 +151,14 @@ export function activeSession(): Session | undefined {
 }
 
 /**
- * Chrome started by Puppeteer uses `--user-data-dir` under `os.tmpdir()`, removed in `close`.
+ * Chrome started by Puppeteer uses `--user-data-dir` under `os.tmpdir()`, removed in `close`. `extensionPath` is the
+ * unpacked extension to load: the check build for the browser tests, which never pass it (no environment variable can
+ * redirect them to another build); the benchmark passes the builds it compares.
  * https://pptr.dev/api/puppeteer.launchoptions (`userDataDir`)
  */
-export async function startSession(): Promise<Session> {
+export async function startSession(extensionPath: string = DEFAULT_EXTENSION_PATH): Promise<Session> {
   const profile = await mkdtemp(join(tmpdir(), profilePrefix()));
-  const path = extensionPath();
+  const path = resolve(extensionPath);
   let browser: Browser | undefined;
   try {
     // `enableExtensions: true` allows `browser.installExtension()` (the extension is installed at runtime, which
@@ -204,6 +203,7 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
   const [driver] = await browser.pages();
   if (!driver) throw new Error('Chrome opened no first page');
   await slowDown(driver);
+  const driverLog = attachLog(driver);
   await driver.goto(extensionUrl('options.html'));
 
   // Pages this session opened. `browser.pages()` is not used to find them: it attaches to every tab, also the seeded
@@ -251,11 +251,16 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
     expectConsoleError(pattern) {
       expectedErrors.push(pattern);
     },
-    assertPagesClean() {
+    assertPagesClean(allowedRequests = [], cancellable = []) {
       const problems = opened.flatMap(({ page, log }) =>
-        pageProblems(log, extensionId, expectedErrors).map((p) => `${page.url()}: ${p}`),
+        pageProblems(log, extensionId, expectedErrors, allowedRequests, cancellable).map((p) => `${page.url()}: ${p}`),
       );
       if (problems.length) throw new Error(`A page logged what a clean page does not:\n${problems.join('\n')}`);
+    },
+    assertDriverClean(allowedRequests = [], cancellable = []) {
+      const problems = pageProblems(driverLog, extensionId, expectedErrors, allowedRequests, cancellable);
+      if (problems.length)
+        throw new Error(`The driver page logged what a clean page does not:\n${problems.join('\n')}`);
     },
     async reset() {
       expectedErrors = [];
@@ -329,17 +334,29 @@ function attachLog(page: Page): PageLog {
   });
   page.on('pageerror', (err) => log.pageErrors.push(String(err)));
   page.on('request', (req) => log.requests.push(req.url()));
-  page.on('requestfailed', (req) => log.failedRequests.push(req.url()));
+  page.on('requestfailed', (req) =>
+    log.failedRequests.push({ url: req.url(), reason: req.failure()?.errorText ?? 'unknown' }),
+  );
   return log;
 }
 
 /** What a page logged that a clean page does not, one sentence each. */
-function pageProblems(log: PageLog, extensionId: string, expected: RegExp[]): string[] {
+function pageProblems(
+  log: PageLog,
+  extensionId: string,
+  expected: RegExp[],
+  allowedRequests: string[],
+  cancellable: string[],
+): string[] {
   const own = `chrome-extension://${extensionId}/`;
   return [
     ...log.consoleErrors.filter((m) => !expected.some((e) => e.test(m))).map((m) => `console error: ${m}`),
     ...log.pageErrors.map((m) => `uncaught exception: ${m}`),
-    ...log.failedRequests.map((u) => `failed request: ${u}`),
-    ...log.requests.filter((u) => !u.startsWith(own) && !u.startsWith('data:')).map((u) => `foreign request: ${u}`),
+    ...log.failedRequests
+      .filter((f) => !(f.reason === 'net::ERR_ABORTED' && cancellable.some((c) => f.url.startsWith(c))))
+      .map((f) => `failed request: ${f.url} (${f.reason})`),
+    ...log.requests
+      .filter((u) => !u.startsWith(own) && !u.startsWith('data:') && !allowedRequests.some((a) => u.startsWith(a)))
+      .map((u) => `foreign request: ${u}`),
   ];
 }

@@ -1,150 +1,166 @@
 /**
- * The benchmark (`npm run bench`): real Chrome with hundreds of seeded tabs, timing opening a TabList page, a burst of tab
- * events and a mouse drag, for one or more builds of the extension. Run by hand, never by `npm run check` or CI.
+ * The benchmark (`npm run bench`): real Chrome with hundreds of seeded tabs, timing a TabList page opening, a reload
+ * burst, a create and close burst, a mouse drag, a favicon change and an idle page, for one or more builds of the
+ * extension. Run by hand, never by `npm run check` or CI. Settings are checked before Chrome starts (settings.ts).
  *
  * Environment:
- * - `BENCH_BUILDS`: builds to compare, `label=folder;label=folder` (unpacked extensions). Default: `current` = the
- *   check build. The first build is the reference.
- * - `BENCH_TABS`: tabs seeded in the window (default 500).
- * - `BENCH_RUNS`: timed runs per case and build (default 15, split over two sessions of each build).
+ * - `BENCH_BUILDS`: builds to compare, `label=folder;label=folder` (unpacked extensions); the first is the reference.
+ *   Default: `current` = the check build. The reference is also measured under a second label, "<label> (repeat)",
+ *   in the same run: the difference between the two is the spread a difference between builds is read against.
+ * - `BENCH_TABS`: tabs seeded in the window (default 500, at least 200).
+ * - `BENCH_RUNS`: timed runs per case and build, split over its two sessions (default 15, at least 2).
  * - `BENCH_WARMUP`: runs per case and session that are not counted (default 2).
- * - `BENCH_CASES`: comma list of `open,reload,createClose,drag` (default all).
- * - `BENCH_NOISE_BUILD`: label of the build the A-against-A run uses (default: the first build).
- * - `BENCH_NOISE`: `0` skips the A-against-A run (two sessions of the first build), which otherwise comes first.
- * - `BENCH_PROFILE`: `1` also records one CPU profile per case and build (`.cpuprofile` plus top 20 by self time).
- * Results go to tests/bench/__output__/<time>/ (git-ignored).
- * Builds are compared with sessions in the order A1, B1, A2, B2, so a slow drift of the machine hits every build.
+ * - `BENCH_CASES`: comma list of the cases (default all).
+ * - `BENCH_PROFILE`: `1` also records one CPU profile per case in the first session of each build, in an extra run that
+ *   is not timed (`<label>-<stretch>.cpuprofile` and `.top20.txt`).
+ * - `BENCH_REPORT_FROM`: a results folder; prints its report again from `results.json` and measures nothing.
+ * Results (`results.json` with every session in running order, `report.md`) go to tests/bench/__output__/<time>/ (git-ignored).
+ * Sessions run in the order A B C ... then the reverse, each build once per round, so that no build is always later.
+ * Ctrl-C or SIGTERM closes the running Chrome and removes its profile folder before the process ends.
  */
-import { mkdir, writeFile } from 'node:fs/promises';
-import { loadavg } from 'node:os';
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { startSession } from '../browser/helpers/session';
-import { compareTable, noiseTable, type Samples } from './lib/report';
-import { ALL_CASES, profileFile, writeTop, type Metrics } from './lib/scenarios';
-import { seedMany } from './lib/seedMany';
+import { createTabDriver } from './lib/drive';
+import { startFaviconServer, type FaviconServer } from './lib/faviconServer';
+import { renderReport, type Metrics, type Results, type SessionResult } from './lib/report';
+import { ALL_CASES } from './lib/scenarios';
+import { seedMany, type Seeded } from './lib/seedMany';
+import { readSettings, type Build, type Settings } from './lib/settings';
 
-const TABS = Number(process.env['BENCH_TABS'] ?? 500);
-const RUNS = Number(process.env['BENCH_RUNS'] ?? 15);
-const WARMUP = Number(process.env['BENCH_WARMUP'] ?? 2);
-const PROFILE = process.env['BENCH_PROFILE'] === '1';
-const CASES = (process.env['BENCH_CASES'] ?? ALL_CASES.map((c) => c.name).join(',')).split(',').map((name) => {
-  const found = ALL_CASES.find((c) => c.name === name.trim());
-  if (!found) throw new Error(`BENCH_CASES: no case "${name}"`);
-  return found;
-});
+const run = promisify(execFile);
 
-interface Build {
-  label: string;
-  path: string;
+/** What a session found about the seeded window. */
+interface SessionOutcome {
+  result: SessionResult;
+  seeded: Seeded;
 }
 
-function parseBuilds(): Build[] {
-  const raw = process.env['BENCH_BUILDS'];
-  if (!raw) return [{ label: 'current', path: resolve(import.meta.dirname, '../../check-build/dist') }];
-  return raw.split(';').map((part) => {
-    const [label, path] = part.split('=');
-    if (!label || !path) throw new Error(`BENCH_BUILDS: "${part}" is not label=folder`);
-    return { label, path: resolve(path) };
-  });
-}
-
-/** The runs of one session split in two, so the two sessions of a build give RUNS in all. */
-const sessionRuns = [Math.ceil(RUNS / 2), Math.floor(RUNS / 2)] as const;
-
-/** Runs every case in a fresh Chrome with `build` loaded, and adds the numbers to `into`. */
-async function measureSession(build: Build, round: 0 | 1, into: Samples, folder: string): Promise<void> {
-  process.env['TABLIST_EXTENSION_PATH'] = build.path;
+/** Runs every case in a fresh Chrome with `build` loaded. `round` 0 takes the larger half of the runs, 1 the rest. */
+async function measureSession(
+  settings: Settings,
+  build: Build,
+  label: string,
+  index: number,
+  round: 0 | 1,
+  folder: string,
+  server: FaviconServer,
+): Promise<SessionOutcome> {
   const started = Date.now();
-  const s = await startSession();
+  const s = await startSession(build.path);
+  const drive = await createTabDriver(s.browser);
   try {
-    const seeded = await seedMany(s, TABS);
+    const seeded = await seedMany(s, settings.tabs);
     process.stdout.write(
-      `  ${build.label} session ${round + 1}: ${TABS} tabs seeded in ${((Date.now() - started) / 1000).toFixed(0)} s\n`,
+      `  session ${index + 1} (${label}): ${settings.tabs} tabs seeded in ${((Date.now() - started) / 1000).toFixed(0)} s\n`,
     );
-    for (const benchCase of CASES) {
-      const ctx = { s, seeded };
-      for (let i = 0; i < WARMUP; i++) await benchCase.run(ctx);
-      for (let i = 0; i < sessionRuns[round]; i++) {
-        const metrics: Metrics = await benchCase.run(ctx);
-        const target = (into[benchCase.name] ??= {});
-        for (const [name, value] of Object.entries(metrics)) (target[name] ??= []).push(value);
-      }
-      if (PROFILE && round === 0) {
-        const file = await profileFile(folder, `${benchCase.name}-${build.label}`);
-        await benchCase.run({
-          ...ctx,
-          profileTo: file,
-          onProfile: (text) => void writeTop(file, text),
-        });
+    const memory = new Map<string, unknown>();
+    const ctx = { s, seeded, drive, server, memory };
+    const first = Math.ceil(settings.runs / 2);
+    const count = round === 0 ? first : settings.runs - first;
+    const runs: Record<string, Metrics[]> = {};
+    for (const benchCase of ALL_CASES.filter((c) => settings.cases.includes(c.name))) {
+      for (let i = 0; i < settings.warmup; i++) await benchCase.run(ctx);
+      const timed: Metrics[] = [];
+      for (let i = 0; i < count; i++) timed.push(await benchCase.run(ctx));
+      const names = Object.keys(timed[0] as Metrics)
+        .sort()
+        .join();
+      if (timed.some((m) => Object.keys(m).sort().join() !== names))
+        throw new Error(`${benchCase.name}: runs report different numbers`);
+      runs[benchCase.name] = timed;
+      if (settings.profile && round === 0) {
+        await benchCase.run({ ...ctx, profileTo: join(folder, label) });
       }
       process.stdout.write(
-        `  ${build.label} session ${round + 1}: ${benchCase.name} done (${((Date.now() - started) / 1000).toFixed(0)} s)\n`,
+        `  session ${index + 1} (${label}): ${benchCase.name} done (${((Date.now() - started) / 1000).toFixed(0)} s)\n`,
       );
     }
+    return { result: { index, label, runs }, seeded };
   } finally {
+    await drive.dispose().catch((err) => console.error('bench: closing the tab driver failed', err));
     await s.close();
   }
 }
 
-/** Sessions in the order A1, B1, A2, B2 (each build once per round). */
-async function measureBuilds(builds: Build[], folder: string): Promise<Samples[]> {
-  const results = builds.map((): Samples => ({}));
-  for (const round of [0, 1] as const) {
-    for (const [i, build] of builds.entries()) await measureSession(build, round, results[i] as Samples, folder);
-  }
-  return results;
-}
+const uptime = async (): Promise<string> => (await run('uptime')).stdout.trim();
 
 test('benchmark', async () => {
+  const settings = readSettings(
+    process.env,
+    ALL_CASES.map((c) => c.name),
+    resolve(import.meta.dirname, '../../check-build/dist'),
+  );
+  if (settings.reportFrom) {
+    const folder = resolve(settings.reportFrom);
+    const saved = JSON.parse(await readFile(join(folder, 'results.json'), 'utf8')) as Results;
+    await writeFile(join(folder, 'report.md'), `${renderReport(saved)}\n`);
+    process.stdout.write(`${renderReport(saved)}\n`);
+    return;
+  }
   const startedAt = new Date();
   const folder = join(import.meta.dirname, '__output__', startedAt.toISOString().replace(/[:.]/g, '-'));
   await mkdir(folder, { recursive: true });
-  const builds = parseBuilds();
-  const header = `${TABS} tabs, ${RUNS} timed runs (+${WARMUP} warm-up per session), load average at start ${loadavg()
-    .map((l) => l.toFixed(2))
-    .join(' ')}`;
-  const report: string[] = [`# TabList benchmark, ${startedAt.toISOString()}`, '', header, ''];
-  process.stdout.write(`${header}\n`);
-
-  let noise: Record<string, Record<string, number>> | undefined;
-  if (process.env['BENCH_NOISE'] !== '0') {
-    const label = process.env['BENCH_NOISE_BUILD'];
-    const reference = (label ? builds.find((b) => b.label === label) : builds[0]) as Build | undefined;
-    if (!reference) throw new Error(`BENCH_NOISE_BUILD: no build "${label}"`);
-    process.stdout.write('A against A\n');
-    const [a1, a2] = await measureBuilds(
-      [
-        { label: 'A1', path: reference.path },
-        { label: 'A2', path: reference.path },
-      ],
-      folder,
-    );
-    const table = noiseTable(a1 as Samples, a2 as Samples);
-    noise = table.noise;
-    report.push(`## A against A (two sessions of ${reference.label})`, '', table.text);
-    await writeFile(join(folder, 'noise.json'), JSON.stringify({ a1, a2 }));
-  }
-  if (builds.length > 1 || process.env['BENCH_NOISE'] === '0') {
-    process.stdout.write('Builds\n');
-    const results = await measureBuilds(builds, folder);
-    report.push(
-      '## Builds',
-      '',
-      compareTable(
-        builds.map((b, i) => ({ label: b.label, samples: results[i] as Samples })),
-        noise,
-      ),
-    );
-    await writeFile(
-      join(folder, 'builds.json'),
-      JSON.stringify(Object.fromEntries(builds.map((b, i) => [b.label, results[i]]))),
-    );
-  }
-  report.push(
-    `Load average at end ${loadavg()
-      .map((l) => l.toFixed(2))
-      .join(' ')}; whole run ${((Date.now() - startedAt.getTime()) / 60000).toFixed(1)} min`,
+  const reference = settings.builds[0] as Build;
+  const repeat: Build = { label: `${reference.label} (repeat)`, path: reference.path };
+  const builds = [...settings.builds, repeat];
+  // Round 0 in the order given, round 1 reversed: the reference is first and last, the repeat last and first.
+  const order = [...builds, ...[...builds].reverse()];
+  const server = await startFaviconServer();
+  const uptimeStart = await uptime();
+  process.stdout.write(
+    `${settings.tabs} tabs, ${settings.runs} runs per build, ${order.length} sessions\nuptime: ${uptimeStart}\n`,
   );
-  await writeFile(join(folder, 'report.md'), `${report.join('\n')}\n`);
-  process.stdout.write(`${report.join('\n')}\n\nSaved in ${folder}\n`);
+  const sessions: SessionResult[] = [];
+  const fixtures: Seeded[] = [];
+  try {
+    for (const [index, build] of order.entries()) {
+      const outcome = await measureSession(
+        settings,
+        build,
+        build.label,
+        index,
+        index < builds.length ? 0 : 1,
+        folder,
+        server,
+      );
+      sessions.push(outcome.result);
+      fixtures.push(outcome.seeded);
+    }
+  } finally {
+    await server.close();
+  }
+  const first = fixtures[0] as Seeded;
+  if (
+    fixtures.some(
+      (f) => f.grouped !== first.grouped || f.groups !== first.groups || f.loadedIds.length !== first.loadedIds.length,
+    )
+  ) {
+    throw new Error('the sessions seeded different windows');
+  }
+  const results: Results = {
+    startedAt: startedAt.toISOString(),
+    minutes: (Date.now() - startedAt.getTime()) / 60000,
+    tabs: settings.tabs,
+    runsPerBuild: settings.runs,
+    warmup: settings.warmup,
+    fixture: {
+      tabs: first.tabIds.length,
+      loaded: first.loadedIds.length,
+      grouped: first.grouped,
+      groups: first.groups,
+    },
+    labels: builds.map((b) => b.label),
+    primary: Object.fromEntries(
+      ALL_CASES.filter((c) => settings.cases.includes(c.name)).map((c) => [c.name, c.primary]),
+    ),
+    uptime: { start: uptimeStart, end: await uptime() },
+    sessions,
+  };
+  await writeFile(join(folder, 'results.json'), JSON.stringify(results));
+  const report = renderReport(results);
+  await writeFile(join(folder, 'report.md'), `${report}\n`);
+  process.stdout.write(`${report}\n\nSaved in ${folder}\n`);
 });

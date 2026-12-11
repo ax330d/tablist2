@@ -21,11 +21,25 @@ export interface Seeded {
 
 /** Tabs created and discarded per round, so Chrome never holds hundreds of loaded pages at once. */
 const BATCH = 50;
-/** Tabs that stay loaded. */
+/** Tabs that stay loaded (so a test can reload them): exactly this many, whatever the tab count. */
 const LOADED = 100;
-/** The first tabs are pinned (the first `PINNED`) and the next ones stay ungrouped up to this index. */
-const PINNED = 5;
-const UNGROUPED_UNTIL = 45;
+/** The fewest tabs a seeded window can have: room for the loaded tabs, the pinned ones and the first group. */
+export const MIN_TABS = 200;
+/**
+ * Added to the head of every fixture page: each load sets the title to `<title> #<token>`, the token being the start
+ * time of the document in microseconds (base 36), so a reload shows in the title and a row can be checked against the
+ * load it belongs to. A counter in `sessionStorage` was tried first: in Chrome 159 a few reloaded tabs of a freshly
+ * seeded window started again at 1 (the page was reloaded: its navigation type was `reload`).
+ * https://developer.mozilla.org/en-US/docs/Web/API/Performance/timeOrigin
+ */
+const LOAD_COUNTER =
+  '<script>document.title += " #" + Math.round(performance.timeOrigin * 1000).toString(36);</script>';
+/**
+ * The first `PINNED` tabs are pinned and the tabs up to `UNGROUPED_UNTIL` stay ungrouped; the first group starts there,
+ * three rows below the first tab that is not pinned, the tab the drag case moves (index 2), so that its drag crosses a group header inside the first screen (a row is about 100 px tall).
+ */
+const PINNED = 2;
+const UNGROUPED_UNTIL = 5;
 const GROUP_SIZES = [20, 30, 40];
 const GAP = 15;
 const GROUP_COLORS: GroupColor[] = ['blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange', 'grey'];
@@ -83,12 +97,17 @@ function title(index: number, next: () => number): string {
 export async function seedMany(s: Session, count: number): Promise<Seeded> {
   const next = random(20261210);
   const tabIds: number[] = [];
-  const stride = Math.floor(count / LOADED);
+  if (!Number.isInteger(count) || count < MIN_TABS)
+    throw new Error(`seedMany: ${count} tabs, at least ${MIN_TABS} needed`);
+  // Exactly LOADED positions, evenly spread: position i * count / LOADED rounded down is different for every i.
+  const keep = new Set(Array.from({ length: LOADED }, (_, i) => Math.floor((i * count) / LOADED)));
   const loadedIds: number[] = [];
   for (let first = 0; first < count; first += BATCH) {
     const indexes = Array.from({ length: Math.min(BATCH, count - first) }, (_, i) => first + i);
     const urls = await Promise.all(
-      indexes.map((i) => pageUrl(s, title(i, next), `<link rel="icon" href="${FAVICONS[i % FAVICONS.length]}">`)),
+      indexes.map((i) =>
+        pageUrl(s, title(i, next), `<link rel="icon" href="${FAVICONS[i % FAVICONS.length]}">${LOAD_COUNTER}`),
+      ),
     );
     // Explicit positions: the creates run in parallel, and the driver's own tab is at position 0.
     const ids = await s.run(
@@ -110,12 +129,12 @@ export async function seedMany(s: Session, count: number): Promise<Seeded> {
       },
       ids,
     );
-    const keep = new Set(indexes.filter((i) => i % stride === 0));
+    const discard: number[] = [];
     ids.forEach((id, i) => {
       if (keep.has(first + i)) loadedIds.push(id);
+      else discard.push(id);
       tabIds.push(id);
     });
-    const discard = ids.filter((id) => !loadedIds.includes(id));
     await s.run(async (ids) => {
       await Promise.all(ids.map((id) => chrome.tabs.discard(id)));
     }, discard);
@@ -142,5 +161,8 @@ export async function seedMany(s: Session, count: number): Promise<Seeded> {
     },
     tabIds.slice(0, PINNED),
   );
+  if (tabIds.length !== count || loadedIds.length !== LOADED) {
+    throw new Error(`seedMany: ${tabIds.length} tabs and ${loadedIds.length} loaded, expected ${count} and ${LOADED}`);
+  }
   return { tabIds, loadedIds, grouped, groups };
 }

@@ -31,12 +31,13 @@
     "stylelint": "stylelint \"src/**/*.css\"",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "check:globals": "node scripts/check-src-globals.mjs",
     "check:debug": "grep -q '^export const DEBUG = false;$' src/js/lib/logging.ts || (echo 'DEBUG must be false in src/js/lib/logging.ts' >&2; exit 1)",
     "check:version": "node scripts/check-version.mjs",
     "check:build": "rm -rf check-build && parcel build src/manifest.json src/options.html --no-content-hash --no-source-maps --no-scope-hoist --dist-dir check-build/dist --cache-dir check-build/parcel-cache",
     "check:remote": "node scripts/check-remote.mjs check-build/dist",
     "check:dist": "node scripts/check-dist.mjs check-build/dist src",
-    "check": "npm run typecheck && npm run lint && npm run stylelint && npm run format:check && npm run knip && npm test && npm run check:debug && npm run check:version && npm run check:build && npm run check:remote && npm run check:dist"
+    "check": "npm run typecheck && npm run check:globals && npm run lint && npm run stylelint && npm run format:check && npm run knip && npm test && npm run check:debug && npm run check:version && npm run check:build && npm run check:remote && npm run check:dist"
   },
   "keywords": [
     "extension",

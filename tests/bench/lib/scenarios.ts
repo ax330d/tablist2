@@ -12,16 +12,20 @@ import { pageUrl } from '../../browser/helpers/seed';
 import type { Session } from '../../browser/helpers/session';
 import { startBusy, startProfile, type Busy } from './cdp';
 import type { TabDriver } from './drive';
-import type { FaviconServer } from './faviconServer';
+import { iconColor, type FaviconServer } from './faviconServer';
 import { FAVICONS } from './favicons';
 import type { Metrics } from './report';
 import {
   armInPage,
+  endStretchInPage,
   finishInPage,
   installProbe,
+  LOAD_TOKEN,
   readProbe,
   resetProbe,
+  splitAtBoundary,
   waitInPage,
+  type Entries,
   type PageGoal,
   type ProbeData,
   type Tracking,
@@ -83,41 +87,57 @@ async function openMeasured(ctx: CaseContext, profileOpening = false): Promise<M
   return { page, busy, profile };
 }
 
-/** Throws unless `#tabs-container` holds exactly the tabs of the window, each once, in Chrome's order. */
+/**
+ * Throws unless every row element of `#tabs-container` (`.data-container`, whether or not it has an id) has a whole-number
+ * tab id and the ids are exactly the tabs of the window, each once, in Chrome's order.
+ */
 async function verifyList(ctx: CaseContext, page: Page, what: string): Promise<void> {
   const [shown, expected] = await Promise.all([
-    page.$$eval('#tabs-container .data-container[data-tab-id]', (rows) =>
-      rows.map((r) => Number((r as HTMLElement).dataset['tabId'])),
-    ),
+    page.$$eval('#tabs-container .data-container', (rows) => rows.map((r) => r.getAttribute('data-tab-id'))),
     tabIdsInOrder(ctx.s),
   ]);
-  const same = shown.length === expected.length && shown.every((id, i) => id === expected[i]);
-  if (!same) {
+  const malformed = shown.filter((id) => id === null || !/^\d+$/.test(id)).length;
+  const same = shown.length === expected.length && shown.every((id, i) => id === String(expected[i]));
+  if (malformed > 0 || !same) {
     const unique = new Set(shown).size;
     throw new Error(
-      `${what}: the list shows ${shown.length} rows (${unique} different) and Chrome has ${expected.length} tabs, or their order differs`,
+      `${what}: the list shows ${shown.length} rows (${unique} different ids, ${malformed} without a whole-number id) and Chrome has ${expected.length} tabs, or their order differs`,
     );
   }
 }
 
-/** After a run: the pages and the driver logged nothing a clean page does not, the list is right, the page is closed. */
-async function finish(ctx: CaseContext, page: Page, what: string): Promise<void> {
+/**
+ * After a run: the list is right, the pages and the driver logged nothing a clean page does not, the page is closed.
+ * `cancellable` names the requests that may end `net::ERR_ABORTED` on the pages (the favicon case; never the driver).
+ */
+async function finish(
+  ctx: CaseContext,
+  page: Page,
+  what: string,
+  cancellable?: (url: string) => boolean,
+): Promise<void> {
   await verifyList(ctx, page, what);
-  // An icon request that a newer `src` cancels (the favicon case, P9) is the thing being counted, not a failure.
-  const cancellable = [`chrome-extension://${ctx.s.extensionId}/_favicon/`];
   ctx.s.assertPagesClean(allowedRequests(ctx), cancellable);
-  ctx.s.assertDriverClean(allowedRequests(ctx), cancellable);
+  ctx.s.assertDriverClean(allowedRequests(ctx));
   await page.close();
   await pause(300);
 }
 
-/** The long entries of a stretch: how many, and the longest. Not input latency: nothing here sends an input. */
-function tails(probe: ProbeData, prefix = ''): Metrics {
+/**
+ * The long entries of a stretch: how many started inside its boundary, and the longest; the same for what started after
+ * the end (the drain), under `after.`. Not input latency: nothing here sends an input.
+ */
+function tails(entries: Entries, prefix = ''): Metrics {
+  const longest = (list: { duration: number }[]) => Math.max(0, ...list.map((e) => e.duration));
   return {
-    [`${prefix}longTask.count`]: probe.longTasks.length,
-    [`${prefix}longTask.maxMs`]: Math.max(0, ...probe.longTasks),
-    [`${prefix}longFrame.count`]: probe.longFrames.length,
-    [`${prefix}longFrame.maxMs`]: Math.max(0, ...probe.longFrames),
+    [`${prefix}longTask.count`]: entries.longTasks.length,
+    [`${prefix}longTask.maxMs`]: longest(entries.longTasks),
+    [`${prefix}longFrame.count`]: entries.longFrames.length,
+    [`${prefix}longFrame.maxMs`]: longest(entries.longFrames),
+    [`${prefix}after.longTask.count`]: entries.after.longTasks.length,
+    [`${prefix}after.longTask.maxMs`]: longest(entries.after.longTasks),
+    [`${prefix}after.longFrame.count`]: entries.after.longFrames.length,
+    [`${prefix}after.longFrame.maxMs`]: longest(entries.after.longFrames),
   };
 }
 
@@ -131,23 +151,26 @@ function busyNumbers(busy: Busy, prefix = ''): Metrics {
 }
 
 /** The numbers of an event stretch: events, listener time, time to the end, DOM change callbacks, busy time, tails. */
-function burstNumbers(probe: ProbeData, busy: Busy, prefix = ''): Metrics {
-  const first = probe.events[0]?.at;
+function burstNumbers(probe: ProbeData, entries: Entries, busy: Busy, prefix = ''): Metrics {
+  const first = entries.events[0]?.at;
   if (first === undefined || probe.completeAt === null) throw new Error(`${prefix}burst: no event, or no end`);
   return {
-    [`${prefix}events.count`]: probe.events.length,
-    [`${prefix}events.syncMs`]: probe.events.reduce((sum, e) => sum + e.syncMs, 0),
+    [`${prefix}events.count`]: entries.events.length,
+    [`${prefix}events.syncMs`]: entries.events.reduce((sum, e) => sum + e.syncMs, 0),
     [`${prefix}completeMs`]: probe.completeAt - first,
     [`${prefix}mutation.callbacks`]: probe.mutationCallbacks,
+    [`${prefix}listQueries`]: probe.listQueries,
+    [`${prefix}after.events`]: entries.after.events,
     ...busyNumbers(busy, prefix),
-    ...tails(probe, prefix),
+    ...tails(entries, prefix),
   };
 }
 
 /**
- * One timed stretch on an open page: resets the probe, arms the goal, starts the busy meter (and a profile when this is
- * a profiled run), lets `act` make the events from the test process, waits for the page to show the goal, and reads the
- * busy meter at once. Only then is the profile stopped and the page's numbers read.
+ * One timed stretch on an open page: resets the probe (the start of its boundary), arms the goal, starts the busy meter
+ * (and a profile when this is a profiled run), lets `act` make the events from the test process, waits for the page to
+ * show the goal (the end of the boundary; a stretch without a goal is ended by the caller's `act` finishing), and reads
+ * the busy meter at once. Only then is the profile stopped, the page drained and the page's numbers read.
  */
 async function stretch(
   ctx: CaseContext,
@@ -159,7 +182,7 @@ async function stretch(
     deadlineMs?: number;
     profileName: string;
   },
-): Promise<{ busy: Busy; probe: ProbeData }> {
+): Promise<{ busy: Busy; probe: ProbeData; entries: Entries }> {
   const { page, busy } = measured;
   await resetProbe(page, options.tracking ?? null);
   if (options.goal) await armInPage(page, options.goal, options.deadlineMs);
@@ -167,10 +190,12 @@ async function stretch(
   const profile = ctx.profileTo ? await startProfile(page) : undefined;
   await options.act();
   if (options.goal) await finishInPage(page);
+  else await endStretchInPage(page);
   const used = await busy.read();
   if (profile && ctx.profileTo) await profile.stop(`${ctx.profileTo}-${options.profileName}`);
   await waitInPage(page, { kind: 'quiet', ms: 500 });
-  return { busy: used, probe: await readProbe(page) };
+  const probe = await readProbe(page);
+  return { busy: used, probe, entries: splitAtBoundary(probe) };
 }
 
 /** Opening a page: from the start of the navigation to the first list that is exactly right, and to the next frame. */
@@ -187,7 +212,13 @@ const open: BenchCase = {
     const probe = await readProbe(page);
     await finish(ctx, page, 'open');
     if (probe.rowsAt === null || probe.frameAt === null) throw new Error('open: the page never showed the right list');
-    return { rowsMs: probe.rowsAt, frameMs: probe.frameAt, ...busyNumbers(used), ...tails(probe) };
+    return {
+      rowsMs: probe.rowsAt,
+      frameMs: probe.frameAt,
+      listQueries: probe.listQueries,
+      ...busyNumbers(used),
+      ...tails(splitAtBoundary(probe)),
+    };
   },
 };
 
@@ -198,28 +229,36 @@ const idle: BenchCase = {
   async run(ctx) {
     const measured = await openMeasured(ctx);
     await waitInPage(measured.page, { kind: 'quiet', ms: 500 });
-    const { busy, probe } = await stretch(ctx, measured, {
+    const { busy, probe, entries } = await stretch(ctx, measured, {
       goal: null,
       act: () => pause(1000),
       profileName: 'idle',
     });
     await finish(ctx, measured.page, 'idle');
-    if (probe.events.length > 0) throw new Error(`idle: ${probe.events.length} tab events on an idle window`);
+    if (entries.events.length > 0) throw new Error(`idle: ${entries.events.length} tab events on an idle window`);
     return {
-      'events.count': probe.events.length,
+      'events.count': entries.events.length,
       'mutation.callbacks': probe.mutationCallbacks,
       ...busyNumbers(busy),
-      ...tails(probe),
+      ...tails(entries),
     };
   },
 };
 
-/** Whether `title` is the title of a later load of the page that had `previous` (see the `reload` goal of probe.ts). */
-function isNewLoad(previous: string, title: string): boolean {
-  return title !== previous && title.startsWith(previous.slice(0, previous.lastIndexOf(' #') + 2));
-}
+/** Reload runs whose time to the end is over this belong to Chrome's slow group (see `reload`). */
+const SLOW_RELOAD_MS = 1500;
 
-/** 100 loaded tabs reload at once, from the test process: each sends several `onUpdated`. Ends when every row is final. */
+/**
+ * 100 loaded tabs reload at once, from the test process: each sends several `onUpdated`. A target is done when its last
+ * `complete` event carries the title of a new load (same text, a well-formed different token) and its row shows exactly
+ * that title; after the drain every row is compared with a fresh read of Chrome.
+ *
+ * At 1,000 tabs Chrome delivers the events of some runs about a second late (a second, slow group of runs; Astra's
+ * re-check, notes/2026-12-11-M5-step1-recheck-report.md). That is Chrome's delay, not TabList's, and it is not reduced
+ * here: each run reports `slowGroup` (1 when it took over `SLOW_RELOAD_MS`; the threshold is the widest gap between the two
+ * groups of the saved 45 runs at 1,000 tabs: 1,491 to 1,797 ms). The time from the dispatch to the first listener call
+ * is not reported: the dispatch is stamped in the test process and the listener in the page, two clocks.
+ */
 const reload: BenchCase = {
   name: 'reload',
   primary: 'busy.taskMs',
@@ -232,6 +271,11 @@ const reload: BenchCase = {
     }, ctx.seeded.loadedIds);
     if (before.some((t) => t.status !== 'complete'))
       throw new Error('reload: a target tab is still loading before the run');
+    const badBefore = before.filter((t) => !LOAD_TOKEN.test(t.title));
+    if (badBefore.length > 0)
+      throw new Error(
+        `reload: ${badBefore.length} titles before the run have no load token, e.g. "${badBefore[0]?.title}"`,
+      );
     const targets: [number, string][] = before.map((t) => [t.id, t.title]);
     const tabs = await ctx.drive.attach(before.map((t) => t.url));
     let result: Awaited<ReturnType<typeof stretch>>;
@@ -241,36 +285,59 @@ const reload: BenchCase = {
         act: () => ctx.drive.reload(tabs),
         profileName: 'reload',
       });
-    } catch (err) {
-      const now = await ctx.s.run(async (ids) => {
-        const got = await Promise.all(ids.map((id) => chrome.tabs.get(id)));
-        return got.map((t) => `${t.id} ${t.status} frozen=${t.frozen} discarded=${t.discarded} "${t.title}"`);
-      }, ctx.seeded.loadedIds);
-      const old = new Map(targets);
-      const off = now.filter((line) => {
-        const title = /"(.*)"$/.exec(line)?.[1] ?? '';
-        return !isNewLoad(old.get(Number(line.split(' ')[0])) as string, title);
-      });
-      throw new Error(
-        `${String(err)}\nChrome now: ${off.slice(0, 3).join('; ')} (${off.length} not at the expected title)`,
-      );
     } finally {
       await tabs.detach();
     }
-    // Chrome's own state after the stretch: every target complete, with the title of the new load.
-    const after = await ctx.s.run(async (ids) => {
-      const got = await Promise.all(ids.map((id) => chrome.tabs.get(id)));
-      return got.map((t) => [t.id as number, t.status, t.title] as const);
-    }, ctx.seeded.loadedIds);
-    const wrong = after.filter(
-      ([id, status, title], i) =>
-        status !== 'complete' || !isNewLoad(targets[i]?.[1] ?? '', title ?? '') || id !== targets[i]?.[0],
-    );
-    if (wrong.length > 0) throw new Error(`reload: ${wrong.length} tabs are not complete with the new title in Chrome`);
+    await verifyReload(ctx, measured.page, targets, result.probe);
     await finish(ctx, measured.page, 'reload');
-    return burstNumbers(result.probe, result.busy);
+    const numbers = burstNumbers(result.probe, result.entries, result.busy);
+    return {
+      ...numbers,
+      slowGroup: (numbers['completeMs'] as number) > SLOW_RELOAD_MS ? 1 : 0,
+    };
   },
 };
+
+/**
+ * After the drain: a fresh read of every target in Chrome has the title the page was given in the last `complete` event,
+ * a well-formed new token on the same text, and the row of every target shows exactly that title.
+ */
+async function verifyReload(
+  ctx: CaseContext,
+  page: Page,
+  targets: [number, string][],
+  probe: ProbeData,
+): Promise<void> {
+  const [chrome_, rows] = await Promise.all([
+    ctx.s.run(async (ids) => {
+      const got = await Promise.all(ids.map((id) => chrome.tabs.get(id)));
+      return got.map((t) => [t.id as number, t.status as string, t.title ?? ''] as const);
+    }, ctx.seeded.loadedIds),
+    page.$$eval('#tabs-container .data-container', (all) =>
+      all.map(
+        (r) => [r.getAttribute('data-tab-id'), r.querySelector('.text-container-title')?.textContent ?? ''] as const,
+      ),
+    ),
+  ]);
+  const rowTitle = new Map(rows.map(([id, title]) => [id, title]));
+  const problems: string[] = [];
+  for (const [i, [id, status, title]] of chrome_.entries()) {
+    const old = LOAD_TOKEN.exec(targets[i]?.[1] ?? '');
+    const now = LOAD_TOKEN.exec(title);
+    if (id !== targets[i]?.[0]) problems.push(`target ${i} is tab ${id}`);
+    else if (status !== 'complete') problems.push(`tab ${id} is ${status} in Chrome`);
+    else if (!old || !now || old[1] !== now[1] || old[2] === now[2])
+      problems.push(`tab ${id}: "${targets[i]?.[1]}" -> "${title}" is not a new load`);
+    else if (probe.finalTitles[String(id)] !== title)
+      problems.push(`tab ${id}: the last event said "${probe.finalTitles[String(id)]}", Chrome says "${title}"`);
+    else if (rowTitle.get(String(id)) !== title)
+      problems.push(`tab ${id}: the row shows "${rowTitle.get(String(id))}", Chrome says "${title}"`);
+  }
+  if (problems.length > 0)
+    throw new Error(
+      `reload: ${problems.length} of ${chrome_.length} tabs differ; first: ${problems.slice(0, 3).join('; ')}`,
+    );
+}
 
 let burstCounter = 0;
 const BURST = 50;
@@ -308,8 +375,8 @@ const createClose: BenchCase = {
     });
     await finish(ctx, measured.page, 'createClose, after close');
     return {
-      ...burstNumbers(created.probe, created.busy, 'create.'),
-      ...burstNumbers(closed.probe, closed.busy, 'close.'),
+      ...burstNumbers(created.probe, created.entries, created.busy, 'create.'),
+      ...burstNumbers(closed.probe, closed.entries, closed.busy, 'close.'),
     };
   },
 };
@@ -317,7 +384,9 @@ const createClose: BenchCase = {
 /** The drag moves a row down the visible list and back: 6 px every 16 ms, on a fixed schedule. */
 const STEP_PX = 6;
 const STEP_MS = 16;
-const MOVE_TYPES = new Set(['drag', 'dragenter', 'dragover', 'dragleave']);
+/** The events of the pointer's moves, the ones the handler time is summed over, and the ones a run must have seen. */
+const MOVE_TYPES = ['drag', 'dragenter', 'dragover', 'dragleave'];
+const REQUIRED_TYPES = ['dragstart', ...MOVE_TYPES];
 /** The row the drag takes, its index among the seeded tabs: the first that is not pinned. The first group starts 3 tabs below it. */
 const DRAG_SOURCE = 2;
 
@@ -346,10 +415,23 @@ function verifyPlaceholderPath(probe: ProbeData, sourceIndex: number, reachRows:
   return new Set(path.map((p) => `${p.index}/${p.inGroup}`)).size;
 }
 
-/** A real mouse drag of one row by its handle: down 700 px through ungrouped rows and a group, and back. Drops at the start. */
+/** The window's tabs as Chrome has them: id, position and group, in order. */
+function tabStates(s: Session): Promise<string[]> {
+  return s.run(async () =>
+    (await chrome.tabs.query({ currentWindow: true }))
+      .sort((a, b) => a.index - b.index)
+      .map((t) => `${t.id}@${t.index}/group ${t.groupId}`),
+  );
+}
+
+/**
+ * A real mouse drag of one row by its handle: down 700 px through ungrouped rows and a group, and back. Drops at the start.
+ * A run is invalid (it throws) when any drag event of the stretch did not reach the end of the page, when a kind of event
+ * the drag must produce never came, when the placeholder's path is wrong, or when the tabs are not where they were.
+ */
 const drag: BenchCase = {
   name: 'drag',
-  primary: 'drag.handlerMsPerStep',
+  primary: 'drag.handlerMsPerEvent',
   async run(ctx) {
     const measured = await openMeasured(ctx);
     const { page } = measured;
@@ -370,6 +452,7 @@ const drag: BenchCase = {
     ];
     await page.mouse.move(x, y);
     const order = await tabIdsInOrder(ctx.s);
+    const tabsBefore = await tabStates(ctx.s);
     // The height of one row: from the top of the source row to the top of the row after it.
     const pitch = await page.evaluate((sel) => {
       const source = document.querySelector(sel) as HTMLElement;
@@ -402,42 +485,60 @@ const drag: BenchCase = {
     });
     await page.mouse.up();
     await waitInPage(page, { kind: 'quiet', ms: 300 });
+    const drags = result.probe.drags;
+    const incomplete = drags.filter((d) => !d.complete);
+    if (incomplete.length > 0) {
+      const types = [...new Set(incomplete.map((d) => d.type))].join(', ');
+      throw new Error(
+        `drag: ${incomplete.length} of ${drags.length} drag events did not reach the end of the page (${types}); the run is invalid`,
+      );
+    }
+    const missing = REQUIRED_TYPES.filter((type) => !drags.some((d) => d.type === type));
+    if (missing.length > 0) throw new Error(`drag: no ${missing.join(', ')} event came; the run is invalid`);
     const positions = verifyPlaceholderPath(
       result.probe,
       order.indexOf(sourceId),
       Math.floor((steps * STEP_PX) / pitch),
     );
+    const tabsAfter = await tabStates(ctx.s);
+    if (tabsAfter.join() !== tabsBefore.join()) {
+      const moved = tabsAfter.filter((t, i) => t !== tabsBefore[i]);
+      throw new Error(
+        `drag: the drop left ${moved.length} tabs in another position or group, e.g. ${moved[0]} (was ${tabsBefore[tabsAfter.indexOf(moved[0] as string)]})`,
+      );
+    }
     await finish(ctx, page, 'drag');
 
-    const drags = result.probe.drags;
-    const moves = drags.filter((d) => MOVE_TYPES.has(d.type) && d.complete).map((d) => d.ms);
+    const byType = (type: string) => drags.filter((d) => d.type === type);
+    const moves = drags.filter((d) => MOVE_TYPES.includes(d.type)).map((d) => d.ms);
     const total = moves.reduce((sum, m) => sum + m, 0);
-    const count = (type: string) => drags.filter((d) => d.type === type).length;
-    if (moves.length === 0) throw new Error('drag: no drag event reached the end of the page');
     const firstAt = drags[0]?.at ?? 0;
+    const perType: Metrics = {};
+    for (const type of MOVE_TYPES) {
+      perType[`drag.${type}.count`] = byType(type).length;
+      perType[`drag.${type}.totalMs`] = byType(type).reduce((sum, d) => sum + d.ms, 0);
+    }
     return {
       'drag.requestedMoves': heights.length,
       'drag.sentOverMs': sentOverMs,
       'drag.deliveredMs': (drags.at(-1)?.at ?? firstAt) - firstAt,
-      'drag.events.drag': count('drag'),
-      'drag.events.dragenter': count('dragenter'),
-      'drag.events.dragover': count('dragover'),
-      'drag.events.dragleave': count('dragleave'),
-      'drag.incomplete': drags.filter((d) => !d.complete).length,
+      ...perType,
       'drag.positions': positions,
       'drag.handlerTotalMs': total,
-      'drag.handlerMsPerStep': total / heights.length,
+      'drag.handlerMsPerEvent': total / moves.length,
       'drag.handlerP95Ms': [...moves].sort((a, b) => a - b)[Math.floor(moves.length * 0.95)] as number,
       'drag.handlerMaxMs': Math.max(...moves),
-      'dragstart.ms': drags.find((d) => d.type === 'dragstart')?.ms ?? 0,
+      'dragstart.ms': byType('dragstart')[0]?.ms ?? 0,
       ...busyNumbers(result.busy),
-      ...tails(result.probe),
+      ...tails(result.entries),
     };
   },
 };
 
 /** Tabs with web addresses that change their favicon. */
 const WEB_TABS = 50;
+/** Tabs sent to another site in the check for a navigation. */
+const NAVIGATED = 5;
 
 /** Web tabs of the session, created once: loaded, with an ordinary `http://` address on the local server. */
 async function webTabs(ctx: CaseContext): Promise<{ ids: number[]; urls: string[] }> {
@@ -464,54 +565,229 @@ async function webTabs(ctx: CaseContext): Promise<{ ids: number[]; urls: string[
 }
 
 /**
+ * What the user sees: the centre pixel of each row's decoded image (`decode()`, drawn on a canvas of the extension's own
+ * origin, so it is not tainted) against the colour the server encoded for a site and a version. Throws, naming how many
+ * rows show the wanted version, the one before, another colour or no image.
+ * https://developer.mozilla.org/en-US/docs/Web/API/HTMLImageElement/decode
+ */
+async function expectIcons(
+  page: Page,
+  rows: { id: number; wanted: [number, number, number]; previous: [number, number, number] }[],
+  what: string,
+  version: number,
+): Promise<void> {
+  const seen = await page.evaluate(
+    async (ids) => {
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
+      const pixels: (number[] | null)[] = [];
+      for (const id of ids) {
+        const image = document.querySelector(`.data-container[data-tab-id="${id}"] .favicon-container-image`);
+        try {
+          if (!(image instanceof HTMLImageElement)) throw new Error('no image');
+          await image.decode();
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          context.drawImage(image, 0, 0);
+          pixels.push([...context.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data]);
+        } catch {
+          pixels.push(null);
+        }
+      }
+      return pixels;
+    },
+    rows.map((r) => r.id),
+  );
+  const same = (pixel: number[] | null, color: number[]): boolean =>
+    pixel !== null && color.every((c, i) => pixel[i] === c) && pixel[3] === 255;
+  const wanted = seen.filter((p, i) => same(p, (rows[i] as (typeof rows)[number]).wanted)).length;
+  const previous = seen.filter((p, i) => same(p, (rows[i] as (typeof rows)[number]).previous)).length;
+  const broken = seen.filter((p) => p === null).length;
+  if (wanted !== rows.length)
+    throw new Error(
+      `favicon: ${what}: ${wanted} of ${rows.length} rows show icon version ${version}; ${previous} show version ${version - 1}, ${rows.length - wanted - previous - broken} another colour, ${broken} no image`,
+    );
+}
+
+/** The requests of the page for the extension's own favicon endpoint, for the sites of the local server. */
+function trackIconRequests(
+  page: Page,
+  ctx: CaseContext,
+): { counts(): { started: number; finished: number; cancelled: number }; stop(): void } {
+  const mine = (url: string): boolean =>
+    url.startsWith(`chrome-extension://${ctx.s.extensionId}/_favicon/?pageUrl=http%3A%2F%2F127.0.0.1`);
+  const count = { started: 0, finished: 0, cancelled: 0 };
+  const started = (r: { url(): string }) => mine(r.url()) && count.started++;
+  const finished = (r: { url(): string }) => mine(r.url()) && count.finished++;
+  const failed = (r: { url(): string; failure(): { errorText: string } | null }) =>
+    mine(r.url()) && r.failure()?.errorText === 'net::ERR_ABORTED' && count.cancelled++;
+  page.on('request', started);
+  page.on('requestfinished', finished);
+  page.on('requestfailed', failed);
+  return {
+    counts: () => ({ ...count }),
+    stop() {
+      page.off('request', started);
+      page.off('requestfinished', finished);
+      page.off('requestfailed', failed);
+    },
+  };
+}
+
+/**
  * The icon of 50 web tabs changes at once (the page's `<link rel=icon>` points to a new file, from the test process).
- * Counts how often each row's image changes `src`, finishes a load, and asks for a `_favicon` address, per changed icon:
- * TabList asks for an address with a time stamp and then for one without (src/js/lib/Favicons.ts), which can load twice.
+ * What it checks is what the user sees: after each of two successive versions, after a change of the titles only, and
+ * for five tabs sent to another site, the decoded image of every row has the colour the server made for that site and
+ * version (`expectIcons`). What it counts for the timed change: image `src` changes, loads, the page's own requests for
+ * the extension's `_favicon` endpoint (started, finished, cancelled) and the files the local server gave out.
+ * TabList asks for an address with a time stamp and then for one without (src/js/lib/Favicons.ts).
  */
 const favicon: BenchCase = {
   name: 'favicon',
   primary: 'busy.taskMs',
   async run(ctx) {
     const { ids, urls } = await webTabs(ctx);
-    const version = ((ctx.memory.get('iconVersion') as number | undefined) ?? 0) + 1;
-    ctx.memory.set('iconVersion', version);
+    const last = (ctx.memory.get('iconVersion') as number | undefined) ?? 0;
+    const versions = [last + 1, last + 2];
+    ctx.memory.set('iconVersion', last + 2);
     const measured = await openMeasured(ctx);
-    await waitInPage(measured.page, { kind: 'quiet', ms: 500 });
+    const { page } = measured;
+    await waitInPage(page, { kind: 'quiet', ms: 500 });
+    const rowsFor = (n: number, version: number) => ({
+      wanted: iconColor(n, version),
+      previous: iconColor(n, version - 1),
+    });
+    const change = (version: number) =>
+      ids.map(
+        (_, n) => `document.querySelector('link[rel~=icon]').href = ${JSON.stringify(ctx.server.iconPath(n, version))}`,
+      );
     const tabs = await ctx.drive.attach(urls);
+    const requests = trackIconRequests(page, ctx);
     const fetchesBefore = ctx.server.iconFetches();
     let result: Awaited<ReturnType<typeof stretch>>;
+    let counts = { started: 0, finished: 0, cancelled: 0 };
+    let fetches = 0;
     try {
       result = await stretch(ctx, measured, {
         goal: { kind: 'favicon', ids },
         tracking: 'favicon',
-        deadlineMs: 15_000,
         profileName: 'favicon',
-        act: () =>
-          ctx.drive.evaluate(
-            tabs,
-            ids.map(
-              (_, n) =>
-                `document.querySelector('link[rel~=icon]').href = ${JSON.stringify(ctx.server.iconPath(n, version))}`,
-            ),
-          ),
+        act: () => ctx.drive.evaluate(tabs, change(versions[0] as number)),
       });
+      counts = requests.counts();
+      fetches = ctx.server.iconFetches() - fetchesBefore;
+      const all = (version: number) => ids.map((id, n) => ({ id, ...rowsFor(n, version) }));
+      await expectIcons(
+        page,
+        all(versions[0] as number),
+        `after the icon changed to version ${versions[0]}`,
+        versions[0] as number,
+      );
+      await stretch(ctx, measured, {
+        goal: { kind: 'favicon', ids },
+        tracking: 'favicon',
+        profileName: 'favicon',
+        act: () => ctx.drive.evaluate(tabs, change(versions[1] as number)),
+      });
+      await expectIcons(
+        page,
+        all(versions[1] as number),
+        `after the icon changed to version ${versions[1]}`,
+        versions[1] as number,
+      );
+      // An unrelated update: only the titles change, and the rows must keep the icon.
+      const marker = `review ${versions[1]}`;
+      await ctx.drive.evaluate(
+        tabs,
+        ids.map((_, n) => `document.title = ${JSON.stringify(`Web page ${n} ${marker}`)}`),
+      );
+      await page.waitForFunction(
+        (suffix, count) =>
+          [...document.querySelectorAll('.text-container-title')].filter((t) => t.textContent?.endsWith(suffix))
+            .length === count,
+        { timeout: 15_000 },
+        marker,
+        ids.length,
+      );
+      await waitInPage(page, { kind: 'quiet', ms: 500 });
+      await expectIcons(page, all(versions[1] as number), 'after an update of the titles only', versions[1] as number);
     } finally {
+      requests.stop();
       await tabs.detach();
     }
+    await navigatedSites(ctx, page, ids, urls);
     const favicon = result.probe.favicon;
     const sum = (record: Record<string, number>) => ids.reduce((total, id) => total + (record[String(id)] ?? 0), 0);
-    await finish(ctx, measured.page, 'favicon');
+    await finish(ctx, page, 'favicon', (url) => isReplacedIconRequest(ctx, url));
     return {
       'favicon.srcChangesPerIcon': sum(favicon.srcChanges) / ids.length,
       'favicon.loadsPerIcon': sum(favicon.loads) / ids.length,
-      'favicon.serverFetchesPerIcon': (ctx.server.iconFetches() - fetchesBefore) / ids.length,
-      completeMs: (result.probe.completeAt ?? 0) - (result.probe.events[0]?.at ?? 0),
-      'events.count': result.probe.events.length,
+      'favicon.requestsStartedPerIcon': counts.started / ids.length,
+      'favicon.requestsFinishedPerIcon': counts.finished / ids.length,
+      'favicon.requestsCancelledPerIcon': counts.cancelled / ids.length,
+      'favicon.serverFetchesPerIcon': fetches / ids.length,
+      completeMs: (result.probe.completeAt ?? 0) - (result.entries.events[0]?.at ?? 0),
+      'events.count': result.entries.events.length,
       ...busyNumbers(result.busy),
-      ...tails(result.probe),
+      ...tails(result.entries),
     };
   },
 };
+
+/** The one kind of request the favicon page may see cancelled: TabList's time-stamped `_favicon` request, replaced by the plain one. */
+function isReplacedIconRequest(ctx: CaseContext, url: string): boolean {
+  return (
+    url.startsWith(`chrome-extension://${ctx.s.extensionId}/_favicon/?pageUrl=http%3A%2F%2F127.0.0.1`) &&
+    url.includes('&t=')
+  );
+}
+
+/**
+ * A genuine navigation to another site must still change the icon: `NAVIGATED` tabs go to other pages of the server (each
+ * with its own icon); their rows must show the colour of the page they are on. Then they go back, for the next run.
+ */
+async function navigatedSites(ctx: CaseContext, page: Page, ids: number[], urls: string[]): Promise<void> {
+  const some = ids.slice(0, NAVIGATED);
+  const home = urls.slice(0, NAVIGATED);
+  const away = some.map((_, n) => ctx.server.pageUrl(n + WEB_TABS));
+  const go = async (from: string[], to: string[], titles: number[]) => {
+    const tabs = await ctx.drive.attach(from);
+    try {
+      await ctx.drive.evaluate(
+        tabs,
+        to.map((url) => `location.href = ${JSON.stringify(url)}`),
+      );
+    } finally {
+      await tabs.detach();
+    }
+    await page.waitForFunction(
+      (rows) =>
+        rows.every(
+          ([id, title]) =>
+            document.querySelector(`.data-container[data-tab-id="${id}"] .text-container-title`)?.textContent === title,
+        ),
+      { timeout: 15_000 },
+      some.map((id, i) => [id, `Web page ${titles[i]}`] as [number, string]),
+    );
+    await waitInPage(page, { kind: 'quiet', ms: 500 });
+  };
+  await go(
+    home,
+    away,
+    some.map((_, n) => n + WEB_TABS),
+  );
+  await expectIcons(
+    page,
+    some.map((id, n) => ({ id, wanted: iconColor(n + WEB_TABS, 0), previous: iconColor(n, 0) })),
+    `after ${some.length} tabs went to another site`,
+    0,
+  );
+  await go(
+    away,
+    home,
+    some.map((_, n) => n),
+  );
+}
 
 /** All cases in the order they run. The favicon case is last: it adds web tabs to the window. */
 export const ALL_CASES: BenchCase[] = [open, idle, reload, createClose, drag, favicon];

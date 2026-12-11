@@ -5,12 +5,28 @@
  * reach (every row of the list, every reloaded tab complete, ...), not when events stop. The extension is not changed.
  * Waits are driven by what the page observes (DOM mutations, tab events, image loads, one timer for a quiet drain); no
  * timer scans the list, so waiting adds no work to the measured renderer.
+ *
+ * One stretch has one boundary in the page clock: `startAt` (the probe was reset) to `endAt` (the goal was shown, or the
+ * caller ended the stretch). Everything the numbers count (events, DOM callbacks, long tasks, long frames) lies inside it;
+ * what happens after `endAt` (the drain) is kept apart as a diagnostic.
  * Does not decide what to measure (see scenarios.ts) and does not drive Chrome (see drive.ts).
  */
 import type { Page } from 'puppeteer';
 
+/** A long task or long frame: when it started (page clock) and how long it lasted. */
+interface LongEntry {
+  start: number;
+  duration: number;
+}
+
 /** What the probe collected since the last `resetProbe`. */
 export interface ProbeData {
+  /** `performance.timeOrigin` of this document: epoch milliseconds, to compare with the test process's clock. */
+  timeOrigin: number;
+  /** Start of the stretch (the last reset; 0 for a page that was just opened). */
+  startAt: number;
+  /** End of the stretch: the goal was shown, or `endStretch` was called; null while it runs. */
+  endAt: number | null;
   /** Time of the first DOM change after which `#tabs-container` held exactly the expected tab ids, in order; null until then. */
   rowsAt: number | null;
   /** Time of the first animation frame after `rowsAt`; null until then. */
@@ -19,20 +35,25 @@ export interface ProbeData {
   completeAt: number | null;
   /** Time of the last DOM change or tab event. */
   lastActivityAt: number | null;
-  /** DOM mutation callbacks run. */
+  /** DOM mutation callbacks that ran inside the stretch, and after it. */
   mutationCallbacks: number;
+  mutationCallbacksAfter: number;
+  /** Times the whole list of rows was enumerated by the probe (the opening check). Zero in every burst. */
+  listQueries: number;
   /** Tab events delivered to the page's listeners: time, kind, and how long the listener took before it returned. */
   events: { at: number; kind: string; syncMs: number }[];
   /** Tasks over 50 ms: https://developer.mozilla.org/en-US/docs/Web/API/PerformanceLongTaskTiming */
-  longTasks: number[];
+  longTasks: LongEntry[];
   /** Frames over 50 ms: https://developer.mozilla.org/en-US/docs/Web/API/PerformanceLongAnimationFrameTiming */
-  longFrames: number[];
+  longFrames: LongEntry[];
   /** Drag events: type, time of the first listener, time to the last listener, whether the last listener ran, pointer height. */
   drags: { type: string; at: number; ms: number; complete: boolean; y: number }[];
   /** Where the drop placeholder was: rows before it, whether inside a group, pointer height at that moment. */
   placeholder: { at: number; index: number; inGroup: boolean; y: number }[];
   /** Favicon images of the list: changes of `src` and finished loads per tab id. */
   favicon: { srcChanges: Record<string, number>; loads: Record<string, number> };
+  /** The title of each reload target in its last `complete` event of a new load, by tab id. */
+  finalTitles: Record<string, string>;
 }
 
 /** What the probe follows besides the common numbers: the drop placeholder (a drag) or the favicon images (a favicon change). */
@@ -44,9 +65,9 @@ export type PageGoal =
   /** Nothing changed in the list and no tab event arrived for `ms` (a drain, after the real end of a stretch). */
   | { kind: 'quiet'; ms: number }
   /**
-   * Every target has a final `complete` event with the title of a new load, and its row shows that title without
-   * `.reload`. Each target is `[tab id, title before the reload]`: the title of a new load has the same text up to
-   * the last ` #` (the fixtures end their title with ` #<token of the load>`) and a different token.
+   * Every target has a final `complete` event whose title is a new load of the page (`[tab id, title before the
+   * reload]`: the same text up to the last ` #`, a different well-formed token), and its row shows exactly the title of
+   * that event, without `.reload`.
    */
   | { kind: 'reload'; targets: [number, string][] }
   /** `count` tabs were created, each is complete, and each has a row with its final title. */
@@ -64,29 +85,43 @@ export interface WaitResult {
 }
 
 /**
+ * The part of a fixture title that tells loads apart: ` #<token>` at the end (see seedMany.ts). Used by the reload goal
+ * in the page and by the scenario in Node, so a title without a token fails both.
+ */
+export const LOAD_TOKEN = /^(.*) #([0-9a-z]{6,})$/;
+
+/**
  * Installs the probe in every document `page` loads from now on. `expectedIds` are the tab ids the list must hold, in
- * Chrome's order, for `rowsAt` to be set.
+ * Chrome's order, for `rowsAt` to be set: the opening check runs only until it first succeeds, only for the page that was
+ * installed (a reset never starts it again).
  * https://pptr.dev/api/puppeteer.page.evaluateonnewdocument
  */
 export async function installProbe(page: Page, expectedIds: number[]): Promise<void> {
-  await page.evaluateOnNewDocument(probeScript, expectedIds);
+  await page.evaluateOnNewDocument(probeScript, expectedIds, LOAD_TOKEN.source);
 }
 
 /** Runs in the page. Everything it uses is defined inside it. */
-function probeScript(expectedIds: number[]): void {
+function probeScript(expectedIds: number[], tokenSource: string): void {
   const now = () => performance.now();
+  const loadToken = new RegExp(tokenSource);
   const fresh = (): ProbeData => ({
+    timeOrigin: performance.timeOrigin,
+    startAt: 0,
+    endAt: null,
     rowsAt: null,
     frameAt: null,
     completeAt: null,
     lastActivityAt: null,
     mutationCallbacks: 0,
+    mutationCallbacksAfter: 0,
+    listQueries: 0,
     events: [],
     longTasks: [],
     longFrames: [],
     drags: [],
     placeholder: [],
     favicon: { srcChanges: {}, loads: {} },
+    finalTitles: {},
   });
   interface Goal {
     /** A tab event arrived (before the page's listener ran). */
@@ -101,7 +136,9 @@ function probeScript(expectedIds: number[]): void {
   const holder = window as unknown as {
     __bench: {
       data: ProbeData;
+      read(): ProbeData;
       reset(track: Tracking): void;
+      endStretch(): void;
       wait(goal: PageGoal, deadlineMs: number): Promise<WaitResult>;
       arm(goal: PageGoal, deadlineMs: number): void;
       finish(): Promise<WaitResult>;
@@ -112,9 +149,12 @@ function probeScript(expectedIds: number[]): void {
   let placeholderRows: Element[] = [];
   let lastDragY = 0;
   let goal: Goal | null = null;
+  let goalKind: PageGoal['kind'] | null = null;
   let settle: (() => void) | null = null;
   let recheck: ReturnType<typeof setTimeout> | undefined;
   let armed: Promise<WaitResult> | null = null;
+  // The opening check: on for the page that was installed, until it first succeeds; a reset never turns it on again.
+  let opening = expectedIds.length > 0;
 
   const container = (): HTMLElement | null => document.getElementById('tabs-container');
   const rowCache = new Map<number, Element>();
@@ -127,6 +167,10 @@ function probeScript(expectedIds: number[]): void {
     return found;
   };
   const titleOf = (row: Element): string => row.querySelector('.text-container-title')?.textContent ?? '';
+  const inStretch = (): boolean => data.endAt === null;
+  const endStretch = () => {
+    data.endAt ??= now();
+  };
 
   const check = () => {
     if (!goal || !settle) return;
@@ -135,6 +179,8 @@ function probeScript(expectedIds: number[]): void {
       const done = settle;
       settle = null;
       data.completeAt = now();
+      // The wait for the drag to start is inside the drag stretch: it does not end it.
+      if (goalKind !== 'dragging') endStretch();
       done();
       return;
     }
@@ -147,15 +193,20 @@ function probeScript(expectedIds: number[]): void {
     data.lastActivityAt = now();
   };
 
-  // The rows of the list: the first DOM change after which the list is exactly the expected one. A MutationObserver
-  // callback runs right after the task that changed the DOM. https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver
-  const sameList = (): boolean => {
-    const rows = container()?.querySelectorAll('.data-container[data-tab-id]');
-    if (!rows || rows.length !== expectedIds.length) return false;
+  // The opening check. Every element of the list that is a row (`.data-container`) is read, with its id: a row without
+  // an id or with one that is not a whole number is not a row of a tab, and the list is not right while one exists.
+  // https://developer.mozilla.org/en-US/docs/Web/API/Document/querySelectorAll
+  const listProblem = (): string | null => {
+    data.listQueries++;
+    const rows = container()?.querySelectorAll('.data-container');
+    if (!rows) return 'no #tabs-container';
+    if (rows.length !== expectedIds.length) return `${rows.length} rows, ${expectedIds.length} expected`;
     for (let i = 0; i < rows.length; i++) {
-      if ((rows[i] as HTMLElement).dataset['tabId'] !== String(expectedIds[i])) return false;
+      const id = (rows[i] as HTMLElement).getAttribute('data-tab-id');
+      if (id === null || !/^\d+$/.test(id)) return `row ${i} has the id ${JSON.stringify(id)}`;
+      if (id !== String(expectedIds[i])) return `row ${i} is tab ${id}, expected ${expectedIds[i]}`;
     }
-    return true;
+    return null;
   };
   const placeholderIndex = (placeholder: Element): number => {
     let low = 0;
@@ -169,11 +220,15 @@ function probeScript(expectedIds: number[]): void {
     }
     return low;
   };
+  // A MutationObserver callback runs right after the task that changed the DOM.
+  // https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver
   const observer = new MutationObserver((records) => {
     const at = now();
     data.lastActivityAt = at;
-    data.mutationCallbacks++;
-    if (data.rowsAt === null && expectedIds.length > 0 && sameList()) {
+    if (inStretch()) data.mutationCallbacks++;
+    else data.mutationCallbacksAfter++;
+    if (opening && data.rowsAt === null && listProblem() === null) {
+      opening = false;
       data.rowsAt = at;
       requestAnimationFrame(() => {
         data.frameAt = now();
@@ -224,13 +279,21 @@ function probeScript(expectedIds: number[]): void {
     true,
   );
 
+  // Long tasks and long frames keep their start, so that the stretch's boundary decides which ones count. The observers
+  // deliver after the fact: `read` takes what is still queued before it returns.
   // https://developer.mozilla.org/en-US/docs/Web/API/PerformanceObserver
-  new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) data.longTasks.push(entry.duration);
-  }).observe({ type: 'longtask' });
-  new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) data.longFrames.push(entry.duration);
-  }).observe({ type: 'long-animation-frame' });
+  const takeTasks = (list: PerformanceObserverEntryList | PerformanceEntryList) => {
+    const entries = Array.isArray(list) ? list : (list as PerformanceObserverEntryList).getEntries();
+    for (const entry of entries) data.longTasks.push({ start: entry.startTime, duration: entry.duration });
+  };
+  const takeFrames = (list: PerformanceObserverEntryList | PerformanceEntryList) => {
+    const entries = Array.isArray(list) ? list : (list as PerformanceObserverEntryList).getEntries();
+    for (const entry of entries) data.longFrames.push({ start: entry.startTime, duration: entry.duration });
+  };
+  const taskObserver = new PerformanceObserver((list) => takeTasks(list));
+  taskObserver.observe({ type: 'longtask' });
+  const frameObserver = new PerformanceObserver((list) => takeFrames(list));
+  frameObserver.observe({ type: 'long-animation-frame' });
 
   // Tab events: the page's listener is called through a wrapper that times the part of the listener that runs before it
   // returns. The part after its first `await` is not visible here (the page does not return its promise); it shows in
@@ -257,7 +320,8 @@ function probeScript(expectedIds: number[]): void {
   wrap('removed', chrome.tabs.onRemoved as never);
 
   // Drag events: a capture listener on `window` runs before every other listener of the page, a bubble listener on
-  // `window` after them. The difference is the time of the page's handlers of that event.
+  // `window` after them. The difference is the time of the page's handlers of that event; an event whose bubble listener
+  // never ran (something stopped it) stays `complete: false` and the scenario rejects the run.
   // https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener
   for (const type of ['dragstart', 'drag', 'dragenter', 'dragover', 'dragleave', 'drop', 'dragend']) {
     const current: { entry: ProbeData['drags'][number] | null; started: number } = { entry: null, started: 0 };
@@ -286,17 +350,19 @@ function probeScript(expectedIds: number[]): void {
           onEvent: () => undefined,
           eventsDone: () => true,
           rowsDone: () => data.frameAt !== null,
-          describe: () => `rowsAt ${data.rowsAt}, frameAt ${data.frameAt}`,
+          describe: () => `rowsAt ${data.rowsAt}, frameAt ${data.frameAt}; ${listProblem() ?? 'the list is right now'}`,
         };
       case 'quiet':
         throw new Error('benchmark probe: quiet is not a goal of rows');
       case 'reload': {
         const before = new Map(spec.targets);
+        // The title of a new load: same text up to the last ` #`, a well-formed token on both sides, a different token.
         const isNewLoad = (id: number, title: string): boolean => {
-          const old = before.get(id) as string;
-          return title !== old && title.startsWith(old.slice(0, old.lastIndexOf(' #') + 2));
+          const old = loadToken.exec(before.get(id) as string);
+          const next = loadToken.exec(title);
+          return old !== null && next !== null && old[1] === next[1] && old[2] !== next[2];
         };
-        const done = new Set<number>();
+        const final = new Map<number, string>();
         const last = new Map<number, string>();
         return {
           onEvent(kind, args) {
@@ -304,26 +370,31 @@ function probeScript(expectedIds: number[]): void {
             const [id, , tab] = args as [number, unknown, chrome.tabs.Tab];
             if (!before.has(id)) return;
             last.set(id, `${tab.status} "${tab.title}"`);
-            if (tab.status === 'complete' && isNewLoad(id, tab.title ?? '')) done.add(id);
-            else done.delete(id);
+            if (tab.status === 'complete' && isNewLoad(id, tab.title ?? '')) {
+              final.set(id, tab.title as string);
+              data.finalTitles[id] = tab.title as string;
+            } else {
+              final.delete(id);
+              delete data.finalTitles[id];
+            }
           },
-          eventsDone: () => done.size === before.size,
+          eventsDone: () => final.size === before.size,
           rowsDone() {
-            for (const id of before.keys()) {
+            for (const [id, title] of final) {
               const row = rowOf(id);
-              if (!row || row.classList.contains('reload') || !isNewLoad(id, titleOf(row))) return false;
+              if (!row || row.classList.contains('reload') || titleOf(row) !== title) return false;
             }
             return true;
           },
           describe() {
-            const missing = [...before.keys()].filter((id) => !done.has(id));
-            const stale = [...before.keys()].filter((id) => {
+            const missing = [...before.keys()].filter((id) => !final.has(id));
+            const stale = [...final].filter(([id, title]) => {
               const row = rowOf(id);
-              return !row || row.classList.contains('reload') || !isNewLoad(id, titleOf(row));
+              return !row || row.classList.contains('reload') || titleOf(row) !== title;
             });
-            const first = (missing[0] ?? stale[0]) as number;
+            const first = (missing[0] ?? stale[0]?.[0]) as number;
             const row = rowOf(first);
-            return `${done.size}/${before.size} final events; ${stale.length} rows not final; first not final ${first}: last event ${last.get(first)}, row ${row ? `"${titleOf(row)}"${row.classList.contains('reload') ? ' (marked .reload)' : ''}` : 'missing'}, title before "${before.get(first)}"`;
+            return `${final.size}/${before.size} final events; ${stale.length} rows not final; first not final ${first}: last event ${last.get(first)}, row ${row ? `"${titleOf(row)}"${row.classList.contains('reload') ? ' (marked .reload)' : ''}` : 'missing'}, final title ${JSON.stringify(final.get(first))}, title before "${before.get(first)}"`;
           },
         };
       }
@@ -380,6 +451,7 @@ function probeScript(expectedIds: number[]): void {
         };
       case 'favicon': {
         const seen = new Set<number>();
+        const sum = (record: Record<string, number>) => Object.values(record).reduce((a, b) => a + b, 0);
         return {
           onEvent(kind, args) {
             if (kind !== 'updated') return;
@@ -399,12 +471,7 @@ function probeScript(expectedIds: number[]): void {
             });
           },
           describe: () =>
-            `${(() => {
-              const im = rowOf(spec.ids[0] as number)?.querySelector(
-                '.favicon-container-image',
-              ) as HTMLImageElement | null;
-              return im ? `${im.complete} ${im.naturalWidth} ${im.src.slice(0, 160)}` : 'noimg';
-            })()} ${seen.size}/${spec.ids.length} favicon events; src changes ${JSON.stringify(Object.values(data.favicon.srcChanges).reduce((a, b) => a + b, 0))}, loads ${Object.values(data.favicon.loads).reduce((a, b) => a + b, 0)}`,
+            `${seen.size}/${spec.ids.length} favicon events; src changes ${sum(data.favicon.srcChanges)}, loads ${sum(data.favicon.loads)}`,
         };
       }
     }
@@ -414,9 +481,19 @@ function probeScript(expectedIds: number[]): void {
     get data() {
       return data;
     },
+    read() {
+      // Entries the observers have not delivered yet.
+      takeTasks(taskObserver.takeRecords());
+      takeFrames(frameObserver.takeRecords());
+      return data;
+    },
     reset(track) {
+      takeTasks(taskObserver.takeRecords());
+      takeFrames(frameObserver.takeRecords());
       data = fresh();
+      data.startAt = now();
       tracking = track;
+      opening = false;
       placeholderRows =
         track === 'drag' ? Array.from(container()?.querySelectorAll('.data-container[data-tab-id]') ?? []) : [];
       goal = null;
@@ -424,6 +501,7 @@ function probeScript(expectedIds: number[]): void {
       rowCache.clear();
       clearTimeout(recheck);
     },
+    endStretch,
     arm(spec, deadlineMs) {
       armed = this.wait(spec, deadlineMs);
       // A wait that fails is reported when `finish` is awaited; until then it must not count as unhandled.
@@ -455,6 +533,7 @@ function probeScript(expectedIds: number[]): void {
           return;
         }
         goal = makeGoal(spec);
+        goalKind = spec.kind;
         settle = () => {
           clearTimeout(timeout);
           resolve({ completeAt: now() });
@@ -465,17 +544,22 @@ function probeScript(expectedIds: number[]): void {
   };
 }
 
-/** The probe's data in `page`. */
+/** The probe's data in `page`, after the observers' queued entries were taken. */
 export function readProbe(page: Page): Promise<ProbeData> {
-  return page.evaluate(() => (window as unknown as { __bench: { data: ProbeData } }).__bench.data);
+  return page.evaluate(() => (window as unknown as { __bench: { read(): ProbeData } }).__bench.read());
 }
 
-/** Starts the probe's lists over (between two stretches of one page). */
+/** Starts a stretch: the probe's lists start over and `startAt` is now (between two stretches of one page). */
 export async function resetProbe(page: Page, tracking: Tracking = null): Promise<void> {
   await page.evaluate(
     (track) => (window as unknown as { __bench: { reset(t: Tracking): void } }).__bench.reset(track),
     tracking,
   );
+}
+
+/** Ends a stretch that has no goal (an idle window, a drag): `endAt` is now. */
+export async function endStretchInPage(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as { __bench: { endStretch(): void } }).__bench.endStretch());
 }
 
 /**
@@ -507,4 +591,32 @@ export function waitInPage(page: Page, goal: PageGoal, deadlineMs = 15_000): Pro
     goal,
     deadlineMs,
   );
+}
+
+/** What happened inside the stretch's boundary and what happened after it. */
+export interface Entries {
+  events: ProbeData['events'];
+  longTasks: LongEntry[];
+  longFrames: LongEntry[];
+  after: { events: number; longTasks: LongEntry[]; longFrames: LongEntry[] };
+}
+
+/**
+ * Splits the probe's entries at the boundary of the stretch. An entry counts when it STARTED inside `[startAt, endAt)`:
+ * a long frame that started inside and ends after `endAt` counts in full (the work to reach the end is in it); one that
+ * started before `startAt` does not. What started at or after `endAt` is the drain, reported apart.
+ */
+export function splitAtBoundary(data: ProbeData): Entries {
+  const end = data.endAt ?? Infinity;
+  const inside = (at: number): boolean => at >= data.startAt && at < end;
+  return {
+    events: data.events.filter((e) => inside(e.at)),
+    longTasks: data.longTasks.filter((e) => inside(e.start)),
+    longFrames: data.longFrames.filter((e) => inside(e.start)),
+    after: {
+      events: data.events.filter((e) => e.at >= end).length,
+      longTasks: data.longTasks.filter((e) => e.start >= end),
+      longFrames: data.longFrames.filter((e) => e.start >= end),
+    },
+  };
 }

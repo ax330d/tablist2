@@ -8,6 +8,14 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { solidPng } from './favicons';
 
+/**
+ * The colour of version `version` of the icon of page `n`, as red, green and blue: both numbers are in it, so a decoded
+ * pixel says which site and which version a row shows (the favicon case reads the centre pixel of every row).
+ */
+export function iconColor(n: number, version: number): [number, number, number] {
+  return [(n * 37 + version * 71) % 256, (n * 53 + version * 29) % 256, 120];
+}
+
 /** A running server. */
 export interface FaviconServer {
   /** `http://127.0.0.1:<port>/`, the prefix every request of the benchmark's pages to this server starts with. */
@@ -38,12 +46,7 @@ export async function startFaviconServer(): Promise<FaviconServer> {
       const n = Number(icon[1]);
       const version = Number(icon[2]);
       response.setHeader('content-type', 'image/png');
-      response.end(
-        Buffer.from(
-          solidPng((n * 37 + version * 71) % 256, (n * 53 + version * 29) % 256, 120).split(',')[1] as string,
-          'base64',
-        ),
-      );
+      response.end(Buffer.from(solidPng(...iconColor(n, version)).split(',')[1] as string, 'base64'));
     } else {
       response.statusCode = 404;
       response.end();

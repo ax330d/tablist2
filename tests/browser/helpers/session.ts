@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { envNumber } from './env';
 import { holdFromStart, type HoldMode } from './hold';
+import { registerBrowser, unregisterBrowser } from './interrupt';
 import { profilePrefix } from './profiles';
 import { waitForElement, waitUntil } from './wait';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
@@ -97,6 +98,31 @@ interface LoggedPage {
   log: PageLog;
 }
 
+/** What a session may be asked besides the extension to load. */
+export interface SessionOptions {
+  /**
+   * Chrome itself refuses, before sending anything, every request to a web address except those to `127.0.0.1` on this
+   * port (see `onlyLoopbackPort`). For the benchmark, whose pages must not reach anything else, not even by mistake.
+   */
+  onlyLoopbackPort?: number;
+}
+
+/**
+ * Chrome switches that send every proxied request to a proxy that is not there, and exempt one address from the proxy:
+ * - `--proxy-server=http://127.0.0.1:1` makes every request that uses the proxy fail at once, as the page of Chromium's
+ *   proxy documentation says for an unreachable proxy ("all requests would fail with `ERR_PROXY_CONNECTION_FAILED`"):
+ *   no name is resolved on this machine (a HTTP proxy resolves names) and nothing leaves it.
+ * - `--proxy-bypass-list=<-loopback>;127.0.0.1:<port>`: `<-loopback>` removes the implicit rules that would let every
+ *   loopback, link-local and unspecified address bypass the proxy; the second rule, read after it (the rules are read left to
+ *   right), lets that one server through. IP literals are matched by their address, names are not resolved to match.
+ * `chrome-extension:`, `file:` and `data:` pages never use a proxy.
+ * https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md (proxy bypass rules, `<-loopback>`)
+ * https://www.chromium.org/developers/design-documents/network-settings/ (the two switches)
+ */
+function onlyLoopbackPort(port: number): string[] {
+  return ['--proxy-server=http://127.0.0.1:1', `--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`];
+}
+
 /** A browser with the extension installed. */
 export interface Session {
   browser: Browser;
@@ -130,15 +156,15 @@ export interface Session {
   /**
    * Throws if a page opened by `openPage` since the last `reset` logged an error, an uncaught exception, a failed
    * request, or a request that is neither this extension's own nor `data:` (nothing may leave the browser).
-   * Requests under a `cancellable` prefix may end `net::ERR_ABORTED` (an image whose `src` changed before it loaded);
-   * any other failure fails the check. Run after every test by `afterEachTest.ts`.
+   * A request for which `cancellable(url)` is true may end `net::ERR_ABORTED` (an image whose `src` changed before it
+   * loaded); any other failure fails the check. Run after every test by `afterEachTest.ts`.
    */
-  assertPagesClean(allowedRequests?: string[], cancellable?: string[]): void;
+  assertPagesClean(allowedRequests?: string[], cancellable?: (url: string) => boolean): void;
   /**
    * The same check for the driver page, whose log `assertPagesClean` does not read. The benchmark calls it; the browser
    * tests do not (the driver's console is not part of what they assert).
    */
-  assertDriverClean(allowedRequests?: string[], cancellable?: string[]): void;
+  assertDriverClean(allowedRequests?: string[], cancellable?: (url: string) => boolean): void;
   close(): Promise<void>;
 }
 
@@ -156,10 +182,15 @@ export function activeSession(): Session | undefined {
  * redirect them to another build); the benchmark passes the builds it compares.
  * https://pptr.dev/api/puppeteer.launchoptions (`userDataDir`)
  */
-export async function startSession(extensionPath: string = DEFAULT_EXTENSION_PATH): Promise<Session> {
+export async function startSession(
+  extensionPath: string = DEFAULT_EXTENSION_PATH,
+  options: SessionOptions = {},
+): Promise<Session> {
   const profile = await mkdtemp(join(tmpdir(), profilePrefix()));
   const path = resolve(extensionPath);
   let browser: Browser | undefined;
+  // Registered before the launch (no process id yet) and again with the id: an interrupt at either moment finds its owner.
+  await registerBrowser({ profile, pid: null });
   try {
     // `enableExtensions: true` allows `browser.installExtension()` (the extension is installed at runtime, which
     // gives its id). https://pptr.dev/guides/chrome-extensions
@@ -186,13 +217,16 @@ export async function startSession(extensionPath: string = DEFAULT_EXTENSION_PAT
         // sets it): on a Mac a run without the flag matched all nine Mac pictures; on Linux that was not tried. The
         // switch is not in Chrome's documentation: https://www.chromium.org/developers/how-tos/run-chromium-with-flags/
         `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
+        ...(options.onlyLoopbackPort === undefined ? [] : onlyLoopbackPort(options.onlyLoopbackPort)),
       ],
     });
+    await registerBrowser({ profile, pid: browser.process()?.pid ?? null });
     active = await makeSession(browser, await installExtension(browser, path), profile);
     return active;
   } catch (err) {
     await browser?.close().catch(() => undefined);
     await rm(profile, { recursive: true, force: true });
+    await unregisterBrowser(profile);
     throw err;
   }
 }
@@ -251,13 +285,13 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
     expectConsoleError(pattern) {
       expectedErrors.push(pattern);
     },
-    assertPagesClean(allowedRequests = [], cancellable = []) {
+    assertPagesClean(allowedRequests = [], cancellable = () => false) {
       const problems = opened.flatMap(({ page, log }) =>
         pageProblems(log, extensionId, expectedErrors, allowedRequests, cancellable).map((p) => `${page.url()}: ${p}`),
       );
       if (problems.length) throw new Error(`A page logged what a clean page does not:\n${problems.join('\n')}`);
     },
-    assertDriverClean(allowedRequests = [], cancellable = []) {
+    assertDriverClean(allowedRequests = [], cancellable = () => false) {
       const problems = pageProblems(driverLog, extensionId, expectedErrors, allowedRequests, cancellable);
       if (problems.length)
         throw new Error(`The driver page logged what a clean page does not:\n${problems.join('\n')}`);
@@ -317,6 +351,7 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
         await browser.close();
       } finally {
         await rm(profile, { recursive: true, force: true });
+        await unregisterBrowser(profile);
       }
     },
   };
@@ -346,14 +381,14 @@ function pageProblems(
   extensionId: string,
   expected: RegExp[],
   allowedRequests: string[],
-  cancellable: string[],
+  cancellable: (url: string) => boolean,
 ): string[] {
   const own = `chrome-extension://${extensionId}/`;
   return [
     ...log.consoleErrors.filter((m) => !expected.some((e) => e.test(m))).map((m) => `console error: ${m}`),
     ...log.pageErrors.map((m) => `uncaught exception: ${m}`),
     ...log.failedRequests
-      .filter((f) => !(f.reason === 'net::ERR_ABORTED' && cancellable.some((c) => f.url.startsWith(c))))
+      .filter((f) => !(f.reason === 'net::ERR_ABORTED' && cancellable(f.url)))
       .map((f) => `failed request: ${f.url} (${f.reason})`),
     ...log.requests
       .filter((u) => !u.startsWith(own) && !u.startsWith('data:') && !allowedRequests.some((a) => u.startsWith(a)))

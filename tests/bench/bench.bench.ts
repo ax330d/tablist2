@@ -12,7 +12,7 @@
  * - `BENCH_WARMUP`: runs per case and session that are not counted (default 2).
  * - `BENCH_CASES`: comma list of the cases (default all).
  * - `BENCH_PROFILE`: `1` also records one CPU profile per case in the first session of each build, in an extra run that
- *   is not timed (`<label>-<stretch>.cpuprofile` and `.top20.txt`).
+ *   is not timed (`<build id>-<stretch>.cpuprofile` and `.top20.txt`; build ids are `b0`, `b1`, ... so a label is never a file name). Only `1`, `0` or unset is accepted.
  * - `BENCH_REPORT_FROM`: a results folder; prints its report again from `results.json` and measures nothing.
  * Results (`results.json` with every session in running order, `report.md`) go to tests/bench/__output__/<time>/ (git-ignored).
  * Sessions run in the order A B C ... then the reverse, each build once per round, so that no build is always later.
@@ -23,12 +23,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { startSession } from '../browser/helpers/session';
-import { createTabDriver } from './lib/drive';
+import { createTabDriver, type TabDriver } from './lib/drive';
 import { startFaviconServer, type FaviconServer } from './lib/faviconServer';
 import { renderReport, type Metrics, type Results, type SessionResult } from './lib/report';
 import { ALL_CASES } from './lib/scenarios';
 import { seedMany, type Seeded } from './lib/seedMany';
-import { readSettings, type Build, type Settings } from './lib/settings';
+import { readSettings, repeatLabel, type Build, type Settings } from './lib/settings';
 
 const run = promisify(execFile);
 
@@ -42,16 +42,17 @@ interface SessionOutcome {
 async function measureSession(
   settings: Settings,
   build: Build,
-  label: string,
   index: number,
   round: 0 | 1,
   folder: string,
   server: FaviconServer,
 ): Promise<SessionOutcome> {
   const started = Date.now();
-  const s = await startSession(build.path);
-  const drive = await createTabDriver(s.browser);
+  const label = build.label;
+  const s = await startSession(build.path, { onlyLoopbackPort: Number(new URL(server.origin).port) });
+  let drive: TabDriver | undefined;
   try {
+    drive = await createTabDriver(s.browser);
     const seeded = await seedMany(s, settings.tabs);
     process.stdout.write(
       `  session ${index + 1} (${label}): ${settings.tabs} tabs seeded in ${((Date.now() - started) / 1000).toFixed(0)} s\n`,
@@ -72,15 +73,15 @@ async function measureSession(
         throw new Error(`${benchCase.name}: runs report different numbers`);
       runs[benchCase.name] = timed;
       if (settings.profile && round === 0) {
-        await benchCase.run({ ...ctx, profileTo: join(folder, label) });
+        await benchCase.run({ ...ctx, profileTo: join(folder, build.id) });
       }
       process.stdout.write(
         `  session ${index + 1} (${label}): ${benchCase.name} done (${((Date.now() - started) / 1000).toFixed(0)} s)\n`,
       );
     }
-    return { result: { index, label, runs }, seeded };
+    return { result: { index, build: build.id, runs }, seeded };
   } finally {
-    await drive.dispose().catch((err) => console.error('bench: closing the tab driver failed', err));
+    await drive?.dispose().catch((err) => console.error('bench: closing the tab driver failed', err));
     await s.close();
   }
 }
@@ -104,7 +105,7 @@ test('benchmark', async () => {
   const folder = join(import.meta.dirname, '__output__', startedAt.toISOString().replace(/[:.]/g, '-'));
   await mkdir(folder, { recursive: true });
   const reference = settings.builds[0] as Build;
-  const repeat: Build = { label: `${reference.label} (repeat)`, path: reference.path };
+  const repeat: Build = { id: 'repeat', label: repeatLabel(reference.label), path: reference.path };
   const builds = [...settings.builds, repeat];
   // Round 0 in the order given, round 1 reversed: the reference is first and last, the repeat last and first.
   const order = [...builds, ...[...builds].reverse()];
@@ -117,15 +118,7 @@ test('benchmark', async () => {
   const fixtures: Seeded[] = [];
   try {
     for (const [index, build] of order.entries()) {
-      const outcome = await measureSession(
-        settings,
-        build,
-        build.label,
-        index,
-        index < builds.length ? 0 : 1,
-        folder,
-        server,
-      );
+      const outcome = await measureSession(settings, build, index, index < builds.length ? 0 : 1, folder, server);
       sessions.push(outcome.result);
       fixtures.push(outcome.seeded);
     }
@@ -152,7 +145,7 @@ test('benchmark', async () => {
       grouped: first.grouped,
       groups: first.groups,
     },
-    labels: builds.map((b) => b.label),
+    builds: builds.map((b) => ({ id: b.id, label: b.label })),
     primary: Object.fromEntries(
       ALL_CASES.filter((c) => settings.cases.includes(c.name)).map((c) => [c.name, c.primary]),
     ),

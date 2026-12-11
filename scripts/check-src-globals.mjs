@@ -1,8 +1,10 @@
 /**
  * Fails when Node globals type-check under the root tsconfig.json, the one that checks `src/`: the shipped code runs in
  * a browser, where `process`, `Buffer` and `require` do not exist, and a Node type package pulled in by a test folder
- * (the benchmark's `types: ["node"]`) must not leak into it. The check type-checks the smallest possible program, one
- * file that exists only in memory and uses those names, with the root tsconfig's options, and expects an error for each.
+ * (the benchmark's `types: ["node"]`, a `/// <reference types="node" />` in a unit test) must not leak into it. The
+ * check builds the real root program: the files the root tsconfig.json names, its project references, and one more file
+ * that exists only in memory and uses those names; it expects a "Cannot find name" error in that file for each name. A
+ * Node type that any included file brings in makes a name known, and the check fails.
  * It also fails when `tests/bench`, which has its own tsconfig with Node types, is among the files of the root one.
  * Uses the TypeScript compiler API. https://github.com/microsoft/TypeScript/wiki/Using-the-Compiler-API
  */
@@ -37,8 +39,13 @@ host.getSourceFile = (file, languageVersion, ...rest) =>
   resolve(file) === canaryPath
     ? ts.createSourceFile(file, canaryText, languageVersion)
     : getSourceFile(file, languageVersion, ...rest);
-const program = ts.createProgram([canaryPath], config.options, host);
-const diagnostics = ts.getPreEmitDiagnostics(program, program.getSourceFile(canaryPath));
+const program = ts.createProgram({
+  rootNames: [...config.fileNames, canaryPath],
+  options: config.options,
+  projectReferences: config.projectReferences,
+  host,
+});
+const diagnostics = program.getSemanticDiagnostics(program.getSourceFile(canaryPath));
 const messages = diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'));
 for (const name of NODE_NAMES) {
   if (!messages.some((m) => m.startsWith(`Cannot find name '${name}'`))) {

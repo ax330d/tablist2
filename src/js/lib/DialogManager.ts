@@ -7,6 +7,7 @@ import { logError } from './logging';
 import { hasCommandModifier, isDragActive, isModalOpen, shortcutKey } from './shortcuts';
 import { DialogPrompts } from './DialogPrompts';
 import { WindowMover } from './WindowMover';
+import { findRow } from './TabRow';
 
 const E_TYPE = 'DialogManager';
 
@@ -243,7 +244,7 @@ export class DialogManager {
    */
   private pruneSelection(): void {
     for (const id of [...this.selectionState.selectedTabIds]) {
-      if (!this.tabContainer.querySelector(`[data-tab-id="${id}"]`)) this.selectionState.selectedTabIds.delete(id);
+      if (!findRow(Number(id))) this.selectionState.selectedTabIds.delete(id);
     }
     for (const id of [...this.selectionState.selectedGroupIds]) {
       if (!this.tabContainer.querySelector(`[data-group-id="${id}"]`)) this.selectionState.selectedGroupIds.delete(id);
@@ -368,7 +369,7 @@ export class DialogManager {
    */
   private clearSelection(): void {
     this.selectionState.selectedTabIds.forEach((id) => {
-      const el = this.tabContainer.querySelector(`[data-tab-id="${id}"]`) as HTMLElement | null;
+      const el = findRow(Number(id));
       if (el) el.classList.remove('selected');
     });
     this.selectionState.selectedGroupIds.forEach((id) => {

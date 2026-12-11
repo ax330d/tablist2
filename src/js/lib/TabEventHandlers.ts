@@ -6,6 +6,7 @@
 import { TabManager } from './TabManager';
 import { GroupManager } from './GroupManager';
 import { DragDropManager } from './DragDropManager';
+import { findRow, setRowTabId } from './TabRow';
 import { TabPlacement, type TabOrder } from './TabPlacement';
 import { updateDomIndices } from './utils';
 import { DEBUG, logError, logInfo } from './logging';
@@ -83,7 +84,7 @@ export class TabEventHandlers {
 
     if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onUpdated', changeInfo);
 
-    const tabLine = document.querySelector(`[data-tab-id="${tabId}"]`) as HTMLElement | null;
+    const tabLine = findRow(tabId);
     if (!tabLine) return;
 
     await this.tabManager.updateTabContent(tabLine, tab, changeInfo);
@@ -160,7 +161,7 @@ export class TabEventHandlers {
 
   /** Whether a line for the tab is in the list. */
   private hasLine(tabId: number): boolean {
-    return this.tabContainer.querySelector(`[data-tab-id="${tabId}"]`) !== null;
+    return findRow(tabId) !== null;
   }
 
   /**
@@ -178,7 +179,7 @@ export class TabEventHandlers {
    */
   private async syncCreatedLine(created: chrome.tabs.Tab): Promise<void> {
     const tabId = created.id as number;
-    const tabLine = this.tabContainer.querySelector<HTMLElement>(`[data-tab-id="${tabId}"]`);
+    const tabLine = findRow(tabId);
     if (!tabLine) return;
     const sync: SyncingTab = { updated: false, latest: undefined };
     this.syncing.set(tabId, sync);
@@ -314,9 +315,9 @@ export class TabEventHandlers {
     if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onReplaced');
 
     const wasPending = this.cancelPendingCreate(removedTabId);
-    const tabLine = document.querySelector(`[data-tab-id="${removedTabId}"]`) as HTMLElement | null;
+    const tabLine = findRow(removedTabId);
     if (tabLine) {
-      tabLine.dataset['tabId'] = addedTabId.toString();
+      setRowTabId(tabLine, addedTabId);
       chrome.tabs
         .get(addedTabId)
         .then((tab) => this.tabManager.updateTabContent(tabLine, tab))

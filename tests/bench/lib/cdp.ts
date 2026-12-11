@@ -5,12 +5,23 @@
 import { writeFile } from 'node:fs/promises';
 import type { CDPSession, Page } from 'puppeteer';
 
-/** Busy time of the page's main thread over a stretch, in milliseconds. */
+/**
+ * Busy time of the page's main thread over a stretch, in milliseconds.
+ *
+ * There is no script time here on purpose. The metric `ScriptDuration` of the same call is not used: Chrome's
+ * documentation does not say what it counts (the Performance domain lists the name only), and measured in Chrome 159
+ * on a controlled page (a module that spins 60 ms in one place at a time, meter started on about:blank as `openMeasured`
+ * does) it counts the module's top level, a `queueMicrotask` callback and a timer callback (60 ms each) but not
+ * code after an `await` or in a `.then` callback (0.2 ms). Every TabList handler does its work after an `await`, so
+ * the number missed it (opening 500 tabs: 1.8 ms, against about 25 ms of TabList code in the CPU profile) while it did
+ * count the benchmark probe's own callbacks (closing 50 tabs: 45 ms, of which the profile attributes about 47 ms to the
+ * probe). Blink's source calls `ScriptStarts`/`ScriptEnds` only from the `CallFunction` and `ExecuteScript` probes:
+ * https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/inspector/inspector_performance_agent.cc
+ * For attribution to functions use the CPU profile (`BENCH_PROFILE=1`).
+ */
 export interface Busy {
   /** All tasks run (`TaskDuration`). */
   taskMs: number;
-  /** Time in JavaScript (`ScriptDuration`). */
-  scriptMs: number;
   /** Time in layout (`LayoutDuration`). */
   layoutMs: number;
   /** Time recalculating style (`RecalcStyleDuration`). */
@@ -43,7 +54,6 @@ export async function startBusy(page: Page): Promise<{ restart(): Promise<void>;
       };
       return {
         taskMs: delta('TaskDuration'),
-        scriptMs: delta('ScriptDuration'),
         layoutMs: delta('LayoutDuration'),
         styleMs: delta('RecalcStyleDuration'),
       };

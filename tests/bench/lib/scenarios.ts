@@ -144,7 +144,6 @@ function tails(entries: Entries, prefix = ''): Metrics {
 function busyNumbers(busy: Busy, prefix = ''): Metrics {
   return {
     [`${prefix}busy.taskMs`]: busy.taskMs,
-    [`${prefix}busy.scriptMs`]: busy.scriptMs,
     [`${prefix}busy.layoutMs`]: busy.layoutMs,
     [`${prefix}busy.styleMs`]: busy.styleMs,
   };

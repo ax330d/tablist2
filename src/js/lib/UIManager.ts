@@ -11,6 +11,7 @@ import type { StorageFeed } from './StorageFeed';
 import { mirrorTheme } from './themeMirror';
 import { systemPrefersDark, watchSystemTheme } from './systemTheme';
 import { TabManager } from './TabManager';
+import { findRow } from './TabRow';
 
 const E_TYPE = 'UIManager';
 
@@ -232,7 +233,7 @@ export class UIManager {
 
   private goToRecentTab() {
     if (this.tabManager?.recentActiveTabId) {
-      const element = document.querySelector(`[data-tab-id="${this.tabManager.recentActiveTabId}"]`);
+      const element = findRow(this.tabManager.recentActiveTabId);
       if (element && element.parentElement) {
         const parent = element.parentElement;
         const isInGroup = parent.classList.contains('tab-group-content') || false;

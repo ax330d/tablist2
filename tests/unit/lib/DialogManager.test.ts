@@ -15,8 +15,10 @@ interface DialogManagerInternals {
 
 function setup() {
   // The selected tabs must have lines: a selected tab that is no longer in the list is dropped from the selection.
+  // Rows are found by id (TabRow), so the container is in the document and each row has its id.
   const container = document.createElement('div');
-  container.innerHTML = '<div data-tab-id="4"></div><div data-tab-id="9"></div>';
+  document.body.replaceChildren(container);
+  container.innerHTML = '<div data-tab-id="4" id="tab-4"></div><div data-tab-id="9" id="tab-9"></div>';
   const manager = new DialogManager(container);
   const internals = manager as unknown as DialogManagerInternals;
   const group = jest.fn().mockResolvedValue(7);

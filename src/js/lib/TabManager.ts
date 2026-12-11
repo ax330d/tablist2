@@ -10,6 +10,7 @@ import { closeExtraTabListTabs, NEW_TAB_URL } from './KeepOneTabList';
 import { logError, logInfo } from './logging';
 import { setupFaviconActivation, setupTabActions } from './TabActions';
 import { TabKeyboardNavigation } from './TabKeyboardNavigation';
+import { findRow, setRowTabId } from './TabRow';
 import { isSecureUrl, days, updateDomIndices } from './utils';
 
 const E_TYPE = 'TabManager';
@@ -129,7 +130,7 @@ export class TabManager {
 
     const tabLine = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
     tabLine.setAttribute('tabindex', '0');
-    tabLine.dataset['tabId'] = tab.id!.toString();
+    setRowTabId(tabLine, tab.id!);
     tabLine.dataset['tabIndex'] = tab.index.toString();
 
     tabLine.querySelector('.drag-handle')?.setAttribute('draggable', 'true');
@@ -392,7 +393,7 @@ export class TabManager {
    * @param tabId - The id of the tab that is gone from this window.
    */
   public removeTabLine(tabId: number): void {
-    const tabLine = this.container.querySelector(`[data-tab-id="${tabId}"]`);
+    const tabLine = findRow(tabId);
     if (!tabLine) return;
     tabLine.remove();
     this.tabCount--;

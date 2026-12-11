@@ -6,6 +6,7 @@
  * Does not render tab lines (see TabManager) and does not handle arrow-key navigation (see TabKeyboardNavigation).
  */
 import { logError, logInfo } from './logging';
+import { findRow } from './TabRow';
 import { isDragActive, isModalOpen, isPlainEnter, shortcutKey } from './shortcuts';
 
 const E_TYPE = 'TabActions';
@@ -30,7 +31,7 @@ const CLOSE_DELAY_MS = 400;
 
 /** Whether the list still has a line for the tab. A tab that left the window (or closed) loses its line at once. */
 function hasLine(tabId: number): boolean {
-  return document.querySelector(`.data-container[data-tab-id="${tabId}"]`) !== null;
+  return findRow(tabId) !== null;
 }
 
 /**

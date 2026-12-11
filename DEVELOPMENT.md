@@ -255,6 +255,24 @@ npm run browsers:132 && npm run test:browser:132   # the behaviour tests on Chro
 - **Mouse drag and drop** inside the list is tested with the real mouse (`dragDrop.test.ts`): to another place, to the top, into a group and out of it; each checks the exact order and groups in Chrome. Dragging across windows stays a manual release step.
 - **Screenshot text:** each tab line's URL and last-used time are set to fixed text before the picture (`showFixedLineText` in `screenshots.ts`: realistic `example.com` URLs, one long enough to be cut off, and the time in TabList's own format), so the line's place, font, colour and truncation are in the picture. A change to how TabList formats those values does not show there; unit tests cover the format.
 
+### Benchmark (real Chrome, by hand)
+
+`tests/bench/` measures the hot paths in Chrome for Testing with hundreds of tabs: opening a TabList page, a burst of tab events (100 loaded tabs reloading; 50 tabs created, then closed) and a mouse drag over the list. It is run by hand on one machine to compare builds; it is not part of `npm run check` or CI, and its numbers are not a promise about a user's computer.
+
+```bash
+npm run bench    # builds check-build/, then 500 tabs, all cases, the current build (about 8 min)
+BENCH_TABS=1000 BENCH_BUILDS="2.0.1=/path/to/old/dist;current=check-build/dist" npm run bench
+```
+
+- **Settings** (environment): `BENCH_BUILDS` (`label=folder;…`, unpacked builds; the first is the reference), `BENCH_TABS` (500), `BENCH_RUNS` (15 per case and build), `BENCH_WARMUP` (2 uncounted runs per session), `BENCH_CASES` (`open,reload,createClose,drag`), `BENCH_NOISE_BUILD` and `BENCH_NOISE=0`, `BENCH_PROFILE=1` (one CPU profile per case and build, with the 20 functions that took the most time). Full list in `tests/bench/bench.bench.ts`.
+- **The seeded window:** titles of 20 to 90 characters, `data:` favicons (no request leaves the machine), 100 tabs loaded and the rest discarded, 5 pinned, about 30 % in groups with two folded.
+- **How it times:** a script injected before the page loads (`evaluateOnNewDocument`) records when every row is in the list, the next frame, long tasks and long animation frames, the synchronous part of each tab event listener and each drag event; Chrome's own counters (`Performance.getMetrics` over CDP) give the main-thread busy time. Nothing is added to the extension.
+- **Noise first:** unless `BENCH_NOISE=0`, two sessions of one build run first (A against A). A difference between builds is reported as real only when it is larger than the largest of: the A-against-A difference of the medians, and either session's middle half (p25 to p75) as a fraction of the median. Builds run in the order A1, B1, A2, B2, so a slow drift of the machine hits every build.
+- **Each run checks that something happened** (every row shown, the events arrived, the drop placeholder appeared) and fails instead of recording a number.
+- **Proving it can fail:** build a scratch copy of the source with a deliberate busy loop (5 ms in each `onUpdated` handler, or 20 ms at the start of `renderTabs`) into a scratch folder and compare it with `BENCH_BUILDS`; the reload or open numbers must move by about that amount, and the other case must not (M5 step 1 report).
+- **Busy numbers:** use `busy.taskMs`. `ScriptDuration` misses some work, and the time to the next frame varies widely between runs.
+- Results: `report.md`, `noise.json` and `builds.json` in `tests/bench/__output__/<time>/` (git-ignored). Close other heavy programs while it runs.
+
 ### Code Review Guidelines
 - `npm run check` passes (TypeScript, lint, Stylelint, Prettier, knip, tests, build)
 - Test functionality in development mode

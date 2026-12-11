@@ -1,0 +1,10 @@
+{
+  // The benchmark runs in Node (Puppeteer) and also contains page-side code that uses the DOM and chrome.* APIs, like
+  // the browser tests.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "jest", "chrome"]
+  },
+  "include": ["./**/*", "../browser/helpers/**/*"],
+  "exclude": []
+}

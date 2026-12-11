@@ -15,11 +15,14 @@ const config: KnipConfig = {
     'tests/browser/helpers/afterEachTest.ts',
     'tests/browser/helpers/globalSetup.ts',
     'tests/browser/helpers/globalTeardown.ts',
+    // The benchmark (npm run bench), found by the pattern of jest.bench.config.js
+    'tests/bench/**/*.bench.ts',
   ],
   // Project files: Define which files to analyze for unused code
   project: [
     'src/**/*.ts', // Include all TypeScript files in src/
     'tests/browser/**/*.ts', // The browser tests and their helpers: dead helpers and unused exports show up here
+    'tests/bench/**/*.ts',
   ],
   // Dependencies used only through config files or the compiler, never imported
   ignoreDependencies: [

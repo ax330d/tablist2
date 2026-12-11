@@ -16,7 +16,16 @@ import { waitForElement, waitUntil } from './wait';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 
 /** The extension as `npm run check:build` writes it. Never `dist/` or `dist_dev/`. */
-const EXTENSION_PATH = resolve(import.meta.dirname, '../../../check-build/dist');
+const DEFAULT_EXTENSION_PATH = resolve(import.meta.dirname, '../../../check-build/dist');
+
+/**
+ * The folder of the unpacked extension to load: `TABLIST_EXTENSION_PATH` when set (the benchmark compares builds, see
+ * tests/bench), else the check build. The path is read when a session starts, not when the module loads.
+ */
+function extensionPath(): string {
+  const fromEnv = process.env['TABLIST_EXTENSION_PATH'];
+  return fromEnv === undefined || fromEnv === '' ? DEFAULT_EXTENSION_PATH : resolve(fromEnv);
+}
 
 /**
  * `TABLIST_CHROME_MAJOR=132` runs on that Chrome for Testing (installed by `npm run browsers:132`, or for another
@@ -74,9 +83,9 @@ async function slowDown(page: Page): Promise<void> {
  */
 const SHOW_DELAY_MS = envNumber('TABLIST_SHOW_DELAY', 0, { min: 0 });
 
-async function installExtension(browser: Browser): Promise<string> {
-  if (LOAD_AT_LAUNCH) return extensionIdFromPath(await realpath(EXTENSION_PATH));
-  return (await browser.installExtension(EXTENSION_PATH)).id;
+async function installExtension(browser: Browser, path: string): Promise<string> {
+  if (LOAD_AT_LAUNCH) return extensionIdFromPath(await realpath(path));
+  return (await browser.installExtension(path)).id;
 }
 
 /** Fixed window and device scale: the screenshots and the layout do not depend on the machine. */
@@ -110,9 +119,14 @@ export interface Session {
    * Opens a TabList page (default `newtab.html`) in the first window and waits until its list is rendered (the options
    * page: until it has read its settings). With `holdLoad` the page's first call of that `chrome.*` function is held
    * from the start (see `holdFromStart`) and `openPage` returns as soon as the page is shown, not ready: the test
-   * releases the hold and waits for readiness itself.
+   * releases the hold and waits for readiness itself. `beforeLoad` runs on the new page before it loads the address
+   * (the benchmark injects its probe there).
    */
-  openPage(file?: string, holdLoad?: { path: string; mode: HoldMode }): Promise<LoggedPage>;
+  openPage(
+    file?: string,
+    holdLoad?: { path: string; mode: HoldMode },
+    beforeLoad?: (page: Page) => Promise<void>,
+  ): Promise<LoggedPage>;
   /** Runs `fn` in the driver page, where `chrome.*` is available. */
   run<A extends unknown[], R>(fn: (...args: A) => Promise<R>, ...args: A): Promise<R>;
   /** Closes every page but the driver, removes other windows and tab groups, clears storage. */
@@ -145,6 +159,7 @@ export function activeSession(): Session | undefined {
  */
 export async function startSession(): Promise<Session> {
   const profile = await mkdtemp(join(tmpdir(), profilePrefix()));
+  const path = extensionPath();
   let browser: Browser | undefined;
   try {
     // `enableExtensions: true` allows `browser.installExtension()` (the extension is installed at runtime, which
@@ -167,14 +182,14 @@ export async function startSession(): Promise<Session> {
       // `--disable-background-timer-throttling`, `--disable-sync`, `--no-first-run`, `--disable-background-networking`):
       // puppeteer-core/lib/puppeteer/node/ChromeLauncher.js, `defaultArgs`. Only what it does not pass is added here.
       args: [
-        ...(LOAD_AT_LAUNCH ? [`--load-extension=${EXTENSION_PATH}`] : []),
+        ...(LOAD_AT_LAUNCH ? [`--load-extension=${path}`] : []),
         // Kept because the reference screenshots from CI were made with it. Not needed for the viewport (`defaultViewport`
         // sets it): on a Mac a run without the flag matched all nine Mac pictures; on Linux that was not tried. The
         // switch is not in Chrome's documentation: https://www.chromium.org/developers/how-tos/run-chromium-with-flags/
         `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
       ],
     });
-    active = await makeSession(browser, await installExtension(browser), profile);
+    active = await makeSession(browser, await installExtension(browser, path), profile);
     return active;
   } catch (err) {
     await browser?.close().catch(() => undefined);
@@ -202,12 +217,13 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
     driver,
     extensionUrl,
     fixtureDir: join(profile, 'fixtures'),
-    async openPage(file = 'newtab.html', holdLoad) {
+    async openPage(file = 'newtab.html', holdLoad, beforeLoad) {
       const page = await browser.newPage();
       await slowDown(page);
       const log = attachLog(page);
       opened.push({ page, log });
       if (holdLoad) await holdFromStart(page, holdLoad.path, holdLoad.mode);
+      if (beforeLoad) await beforeLoad(page);
       await page.goto(extensionUrl(file));
       if (SHOW_DELAY_MS > 0) {
         // A tab in front of the page. It is created with its URL by the driver: `browser.newPage()` opens `about:blank`

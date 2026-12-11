@@ -25,3 +25,4 @@ docs/release-checklist.md
 check-build
 .cache/
 tests/browser/__output__/
+tests/bench/__output__/

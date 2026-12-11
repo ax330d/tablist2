@@ -11,11 +11,12 @@ import { waitForValue } from './wait';
 /**
  * The URL of a seeded tab: a `file:` page in the session's fixture folder, so no request leaves the browser and the
  * page has a real title.
- * `title` is also the file name, so it must be unique and contain no `/`.
+ * `title` is also the file name, so it must be unique and contain no `/`. `head` is more markup for the page's
+ * `<head>` (the benchmark puts a `data:` favicon there, which makes no request).
  */
-async function pageUrl(s: Session, title: string, body = ''): Promise<string> {
+export async function pageUrl(s: Session, title: string, head = ''): Promise<string> {
   const file = join(s.fixtureDir, `${encodeURIComponent(title)}.html`);
-  await writeFile(file, `<!doctype html><meta charset="utf-8"><title>${title}</title>${body}`);
+  await writeFile(file, `<!doctype html><meta charset="utf-8"><title>${title}</title>${head}`);
   return pathToFileURL(file).href;
 }
 

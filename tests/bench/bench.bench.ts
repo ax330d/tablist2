@@ -24,7 +24,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { startSession } from '../browser/helpers/session';
 import { createTabDriver, type TabDriver } from './lib/drive';
-import { startFaviconServer, type FaviconServer } from './lib/faviconServer';
+import { startFaviconServer, type FaviconServer } from '../browser/helpers/faviconServer';
 import { renderReport, type Metrics, type Results, type SessionResult } from './lib/report';
 import { ALL_CASES } from './lib/scenarios';
 import { seedMany, type Seeded } from './lib/seedMany';

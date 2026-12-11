@@ -57,8 +57,8 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 
 - **Hot paths:** rendering the tab list; reacting to `chrome.tabs` / `chrome.tabGroups` events (`onUpdated` fires many times per page load); drag and drop (per `dragover` / `mousemove`).
 - **Design for 1,000 tabs from the start:** no per-event full re-render, no DOM reads after writes in a loop, no `await` inside a loop over tabs unless the calls depend on each other.
-- **Budget:** `<to be set in the performance milestone (M5 in PLAN.md) from measured numbers with 500 tabs; not set by feel>`.
-- **Measure:** a hot-path change reports render time and event-handling time with the same tab count before and after. A regression over 10 % needs a justification.
+- **Budget** (set 2026-12-11 from M5 Performance step 1, `npm run bench` on the owner's Mac, Chrome for Testing 159): opening a TabList page, from navigation to the first commit of the correct list (`open rowsMs`, median of 15 runs), stays within **15 %** of the 2.0.3 release measured in the same run at 500 tabs (about 57 ms) and within **20 %** at 1,000 tabs (about 107 ms). A result over the line counts only if a second run confirms it. Tab-event bursts, drag and favicon: no budget yet (`docs/milestones/M5.md`, report).
+- **Measure:** a hot-path change reports render time and event-handling time with the same tab count before and after. A change outside the run's spread (`npm run bench` prints it) needs a justification.
 
 ## Style and comments
 

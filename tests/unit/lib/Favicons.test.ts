@@ -99,4 +99,51 @@ describe('FaviconHandler.faviconURL', () => {
     expect(url.pathname).toBe('/_favicon/');
     expect(url.searchParams.get('pageUrl')).toBe(page);
   });
+
+  // M5 Performance step 3 (P9): the address changes exactly when the page or its icon does.
+  describe('the icon version parameter t', () => {
+    const page = 'https://example.com/a';
+    const urlOf = async (p: string, icon?: string) => new URL(await new FaviconHandler().faviconURL(p, icon));
+
+    it('is absent when the tab reports no icon', async () => {
+      expect((await urlOf(page)).searchParams.has('t')).toBe(false);
+      expect((await urlOf(page, '')).searchParams.has('t')).toBe(false);
+    });
+
+    it('is the same for the same icon and differs for another icon', async () => {
+      const a1 = (await urlOf(page, 'https://example.com/a.png')).toString();
+      expect((await urlOf(page, 'https://example.com/a.png')).toString()).toBe(a1);
+      expect((await urlOf(page, 'https://example.com/b.png')).toString()).not.toBe(a1);
+    });
+
+    it('does not depend on the time', async () => {
+      jest.useFakeTimers();
+      try {
+        const first = (await urlOf(page, 'x.png')).toString();
+        jest.advanceTimersByTime(5000);
+        expect((await urlOf(page, 'x.png')).toString()).toBe(first);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('stays short for a long data: icon, and differs when one character does', async () => {
+      const long = `data:image/png;base64,${'A'.repeat(50_000)}`;
+      const a = await urlOf(page, long);
+      const b = await urlOf(page, `${long}B`);
+      expect(a.toString().length).toBeLessThan(200);
+      expect(a.searchParams.get('t')).not.toBe(b.searchParams.get('t'));
+    });
+
+    it.each(['file:///tmp/a.html'])('is never added for %s, whatever the tab reports', async (p) => {
+      expect((await urlOf(p, 'x.png')).searchParams.has('t')).toBe(false);
+    });
+
+    it('is ignored where no site is asked: the extension icon and the fallback', async () => {
+      await expect(new FaviconHandler().faviconURL('chrome://newtab/', 'x.png')).resolves.toBe(
+        'favicon_128.2222bbbb.png',
+      );
+      await expect(new FaviconHandler().faviconURL('about:blank', 'x.png')).resolves.toBe(FALLBACK);
+    });
+  });
 });

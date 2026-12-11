@@ -6,7 +6,7 @@
 import { pageUrl, seedGroup, type GroupColor } from '../../browser/helpers/seed';
 import type { Session } from '../../browser/helpers/session';
 import { waitUntil } from '../../browser/helpers/wait';
-import { FAVICONS } from './favicons';
+import { FAVICONS } from '../../browser/helpers/favicons';
 
 /** What a seeded window holds. */
 export interface Seeded {

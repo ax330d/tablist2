@@ -12,8 +12,9 @@ import { pageUrl } from '../../browser/helpers/seed';
 import type { Session } from '../../browser/helpers/session';
 import { startBusy, startProfile, type Busy } from './cdp';
 import type { TabDriver } from './drive';
-import { iconColor, type FaviconServer } from './faviconServer';
-import { FAVICONS } from './favicons';
+import { iconColor, type FaviconServer } from '../../browser/helpers/faviconServer';
+import { FAVICONS } from '../../browser/helpers/favicons';
+import { rowIconPixels } from '../../browser/helpers/icons';
 import type { Metrics } from './report';
 import {
   armInPage,
@@ -108,7 +109,6 @@ async function verifyList(ctx: CaseContext, page: Page, what: string): Promise<v
 
 /**
  * After a run: the list is right, the pages and the driver logged nothing a clean page does not, the page is closed.
- * `cancellable` names the requests that may end `net::ERR_ABORTED` on the pages (the favicon case; never the driver).
  */
 async function finish(
   ctx: CaseContext,
@@ -576,26 +576,8 @@ async function expectIcons(
   what: string,
   version: number,
 ): Promise<void> {
-  const seen = await page.evaluate(
-    async (ids) => {
-      const canvas = document.createElement('canvas');
-      const context = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
-      const pixels: (number[] | null)[] = [];
-      for (const id of ids) {
-        const image = document.querySelector(`.data-container[data-tab-id="${id}"] .favicon-container-image`);
-        try {
-          if (!(image instanceof HTMLImageElement)) throw new Error('no image');
-          await image.decode();
-          canvas.width = image.naturalWidth;
-          canvas.height = image.naturalHeight;
-          context.drawImage(image, 0, 0);
-          pixels.push([...context.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data]);
-        } catch {
-          pixels.push(null);
-        }
-      }
-      return pixels;
-    },
+  const seen = await rowIconPixels(
+    page,
     rows.map((r) => r.id),
   );
   const same = (pixel: number[] | null, color: number[]): boolean =>
@@ -640,7 +622,8 @@ function trackIconRequests(
  * for five tabs sent to another site, the decoded image of every row has the colour the server made for that site and
  * version (`expectIcons`). What it counts for the timed change: image `src` changes, loads, the page's own requests for
  * the extension's `_favicon` endpoint (started, finished, cancelled) and the files the local server gave out.
- * TabList asks for an address with a time stamp and then for one without (src/js/lib/Favicons.ts).
+ * Since M5 step 3 TabList assigns one address per icon (src/js/lib/Favicons.ts), so an icon change cancels no request
+ * (the case fails if one does); the counters are reported. Only the navigation check may see a plain request replaced.
  */
 const favicon: BenchCase = {
   name: 'favicon',
@@ -683,6 +666,10 @@ const favicon: BenchCase = {
         `after the icon changed to version ${versions[0]}`,
         versions[0] as number,
       );
+      if (counts.cancelled > 0)
+        throw new Error(
+          `favicon: ${counts.cancelled} requests for the extension's icons were cancelled while 50 icons changed`,
+        );
       await stretch(ctx, measured, {
         goal: { kind: 'favicon', ids },
         tracking: 'favicon',
@@ -734,11 +721,15 @@ const favicon: BenchCase = {
   },
 };
 
-/** The one kind of request the favicon page may see cancelled: TabList's time-stamped `_favicon` request, replaced by the plain one. */
+/**
+ * The one kind of request the favicon page may see cancelled: the plain request for the icon of a site a tab has just gone
+ * to (the tab reports no icon yet), replaced by the one with its icon version (`&t=`). A request with `&t=` is never
+ * replaced since M5 step 3: the old code's time-stamped request was, and the old allowance hid that.
+ */
 function isReplacedIconRequest(ctx: CaseContext, url: string): boolean {
   return (
     url.startsWith(`chrome-extension://${ctx.s.extensionId}/_favicon/?pageUrl=http%3A%2F%2F127.0.0.1`) &&
-    url.includes('&t=')
+    !url.includes('&t=')
   );
 }
 

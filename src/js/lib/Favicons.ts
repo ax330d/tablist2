@@ -115,6 +115,20 @@ const NO_SITE_SCHEME = /^(about|javascript|tel|data|blob|mailto|view-source):/i;
 const NO_AUTHORITY_URL = /^[a-z][a-z0-9+.-]*:(?!\d+(\/|\?|#|$))(?!\/\/)/i;
 
 /**
+ * A short, stable text for the address of a page's icon (32-bit FNV-1a, base 36): the same address always gives the same
+ * text, a different address almost always a different one. The icon address can be a long `data:` URL, which must not go
+ * into the favicon URL whole.
+ * http://www.isthe.com/chongo/tech/comp/fnv/
+ */
+function iconVersion(iconUrl: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < iconUrl.length; i++) {
+    hash = Math.imul(hash ^ iconUrl.charCodeAt(i), 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/**
  * Builds the favicon URL of a page for the browser's `_favicon` endpoint (the `favicon` permission), or the fallback
  * icon for a page that has no site to ask (`data:`, `about:blank`, an invalid address), and tells whether an icon is
  * almost all white or all black so the page can invert it (`analyzeColor`). Does not fetch, cache or show icons.
@@ -131,11 +145,15 @@ export class FaviconHandler {
 
   /**
    * Returns the favicon URL for a given page URL.
+   * The result is a pure function of its arguments: it changes only when the page or the page's icon changes. A row that
+   * shows it is therefore reassigned only then, and an icon that Chrome has just replaced is requested under a URL the
+   * renderer has not seen (the same URL would show the old image; Astra's measurements, M5 Performance step 1 re-check).
    * @param urlStr - The URL of the page for which to retrieve the favicon.
+   * @param iconUrl - The address of the icon the tab reports (`Tab.favIconUrl`); it goes, hashed, into the `t` parameter.
    * @returns The favicon URL as a string, or a fallback icon if the URL is invalid.
    * @throws {Error} Logs an error to the console if the favicon URL construction fails.
    */
-  async faviconURL(urlStr: string, bustCache = false): Promise<string> {
+  async faviconURL(urlStr: string, iconUrl?: string): Promise<string> {
     if (urlStr === 'chrome://newtab/' || urlStr === optionsURL) {
       return extensionIcon();
     }
@@ -169,8 +187,13 @@ export class FaviconHandler {
       const url = new URL(this.baseUrl);
       url.searchParams.set('pageUrl', pageUrl);
       url.searchParams.set('size', '32');
-      if (bustCache && !urlStr.startsWith('file://')) {
-        url.searchParams.set('t', Date.now().toString());
+      // `t` is not one of the endpoint's documented parameters (only `pageUrl` and `size`):
+      // https://developer.chrome.com/docs/extensions/how-to/ui/favicons
+      // It is used because it works: the endpoint ignores it, and a URL that differs makes Chrome fetch the icon again
+      // instead of showing the image the renderer already has for the old URL (measured in Chrome 159, M5 step 3).
+      // `file:` pages never had it.
+      if (iconUrl && !urlStr.startsWith('file://')) {
+        url.searchParams.set('t', iconVersion(iconUrl));
       }
 
       return url.toString();

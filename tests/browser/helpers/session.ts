@@ -154,6 +154,12 @@ export interface Session {
    */
   expectConsoleError(pattern: RegExp): void;
   /**
+   * A test that makes an image's `src` change while its request is still running says so here: a request for an address
+   * that matches may end `net::ERR_ABORTED` (the browser cancels the old request). Any other cancelled or failed request
+   * still fails the test.
+   */
+  expectCancelledRequest(pattern: RegExp): void;
+  /**
    * Throws if a page opened by `openPage` since the last `reset` logged an error, an uncaught exception, a failed
    * request, or a request that is neither this extension's own nor `data:` (nothing may leave the browser).
    * A request for which `cancellable(url)` is true may end `net::ERR_ABORTED` (an image whose `src` changed before it
@@ -245,6 +251,7 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
   const opened: LoggedPage[] = [];
   /** Console errors a test says it expects (`expectConsoleError`); cleared by `reset`. */
   let expectedErrors: RegExp[] = [];
+  let expectedCancelled: RegExp[] = [];
   const session: Session = {
     browser,
     extensionId,
@@ -285,7 +292,10 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
     expectConsoleError(pattern) {
       expectedErrors.push(pattern);
     },
-    assertPagesClean(allowedRequests = [], cancellable = () => false) {
+    expectCancelledRequest(pattern) {
+      expectedCancelled.push(pattern);
+    },
+    assertPagesClean(allowedRequests = [], cancellable = (url) => expectedCancelled.some((p) => p.test(url))) {
       const problems = opened.flatMap(({ page, log }) =>
         pageProblems(log, extensionId, expectedErrors, allowedRequests, cancellable).map((p) => `${page.url()}: ${p}`),
       );
@@ -298,6 +308,7 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
     },
     async reset() {
       expectedErrors = [];
+      expectedCancelled = [];
       for (const { page } of opened.splice(0)) if (!page.isClosed()) await page.close();
       await driver.evaluate(async () => {
         // The driver's own window is found by id, not by position in `getAll()`. Every other window is removed, and

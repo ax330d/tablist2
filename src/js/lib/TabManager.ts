@@ -177,11 +177,6 @@ export class TabManager {
     if (changeInfo) {
       if (changeInfo.status === 'loading') tabLine.classList.add('reload');
       if (changeInfo.status === 'complete') tabLine.classList.remove('reload');
-      // This is sort of a hack. Sometimes Chrome does not load favicon for us?
-      if (changeInfo.favIconUrl && tab.url) {
-        const newFaviconUrl = await this.favHandler.faviconURL(tab.url, true);
-        this.loadFavicon(newFaviconUrl, faviconElement);
-      }
     }
 
     const titleElement = tabLine.querySelector(selectors.title) as HTMLElement | null;
@@ -221,7 +216,8 @@ export class TabManager {
     if (frozeIcon) frozeIcon.style.display = tab.frozen ? 'inline-block' : 'none';
 
     if (tab.url) {
-      const newFaviconUrl = await this.favHandler.faviconURL(tab.url);
+      // One URL for every path (first render, update, re-render): it changes only when the site or its icon does.
+      const newFaviconUrl = await this.favHandler.faviconURL(tab.url, tab.favIconUrl);
       this.loadFavicon(newFaviconUrl, faviconElement);
     }
 
@@ -369,7 +365,7 @@ export class TabManager {
    * @private
    */
   private loadFavicon(newFaviconUrl: string, faviconElement: HTMLImageElement | null): void {
-    if (!newFaviconUrl || !faviconElement || faviconElement.src === newFaviconUrl) {
+    if (!newFaviconUrl || !faviconElement || faviconElement.getAttribute('src') === newFaviconUrl) {
       return;
     }
 
@@ -379,6 +375,8 @@ export class TabManager {
       this.favHandler
         .analyzeColor(newFaviconUrl)
         .then((result) => {
+          // A newer icon may have been assigned while this one was analysed; its own analysis decides then.
+          if (faviconElement.getAttribute('src') !== newFaviconUrl) return;
           const attr = document.documentElement.getAttribute('color-mode');
           faviconElement.style.filter =
             (result.white && attr === 'light') || (result.black && attr === 'dark') ? 'invert(1)' : '';

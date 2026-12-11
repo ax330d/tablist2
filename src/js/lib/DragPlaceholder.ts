@@ -9,12 +9,42 @@ import { assertElement, logError, DEBUG, logInfo } from './logging';
 const E_TYPE = 'DragPlaceholder';
 
 /**
- * Represents a pre-calculated position where a dragged element can be dropped.
+ * A pre-calculated position where a dragged element can be dropped. All numbers are document coordinates (the box
+ * in the viewport plus the scroll offset) taken once when the drag starts, so they do not move when the placeholder
+ * takes space or the page scrolls.
  */
 export interface DragPosition {
   element: HTMLElement; // The data-container element
   position: 'before' | 'after'; // Where the drop would occur relative to the element
-  y: number; // Vertical position in the container (adjusted for scroll)
+  y: number; // The edge of the element this position stands for: its top for 'before', its bottom for 'after'
+  top: number; // Top of the element
+  bottom: number; // Bottom of the element
+}
+
+/**
+ * Within the top 20 % of its box a pointer drops before an element whose top edge is the nearest one; below that it
+ * drops after it. Only 'before' edges (the first row, the first tab of an open group) are ever nearest with the
+ * pointer this high, so the fraction decides there and nowhere else.
+ */
+const BEFORE_FRACTION = 0.2;
+
+/**
+ * The drop position for a pointer height. The nearest edge of the drag-start positions wins (the first one on a
+ * tie); the pointer is then compared with that element's box from the same snapshot. A pure function of its two
+ * arguments: no layout is read and nothing depends on where the placeholder is now or how the pointer got here.
+ * @param positions - The positions from `buildDragPositions`, in document order.
+ * @param pointerY - The pointer height in document coordinates (`MouseEvent.pageY`).
+ * @returns The element and side to drop at, with the `y` of that side, or null without positions.
+ */
+export function pickDropPosition(positions: readonly DragPosition[], pointerY: number): DragPosition | null {
+  const first = positions[0];
+  if (!first) return null;
+  const closest = positions.reduce(
+    (best, pos) => (Math.abs(pointerY - pos.y) < Math.abs(pointerY - best.y) ? pos : best),
+    first,
+  );
+  const position = pointerY < closest.top + (closest.bottom - closest.top) * BEFORE_FRACTION ? 'before' : 'after';
+  return { ...closest, position, y: position === 'before' ? closest.top : closest.bottom };
 }
 
 /** Owns the drop positions, the current drop zone and the single reusable placeholder element. */
@@ -22,7 +52,6 @@ export class DragPlaceholder {
   public dragPositions: DragPosition[] = []; // Pre-calculated drop positions for efficient lookup
   public placeholder: HTMLDivElement | null = null; // Single reusable placeholder element
   public currentDropZone: DragPosition | null = null; // Current drop position
-  public initialScrolY: number = 0;
   private tabHeight: number = 0;
 
   private readonly DEFAULT_TAB_HEIGHT_PX = 80;
@@ -38,20 +67,30 @@ export class DragPlaceholder {
   ) {}
 
   /**
-   * Builds an array of possible drop positions for efficient lookup.
+   * Builds the drop positions in one read phase at drag start: every box is read once, and so is the scroll offset
+   * and the height of a row for the placeholder. Nothing is read from the layout while the drag runs.
+   * `window.scrollY` is the document's scroll offset: https://developer.mozilla.org/en-US/docs/Web/API/Window/scrollY
    * @returns Array of pre-calculated drop positions.
    */
   public buildDragPositions(): DragPosition[] {
     const positions: DragPosition[] = [];
     const elements = Array.from(this.container.children) as HTMLElement[];
+    this.getTabHeight(this.container);
 
     if (elements.length === 0) return positions;
-    const element = elements[0];
-    assertElement(element, 'Element is null or undefined!');
-    positions.push({ element, position: 'before', y: element.getBoundingClientRect().top });
+    const scrollY = window.scrollY;
+    const add = (element: HTMLElement, position: 'before' | 'after') => {
+      const rect = element.getBoundingClientRect();
+      const top = rect.top + scrollY;
+      const bottom = rect.bottom + scrollY;
+      positions.push({ element, position, y: position === 'before' ? top : bottom, top, bottom });
+    };
+
+    const firstElement = elements[0];
+    assertElement(firstElement, 'Element is null or undefined!');
+    add(firstElement, 'before');
 
     elements.forEach((element) => {
-      const rect = element.getBoundingClientRect();
       if (
         element.classList.contains('tab-group-container') &&
         !this.dragState.isGroupDrag &&
@@ -61,61 +100,22 @@ export class DragPlaceholder {
         if (groupContent) {
           const groupTabs = Array.from(groupContent.children) as HTMLElement[];
           groupTabs.forEach((tab, index) => {
-            const tabRect = tab.getBoundingClientRect();
-            if (index === 0) positions.push({ element: tab, position: 'before', y: tabRect.top });
-            positions.push({ element: tab, position: 'after', y: tabRect.bottom });
+            if (index === 0) add(tab, 'before');
+            add(tab, 'after');
           });
         }
       }
-      positions.push({ element, position: 'after', y: rect.bottom });
+      add(element, 'after');
     });
     if (DEBUG) logInfo(E_TYPE, 'Built drag positions:', positions.length);
     return positions;
   }
 
   /**
-   * Finds the closest drop position based on the mouse Y coordinate, using a 30% threshold logic.
-   * Places the placeholder before a tab if the mouse is in the upper 30%, after if below 30%.
-   * Adjusts for the current scroll position.
-   * @param mouseY - The current mouse Y position, adjusted for scroll.
-   * @returns The closest drop position or null if none found.
-   */
-  private findClosestDragPosition(mouseY: number): DragPosition | null {
-    if (!this.dragPositions.length) {
-      logError(E_TYPE, 'No drag positions available');
-      return null;
-    }
-
-    const firstPosElement = this.dragPositions[0];
-    assertElement(firstPosElement, 'Element is null or undefined!');
-    const closestPos = this.dragPositions.reduce((closest: DragPosition, pos: DragPosition) => {
-      // Take into account scroll
-      const diff = window.scrollY - this.initialScrolY;
-      const distance = Math.abs(mouseY - pos.y + diff);
-      return distance < Math.abs(mouseY - closest.y + diff) ? pos : closest;
-    }, firstPosElement);
-
-    const elementRect = closestPos.element.getBoundingClientRect();
-
-    const elementTop = elementRect.top;
-    const elementBottom = elementRect.bottom;
-
-    // Use a 30% threshold instead of 50% (midpoint)
-    const threshold = elementTop + (elementBottom - elementTop) * 0.2;
-
-    const position = mouseY < threshold ? 'before' : 'after';
-    return {
-      element: closestPos.element,
-      position,
-      y: position === 'before' ? elementTop : elementBottom,
-    };
-  }
-
-  /**
    * Updates the placeholder position based on mouse or keyboard input.
-   * For mouse dragging, finds the closest drop zone; for keyboard, uses the current index.
+   * For mouse dragging, picks the drop zone for the pointer (see `pickDropPosition`); for keyboard, uses the current index.
    * Adjusts group heights when dropping at the bottom of a group and resets when leaving.
-   * @param mouseY - Mouse Y position (required for mouse dragging, ignored for keyboard).
+   * @param mouseY - Pointer height in document coordinates (required for mouse dragging, ignored for keyboard).
    * @param isKeyboard - Whether this is a keyboard-driven update (default: false).
    */
   public updatePlaceholderPosition(mouseY?: number, isKeyboard: boolean = false): void {
@@ -131,11 +131,19 @@ export class DragPlaceholder {
         logError(E_TYPE, 'mouseY required for mouse dragging');
         return;
       }
-      dropZone = this.findClosestDragPosition(mouseY);
+      dropZone = pickDropPosition(this.dragPositions, mouseY);
       if (!dropZone) {
         logError(E_TYPE, 'No drop zone found for mouseY:', mouseY);
         return;
       }
+    }
+
+    // A row can leave the list during a drag (its tab closed or moved to another window). The positions are those of
+    // the drag start, so one can name it; a row that is gone has no parent to put the placeholder in. This is an
+    // expected race, not an error, and it can repeat on every move: skipped, logged only while debugging.
+    if (!dropZone.element.isConnected) {
+      if (DEBUG) logInfo(E_TYPE, 'Drop position skipped: its row left the list');
+      return;
     }
 
     if (

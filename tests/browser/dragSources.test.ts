@@ -6,6 +6,7 @@
  */
 import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
+import { startMouseDrag } from './helpers/drag';
 import { seedTabs, seedWindow } from './helpers/seed';
 import { driverWindow, rowSelector, tabState, windowTabIds } from './helpers/tabs';
 import { waitForElement, waitUntil } from './helpers/wait';
@@ -18,20 +19,6 @@ afterAll(async () => {
   await s?.close();
 });
 beforeEach(() => s.reset());
-
-/** Presses on the drag handle of a tab and moves 20 px in 1 px steps inside the row (see dragDrop.test.ts); returns the handle's centre. */
-async function startMouseDrag(page: Page, tabId: number): Promise<{ x: number; y: number }> {
-  await page.hover(rowSelector(tabId));
-  const box = await (await page.$(`${rowSelector(tabId)} .drag-handle`))?.boundingBox();
-  if (!box) throw new Error('the drag handle has no box');
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x, y + 20, { steps: 20 });
-  await waitForElement(page, `${rowSelector(tabId)}.dragging`);
-  return { x, y };
-}
 
 /** Text dragged in from outside, as Chrome would deliver it (no `dragstart` on this page). */
 async function dropForeignText(page: Page, over: number): Promise<void> {

@@ -19,14 +19,12 @@ export class KeyboardDrag {
   private commands: AbortController | null = null;
 
   /**
-   * @param container - The root container element (#tabs-container).
    * @param dragState - The drag state owned by DragDropManager.
    * @param dragPlaceholder - The placeholder of the drag.
    * @param dropHandler - Applies the drop.
    * @param initializeDrag - DragDropManager's common drag set-up.
    */
   constructor(
-    private container: HTMLDivElement,
     private dragState: DragState,
     private dragPlaceholder: DragPlaceholder,
     private dropHandler: DropHandler,
@@ -131,7 +129,8 @@ export class KeyboardDrag {
     if (this.currentDragIndex === -1) {
       // Fallback to closest position
       const elementRect = element.getBoundingClientRect();
-      const elementY = elementRect.bottom + this.container.scrollTop;
+      // The positions are in document coordinates (see DragPlaceholder), so the box gets the scroll offset too.
+      const elementY = elementRect.bottom + window.scrollY;
       this.currentDragIndex = this.dragPlaceholder.dragPositions.reduce((closestIdx, pos, idx) => {
         const currentPos = this.dragPlaceholder.dragPositions[closestIdx];
         // If currentPos is null or undefined, treat it as "infinitely far" so idx wins if pos is valid

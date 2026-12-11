@@ -31,6 +31,15 @@ const E_TYPE = 'DragDropManager';
 const OWN_DRAG_TYPE = 'application/x-tablist-row';
 
 /**
+ * The pointer height in document coordinates, the space of the drop positions: `pageY` is relative to the top of the
+ * document and includes the scroll offset, so no scroll is read or corrected here.
+ * https://developer.mozilla.org/en-US/docs/Web/API/MouseEvent/pageY
+ * No page states whether reading it forces a layout. It is a property of the event, which holds the position it was
+ * created with; M5 step 4 measures the layout time of a drag (docs/milestones/M5.md), not this claim.
+ */
+const pointerY = (e: MouseEvent): number => e.pageY;
+
+/**
  * Manages drag-and-drop operations for a tab list extension.
  * Handles dragging of tabs and groups via mouse and keyboard, including placeholder positioning and group height adjustments.
  */
@@ -80,7 +89,6 @@ export class DragDropManager {
       this.keyboard.resetDragState(element),
     );
     this.keyboard = new KeyboardDrag(
-      container,
       this.dragState,
       this.dragPlaceholder,
       this.dropHandler,
@@ -171,7 +179,6 @@ export class DragDropManager {
     // https://html.spec.whatwg.org/multipage/dnd.html#drag-and-drop-processing-model (the source node)
     const target = e.target;
     if (!(target instanceof Element)) return;
-    this.dragPlaceholder.initialScrolY = window.scrollY;
     const dragHandle = target.closest('.drag-handle') as HTMLElement | null;
     const groupHeader = target.closest('.tab-group-header') as HTMLElement | null;
 
@@ -210,8 +217,8 @@ export class DragDropManager {
    */
   private handleDrag(e: DragEvent): void {
     if (!this.isOwnDrag(e)) return;
-    const mouseY = e.clientY + this.container.scrollTop;
-    if (mouseY === 0 && e.clientY === 0) return;
+    if (e.clientY === 0) return; // the last `drag` of a drag has no position
+    const mouseY = pointerY(e);
 
     if (Math.abs(mouseY - this.lastMouseY) < this.POSITION_THRESHOLD) return;
     this.lastMouseY = mouseY;
@@ -225,7 +232,7 @@ export class DragDropManager {
   private handleDragEnter(e: DragEvent): void {
     e.preventDefault(); // also for drags this page did not start: without it a drop would navigate the page
     if (!this.isOwnDrag(e)) return;
-    const mouseY = e.clientY + this.container.scrollTop;
+    const mouseY = pointerY(e);
     this.lastMouseY = mouseY;
     this.dragPlaceholder.updatePlaceholderPosition(mouseY);
     if (DEBUG) logInfo(E_TYPE, 'Drag entered container at mouseY:', mouseY);

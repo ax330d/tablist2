@@ -6,6 +6,7 @@ import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { rowIds, rowSelector } from './helpers/tabs';
+import { edge, startMouseDrag, waitUntilGroupSettled } from './helpers/drag';
 import { waitForElement, waitForValue, waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -40,27 +41,6 @@ async function expectTabs(expected: Array<[number, number]>): Promise<void> {
 type DropAt = { after: string } | { before: string };
 
 /**
- * Presses on the drag handle of a tab and starts the drag: moves 1 px at a time, 20 px in all, staying inside the
- * row, then waits until the page marks the row as dragged. Chrome starts a drag only if the move that first passes
- * its drag threshold is still over the dragged row (a first move of 50 px past the row starts none; observed in Chrome
- * for Testing 158 on macOS), and the threshold is larger on Linux than on macOS (observed in the same Chrome version
- * on CI run 48118038544: three 1 px moves started no drag there). No documentation states the threshold; both
- * observations hold for that Chrome version only. Returns the x of the handle.
- */
-async function startDrag(tabId: number): Promise<number> {
-  await page.hover(rowSelector(tabId));
-  const box = await (await page.$(`${rowSelector(tabId)} .drag-handle`))?.boundingBox();
-  if (!box) throw new Error('the drag handle has no box');
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x, y + 20, { steps: 20 });
-  await waitForElement(page, `${rowSelector(tabId)}.dragging`);
-  return x;
-}
-
-/**
  * Drags the line of `tabId` by its handle with the real mouse to `at` and drops it there, once the page shows its drop
  * placeholder there. The page moves the placeholder on the `drag` events Chrome sends while the button is down, which
  * come at their own pace, so the button is released only when the placeholder is where a person would see it.
@@ -69,10 +49,14 @@ async function startDrag(tabId: number): Promise<number> {
 async function dragTo(tabId: number, at: DropAt): Promise<void> {
   const [selector, side, y] =
     'after' in at
-      ? ([at.after, 'previousElementSibling', (await edge(at.after)).bottom] as const)
-      : ([at.before, 'nextElementSibling', (await edge(at.before)).top + 2] as const);
-  const x = await startDrag(tabId);
+      ? ([at.after, 'previousElementSibling', (await edge(page, at.after)).bottom] as const)
+      : ([at.before, 'nextElementSibling', (await edge(page, at.before)).top + 2] as const);
+  const { x } = await startMouseDrag(page, tabId);
   await page.mouse.move(x, y, { steps: 10 });
+  // Chrome sends the `drag` event of a move with the pointer's previous position and none while the pointer rests
+  // (observed in Chrome for Testing 158 on macOS), so one more 1 px move makes the page see `y` itself. Without it the
+  // last event can be one step short of `y`, and which one depends on where the placeholder, which takes space, is.
+  await page.mouse.move(x, y + 1);
   await waitUntil(
     page,
     (side, selector) => document.querySelector('.drop-placeholder')?.[side]?.matches(selector) === true,
@@ -80,28 +64,6 @@ async function dragTo(tabId: number, at: DropAt): Promise<void> {
     selector,
   );
   await page.mouse.up();
-}
-
-/** The top and bottom edge of an element, in page coordinates. */
-const edge = (selector: string): Promise<{ top: number; bottom: number }> =>
-  page.$eval(selector, (e) => {
-    const { top, bottom } = e.getBoundingClientRect();
-    return { top, bottom };
-  });
-
-/**
- * Waits until the group's box reaches below its last tab: right after it is drawn, the group is as tall as its tabs
- * and grows by its padding a moment later, and the drop positions of a drag are measured when the drag starts.
- */
-async function waitUntilGroupSettled(group: number, lastTab: number): Promise<void> {
-  await waitUntil(
-    page,
-    (group, lastTab) =>
-      document.querySelector(`[data-group-id="${group}"]`)!.getBoundingClientRect().bottom >
-      document.querySelector(`[data-tab-id="${lastTab}"]`)!.getBoundingClientRect().bottom + 4,
-    group,
-    lastTab,
-  );
 }
 
 beforeEach(async () => {
@@ -180,7 +142,7 @@ test('a tab dragged to the end of a group, below its last tab, joins the group',
   const [a, b, c, d] = ids as [number, number, number, number];
   const group = await seedGroup(s, [c, d], 'Pair');
   await waitForElement(page, `[data-group-id="${group}"] [data-tab-id="${d}"]`);
-  await waitUntilGroupSettled(group, d);
+  await waitUntilGroupSettled(page, group, d);
   await dragTo(a, { after: rowSelector(d) });
   await expectTabs([
     [b, -1],
@@ -194,7 +156,7 @@ test('the last tab of a group dragged to just below the group leaves the group a
   const [a, b, c, d] = ids as [number, number, number, number];
   const group = await seedGroup(s, [b, c], 'Pair');
   await waitForElement(page, `[data-group-id="${group}"] [data-tab-id="${c}"]`);
-  await waitUntilGroupSettled(group, c);
+  await waitUntilGroupSettled(page, group, c);
   await dragTo(c, { after: `[data-group-id="${group}"]` });
   await expectTabs([
     [a, -1],
@@ -208,7 +170,7 @@ test('a tab of a group dragged to just below the group leaves the group', async 
   const [a, b, c, d] = ids as [number, number, number, number];
   const group = await seedGroup(s, [b, c], 'Pair');
   await waitForElement(page, `[data-group-id="${group}"] [data-tab-id="${c}"]`);
-  await waitUntilGroupSettled(group, c);
+  await waitUntilGroupSettled(page, group, c);
   await dragTo(b, { after: `[data-group-id="${group}"]` });
   await expectTabs([
     [a, -1],

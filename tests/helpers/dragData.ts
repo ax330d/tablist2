@@ -20,7 +20,7 @@ export function dragFirer(clientY = 10) {
   return (target: Node, type: string, extra: object = {}) => {
     if (type === 'dragstart') current = new FakeDataTransfer();
     const e = new Event(type, { bubbles: true, cancelable: true });
-    Object.assign(e, { dataTransfer: current ?? new FakeDataTransfer(), clientY }, extra);
+    Object.assign(e, { dataTransfer: current ?? new FakeDataTransfer(), clientY, pageY: clientY }, extra);
     target.dispatchEvent(e);
     if (type === 'dragend') current = null;
     return e;

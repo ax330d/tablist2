@@ -49,3 +49,32 @@ export async function waitUntilGroupSettled(page: Page, group: number, lastTab: 
     lastTab,
   );
 }
+
+/** Where a drag ends: right below the element `after`, or right above the element `before` (a CSS selector). */
+export type DropAt = { after: string } | { before: string };
+
+/**
+ * Drags the line of `tabId` by its handle with the real mouse to `at` and drops it there, once the page shows its drop
+ * placeholder there. The page moves the placeholder on the `drag` events Chrome sends while the button is down, which
+ * come at their own pace, so the button is released only when the placeholder is where a person would see it.
+ * Puppeteer's `mouse` sends real input events, and Chrome starts and ends a real drag. https://pptr.dev/api/puppeteer.mouse
+ */
+export async function dragTo(page: Page, tabId: number, at: DropAt): Promise<void> {
+  const [selector, side, y] =
+    'after' in at
+      ? ([at.after, 'previousElementSibling', (await edge(page, at.after)).bottom] as const)
+      : ([at.before, 'nextElementSibling', (await edge(page, at.before)).top + 2] as const);
+  const { x } = await startMouseDrag(page, tabId);
+  await page.mouse.move(x, y, { steps: 10 });
+  // Chrome sends the `drag` event of a move with the pointer's previous position and none while the pointer rests
+  // (observed in Chrome for Testing 158 on macOS), so one more 1 px move makes the page see `y` itself. Without it the
+  // last event can be one step short of `y`, and which one depends on where the placeholder, which takes space, is.
+  await page.mouse.move(x, y + 1);
+  await waitUntil(
+    page,
+    (side, selector) => document.querySelector('.drop-placeholder')?.[side]?.matches(selector) === true,
+    side,
+    selector,
+  );
+  await page.mouse.up();
+}

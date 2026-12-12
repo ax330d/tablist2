@@ -233,6 +233,9 @@ export class TabManager {
     tabLine.classList.toggle('hidden', !!this.options.hide_tablist && !!tab.url && this.isOwnUrl(tab.url));
     tabLine.classList.toggle('discarded-tab', !!tab.discarded);
     tabLine.dataset['tabIndex'] = tab.index.toString();
+    // The drag reads it: Chrome keeps pinned tabs before the others (see DragPlaceholder.buildDragPositions).
+    const pinned = tab.pinned ? 'true' : 'false';
+    if (tabLine.dataset['pinned'] !== pinned) tabLine.dataset['pinned'] = pinned;
   }
 
   /**
@@ -371,6 +374,9 @@ export class TabManager {
     }
 
     faviconElement.src = newFaviconUrl;
+    // The inversion belongs to the previous image: it stays only if the analysis of this one sets it again, so a
+    // failed analysis leaves a new icon as it is.
+    if (faviconElement.style.filter) faviconElement.style.filter = '';
     // Analyzes image and inverts favicon colors if it will blend with background
     if (this.options.invert_favicons) {
       this.favHandler

@@ -40,13 +40,23 @@ const OWN_DRAG_TYPE = 'application/x-tablist-row';
 const pointerY = (e: MouseEvent): number => e.pageY;
 
 /**
+ * Whether a `drag` event is one with no pointer position: `clientX`, `clientY`, `screenX` and `screenY` all 0. It is
+ * kept (narrowed) from the first version, which skipped every event with `clientY` 0 and so also a live pointer at the
+ * top of a scrolled page. Not observed in Chrome for Testing 159 under Puppeteer: no `drag` event of that shape came
+ * before `drop` or `dragend`, and a live pointer at the viewport top has a non-zero `clientX`. The HTML standard and
+ * MDN say nothing about the coordinates of any `drag` event. Needs `=== 0`: a missing field is not a position of 0.
+ * https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/drag_event
+ */
+const hasNoPosition = (e: MouseEvent): boolean =>
+  e.clientX === 0 && e.clientY === 0 && e.screenX === 0 && e.screenY === 0;
+
+/**
  * Manages drag-and-drop operations for a tab list extension.
  * Handles dragging of tabs and groups via mouse and keyboard, including placeholder positioning and group height adjustments.
  */
 export class DragDropManager {
   // Drag operation state and configuration
   private container: HTMLDivElement; // Root container element (#tabs-container)
-  private lastMouseY: number = 0; // Tracks last mouse Y to reduce unnecessary updates
   /**
    * Whether the mouse drag in progress is one this page started (from a drag handle or a group header). Drags of
    * anything else (the favicon image, selected text, a file from outside) reach the same container listeners and are
@@ -71,9 +81,6 @@ export class DragDropManager {
     tabIdsInMove: [],
     lastHoveredGroup: null,
   };
-
-  // Constants
-  private readonly POSITION_THRESHOLD = 2; // Minimum Y change to trigger placeholder update
 
   /**
    * Initializes the DragDropManager with a container and group manager.
@@ -217,12 +224,11 @@ export class DragDropManager {
    */
   private handleDrag(e: DragEvent): void {
     if (!this.isOwnDrag(e)) return;
-    if (e.clientY === 0) return; // the last `drag` of a drag has no position
-    const mouseY = pointerY(e);
-
-    if (Math.abs(mouseY - this.lastMouseY) < this.POSITION_THRESHOLD) return;
-    this.lastMouseY = mouseY;
-    this.dragPlaceholder.updatePlaceholderPosition(mouseY);
+    if (hasNoPosition(e)) return;
+    // Every position is looked at, also one that moves the pointer by a single pixel across the edge of a row: skipping
+    // small moves would let the direction of the pointer decide the place. `updatePlaceholderPosition` does nothing
+    // when the place is the one already shown.
+    this.dragPlaceholder.updatePlaceholderPosition(pointerY(e));
   }
 
   /**
@@ -233,7 +239,6 @@ export class DragDropManager {
     e.preventDefault(); // also for drags this page did not start: without it a drop would navigate the page
     if (!this.isOwnDrag(e)) return;
     const mouseY = pointerY(e);
-    this.lastMouseY = mouseY;
     this.dragPlaceholder.updatePlaceholderPosition(mouseY);
     if (DEBUG) logInfo(E_TYPE, 'Drag entered container at mouseY:', mouseY);
   }
@@ -261,10 +266,14 @@ export class DragDropManager {
    */
   private handleDrop(e: DragEvent): void {
     e.preventDefault();
-    if (!this.isOwnDrag(e) || !this.dragState.draggedElement || !this.dragPlaceholder.placeholder) return;
+    if (!this.isOwnDrag(e) || !this.dragState.draggedElement) return;
+    // No placeholder in the page (it was taken out when the pointer left the list, or with the group it was in, or no
+    // row is left to drop at): nothing to drop at. The drag ends with `dragend`, which shows the row again.
+    const placeholder = this.dragPlaceholder.placeholder;
+    if (!placeholder || !this.dragPlaceholder.isShown()) return;
 
-    const targetContainer = this.dragPlaceholder.placeholder.parentNode as HTMLElement;
-    targetContainer.insertBefore(this.dragState.draggedElement, this.dragPlaceholder.placeholder);
+    const targetContainer = placeholder.parentNode as HTMLElement;
+    targetContainer.insertBefore(this.dragState.draggedElement, placeholder);
     this.dropHandler.handleDropLogic(this.dragState.draggedElement, targetContainer);
     this.dropHandler.finalizeDrop(targetContainer);
     if (DEBUG) logInfo(E_TYPE, 'Dropped element into container via mouse:', targetContainer);

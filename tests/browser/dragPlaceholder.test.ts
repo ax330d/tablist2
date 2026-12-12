@@ -166,3 +166,37 @@ describe('a page that is scrolled', () => {
     expect({ prev: seen.prev, next: seen.next }).toEqual({ prev: t(place[0]!), next: t(place[1]!) });
   });
 });
+
+describe('a pointer at the very top of the viewport of a scrolled page', () => {
+  // `clientY` 0 is a position there, not the last event of a drag (release review of 2.0.4): the placeholder follows it.
+  test('is followed: the placeholder goes to the place under it', async () => {
+    await page.setViewport({ width: 1200, height: 500 });
+    const rowB = Math.round(await page.$eval(row(1), (e) => e.getBoundingClientRect().top + window.scrollY));
+    // 60 px into row B at the top of the viewport: the nearest edge is the bottom of B; 90 px lower it is the bottom of C.
+    await page.evaluate((y) => window.scrollTo(0, y), rowB + 60);
+    await waitUntil(page, (y) => window.scrollY === y, rowB + 60);
+    await recordDragEvents();
+    const start = await startMouseDrag(page, ids[5]!);
+    const seenAt = (clientY: number) =>
+      waitUntil(
+        page,
+        (clientY) => (window as unknown as { __seen: Seen[] }).__seen.some((s) => s.clientY === clientY),
+        clientY,
+      );
+    for (let y = start.y + 20; y > 90; y -= 6) await page.mouse.move(start.x, y);
+    await page.mouse.move(start.x, 90);
+    await page.mouse.move(start.x, 91); // Chrome sends each `drag` with the previous position
+    await seenAt(90);
+    const lower = await page.evaluate(() => (window as unknown as { __seen: Seen[] }).__seen.at(-1)!);
+    expect(lower).toMatchObject({ clientY: 90, prev: t(2) });
+    await page.mouse.move(start.x, 0);
+    await page.mouse.move(start.x, 1);
+    await seenAt(0);
+    const top = await page.evaluate(() =>
+      (window as unknown as { __seen: Seen[] }).__seen.find((s) => s.clientY === 0)!,
+    );
+    expect(top).toMatchObject({ prev: t(1) });
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+  });
+});

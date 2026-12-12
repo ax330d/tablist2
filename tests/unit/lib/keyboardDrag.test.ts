@@ -117,6 +117,28 @@ describe('an active drag is cancelled by Escape wherever the focus is', () => {
   });
 });
 
+describe('a row that leaves the list during a keyboard drag (release review of 2.0.4)', () => {
+  it('is stepped over by the arrow keys', async () => {
+    const page = await setup();
+    press(page.line(1), 'd'); // the placeholder is after row 1
+    page.line(2).remove(); // its tab closed
+    press(page.line(1), 'ArrowDown');
+    expect(placeholder(page)?.previousElementSibling).toBe(page.line(3));
+    press(page.line(1), 'ArrowUp'); // back over the same gap
+    expect(placeholder(page)?.previousElementSibling).toBe(page.line(1));
+  });
+
+  it('a drop with the placeholder in a group that has left the list moves nothing and ends the drag', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    document.createElement('div').appendChild(placeholder(page)!); // the group the placeholder was in is gone
+    press(page.line(1), 'Enter');
+    await flushPromises();
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    expect(dragging(page)).toHaveLength(0);
+  });
+});
+
 describe('drag commands obey the modifier, repeat and composition rules', () => {
   it.each([
     ['Ctrl', { ctrl: true }],

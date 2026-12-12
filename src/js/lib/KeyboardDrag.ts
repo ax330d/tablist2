@@ -158,10 +158,12 @@ export class KeyboardDrag {
   private moveKeyboardDrag(direction: number): void {
     if (!this.dragState.draggedElement || !this.dragPlaceholder.placeholder) return;
 
-    this.currentDragIndex = this.wrapIndex(
-      this.currentDragIndex + direction,
-      this.dragPlaceholder.dragPositions.length,
-    );
+    // Steps over the places whose row has left the list (its tab closed during the drag), at most once round.
+    const positions = this.dragPlaceholder.dragPositions;
+    for (let tries = 0; tries < positions.length; tries++) {
+      this.currentDragIndex = this.wrapIndex(this.currentDragIndex + direction, positions.length);
+      if (positions[this.currentDragIndex]?.element.isConnected) break;
+    }
     this.moveToCurrentIndex();
     if (DEBUG) logInfo(E_TYPE, 'Keyboard moved to index:', this.currentDragIndex);
   }
@@ -174,7 +176,7 @@ export class KeyboardDrag {
     if (!draggedElement) return;
     const dropPlaceholder = this.dragPlaceholder.placeholder;
     const targetContainer = dropPlaceholder?.parentNode as HTMLElement | null | undefined;
-    if (!dropPlaceholder || !targetContainer) {
+    if (!dropPlaceholder || !targetContainer || !this.dragPlaceholder.isShown()) {
       // Nothing to drop at (something else took the placeholder out): end the drag without moving anything.
       this.dragPlaceholder.removePlaceholder();
       this.resetDragState(draggedElement);

@@ -27,10 +27,15 @@ beforeEach(() => s.reset());
 
 /** Sites to open; each of them changes its icon in turn. */
 const SITES = 3;
+/**
+ * One more site, whose title changes after the others. Chrome sends the events of its tabs in the order the changes
+ * were made, so when the canary's row shows its title, the title updates before it have been handled.
+ */
+const CANARY_SITE = SITES;
 
-/** Opens one background tab per site and waits until each has loaded with the icon Chrome reports. */
+/** Opens one background tab per site and the canary, and waits until each has loaded with the icon Chrome reports. The canary's id is last. */
 async function openSites(): Promise<number[]> {
-  const urls = Array.from({ length: SITES }, (_, n) => server.pageUrl(n));
+  const urls = Array.from({ length: SITES + 1 }, (_, n) => server.pageUrl(n));
   const ids = await s.run(
     async (urls) =>
       Promise.all(urls.map(async (url) => (await chrome.tabs.create({ url, active: false })).id as number)),
@@ -76,38 +81,57 @@ async function expectIcons(page: Page, ids: number[], sites: number[], versions:
 }
 
 test('a changed icon shows, stays after a title change, follows later changes, and a navigation shows the other site', async () => {
-  const ids = await openSites();
+  const opened = await openSites();
+  const ids = opened.slice(0, SITES);
+  const canary = opened[CANARY_SITE] as number;
   const sites = ids.map((_, n) => n);
   const { page } = await s.openPage();
-  for (const id of ids) await waitForElement(page, rowSelector(id));
+  for (const id of opened) await waitForElement(page, rowSelector(id));
   await expectIcons(page, ids, sites, [0, 0, 0]);
 
   for (const n of sites) await changeIcon(n, 1);
   await expectIcons(page, ids, sites, [1, 1, 1]);
 
   // An update that does not change the icon must not bring back the old one (the bug: it did, in 2.0.3), and must not
-  // assign the image again.
+  // assign the image again: not even to the address it already has, which changes neither the attribute nor the pixels
+  // (the review of 2.0.4 added such a write on a title update and the test did not notice). A MutationObserver records
+  // every write of `src`, also one of the same value, from before the titles change until the canary's title shows.
   const sources = () => page.$$eval('.favicon-container-image', (images) => images.map((i) => i.getAttribute('src')));
   const before = await sources();
+  await page.evaluate(() => {
+    const writes: string[] = [];
+    (window as unknown as { __srcWrites: string[] }).__srcWrites = writes;
+    new MutationObserver((records) => {
+      for (const r of records)
+        writes.push((r.target as HTMLElement).closest('.data-container')?.getAttribute('data-tab-id') ?? '?');
+    }).observe(document.body, { attributes: true, attributeFilter: ['src'], subtree: true });
+  });
   for (const n of sites) {
     const site = await sitePage(n);
     await site.evaluate((title) => {
       document.title = title;
     }, `renamed ${n}`);
   }
+  await (
+    await sitePage(CANARY_SITE)
+  ).evaluate(() => {
+    document.title = 'renamed canary';
+  });
   await waitUntil(
     page,
-    (ids) =>
+    (ids, canary) =>
       ids.every(
         (id, n) =>
           document.querySelector(`${id}`)?.querySelector('.text-container-title')?.textContent === `renamed ${n}`,
-      ),
+      ) && document.querySelector(canary)?.querySelector('.text-container-title')?.textContent === 'renamed canary',
     ids.map(rowSelector),
+    rowSelector(canary),
   );
-  // Two frames after the title: an image assignment that followed the title update would have been made by now.
+  // Two frames after the canary: an image assignment that followed a title update would have been made by now.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expectIcons(page, ids, sites, [1, 1, 1]);
   expect(await sources()).toEqual(before);
+  expect(await page.evaluate(() => (window as unknown as { __srcWrites: string[] }).__srcWrites)).toEqual([]);
 
   for (const version of [2, 3]) {
     for (const n of sites) await changeIcon(n, version);

@@ -76,10 +76,15 @@ interface Measured {
  * Opens a TabList page with the probe in it, the busy meter and (for a profiled run of the opening) the profiler started
  * before the page loads. The ids the list must show are read from Chrome after the page's own tab exists.
  */
-async function openMeasured(ctx: CaseContext, profileOpening = false): Promise<Measured> {
+async function openMeasured(
+  ctx: CaseContext,
+  profileOpening = false,
+  alsoBeforeLoad?: (page: Page) => void,
+): Promise<Measured> {
   let busy: Measured['busy'] | undefined;
   let profile: Measured['profile'];
   const { page } = await ctx.s.openPage('newtab.html', undefined, async (page) => {
+    alsoBeforeLoad?.(page);
     await installProbe(page, await tabIdsInOrder(ctx.s));
     busy = await startBusy(page);
     if (ctx.profileTo && profileOpening) profile = await startProfile(page);
@@ -590,29 +595,58 @@ async function expectIcons(
     );
 }
 
-/** The requests of the page for the extension's own favicon endpoint, for the sites of the local server. */
+/** The counts of the page's requests for the extension's favicon endpoint (for the sites of the local server). */
+interface IconRequestCounts {
+  started: number;
+  finished: number;
+  cancelled: number;
+}
+
+/**
+ * Follows the page's own requests for the extension's `_favicon` endpoint, for the sites of the local server, from the
+ * moment it is attached (before the page loads, so the opening is included). `counts()` covers only the time since
+ * `startCounting()`, which the published numbers use; `cancelled()` lists every cancelled request since the start, so a
+ * check made after any phase sees a cancellation of an earlier one.
+ */
 function trackIconRequests(
   page: Page,
   ctx: CaseContext,
-): { counts(): { started: number; finished: number; cancelled: number }; stop(): void } {
+): { counts(): IconRequestCounts; startCounting(): void; cancelled(): string[]; stop(): void } {
   const mine = (url: string): boolean =>
     url.startsWith(`chrome-extension://${ctx.s.extensionId}/_favicon/?pageUrl=http%3A%2F%2F127.0.0.1`);
-  const count = { started: 0, finished: 0, cancelled: 0 };
+  const count: IconRequestCounts = { started: 0, finished: 0, cancelled: 0 };
+  const cancelled: string[] = [];
   const started = (r: { url(): string }) => mine(r.url()) && count.started++;
   const finished = (r: { url(): string }) => mine(r.url()) && count.finished++;
-  const failed = (r: { url(): string; failure(): { errorText: string } | null }) =>
-    mine(r.url()) && r.failure()?.errorText === 'net::ERR_ABORTED' && count.cancelled++;
+  const failed = (r: { url(): string; failure(): { errorText: string } | null }) => {
+    if (!mine(r.url()) || r.failure()?.errorText !== 'net::ERR_ABORTED') return;
+    count.cancelled++;
+    cancelled.push(r.url());
+  };
   page.on('request', started);
   page.on('requestfinished', finished);
   page.on('requestfailed', failed);
   return {
     counts: () => ({ ...count }),
+    startCounting() {
+      count.started = count.finished = count.cancelled = 0;
+    },
+    cancelled: () => [...cancelled],
     stop() {
       page.off('request', started);
       page.off('requestfinished', finished);
       page.off('requestfailed', failed);
     },
   };
+}
+
+/** Throws if any request for an extension icon has been cancelled since the page started (`phase` says where the check is). */
+function expectNoCancelledIconRequests(requests: { cancelled(): string[] }, phase: string): void {
+  const cancelled = requests.cancelled();
+  if (cancelled.length > 0)
+    throw new Error(
+      `favicon: ${cancelled.length} requests for the extension's icons were cancelled ${phase}, first: ${cancelled[0]}`,
+    );
 }
 
 /**
@@ -632,9 +666,14 @@ const favicon: BenchCase = {
     const last = (ctx.memory.get('iconVersion') as number | undefined) ?? 0;
     const versions = [last + 1, last + 2];
     ctx.memory.set('iconVersion', last + 2);
-    const measured = await openMeasured(ctx);
+    let requests!: ReturnType<typeof trackIconRequests>;
+    const measured = await openMeasured(ctx, false, (opened) => {
+      requests = trackIconRequests(opened, ctx);
+    });
     const { page } = measured;
     await waitInPage(page, { kind: 'quiet', ms: 500 });
+    expectNoCancelledIconRequests(requests, 'while the page opened');
+    requests.startCounting();
     const rowsFor = (n: number, version: number) => ({
       wanted: iconColor(n, version),
       previous: iconColor(n, version - 1),
@@ -644,7 +683,6 @@ const favicon: BenchCase = {
         (_, n) => `document.querySelector('link[rel~=icon]').href = ${JSON.stringify(ctx.server.iconPath(n, version))}`,
       );
     const tabs = await ctx.drive.attach(urls);
-    const requests = trackIconRequests(page, ctx);
     const fetchesBefore = ctx.server.iconFetches();
     let result: Awaited<ReturnType<typeof stretch>>;
     let counts = { started: 0, finished: 0, cancelled: 0 };
@@ -665,10 +703,7 @@ const favicon: BenchCase = {
         `after the icon changed to version ${versions[0]}`,
         versions[0] as number,
       );
-      if (counts.cancelled > 0)
-        throw new Error(
-          `favicon: ${counts.cancelled} requests for the extension's icons were cancelled while 50 icons changed`,
-        );
+      expectNoCancelledIconRequests(requests, 'while 50 icons changed');
       await stretch(ctx, measured, {
         goal: { kind: 'favicon', ids },
         tracking: 'favicon',
@@ -681,6 +716,7 @@ const favicon: BenchCase = {
         `after the icon changed to version ${versions[1]}`,
         versions[1] as number,
       );
+      expectNoCancelledIconRequests(requests, 'while the icons changed to the second version');
       // An unrelated update: only the titles change, and the rows must keep the icon.
       const marker = `review ${versions[1]}`;
       await ctx.drive.evaluate(
@@ -697,14 +733,24 @@ const favicon: BenchCase = {
       );
       await waitInPage(page, { kind: 'quiet', ms: 500 });
       await expectIcons(page, all(versions[1] as number), 'after an update of the titles only', versions[1] as number);
+      expectNoCancelledIconRequests(requests, 'while only the titles changed');
     } finally {
-      requests.stop();
       await tabs.detach();
     }
-    await navigatedSites(ctx, page, ids, urls);
+    const trip = navigationTrip(ctx, ids, urls);
+    try {
+      await navigatedSites(ctx, page, trip);
+      const unexpected = requests.cancelled().filter((url) => !isNavigationIconRequest(url, trip.pages));
+      if (unexpected.length > 0)
+        throw new Error(
+          `favicon: ${unexpected.length} requests for the extension's icons were cancelled that no navigation explains, first: ${unexpected[0]}`,
+        );
+    } finally {
+      requests.stop();
+    }
     const favicon = result.probe.favicon;
     const sum = (record: Record<string, number>) => ids.reduce((total, id) => total + (record[String(id)] ?? 0), 0);
-    await finish(ctx, page, 'favicon', (url) => isReplacedIconRequest(ctx, url));
+    await finish(ctx, page, 'favicon', (url) => isNavigationIconRequest(url, trip.pages));
     return {
       'favicon.srcChangesPerIcon': sum(favicon.srcChanges) / ids.length,
       'favicon.loadsPerIcon': sum(favicon.loads) / ids.length,
@@ -720,26 +766,40 @@ const favicon: BenchCase = {
   },
 };
 
+/** The pages `NAVIGATED` tabs visit in the favicon case: their own (`home`), the other sites they go to (`away`). */
+interface NavigationTrip {
+  some: number[];
+  home: string[];
+  away: string[];
+  /** Every page of the trip, home and away: the pages whose plain icon request a navigation may replace. */
+  pages: Set<string>;
+}
+
+function navigationTrip(ctx: CaseContext, ids: number[], urls: string[]): NavigationTrip {
+  const some = ids.slice(0, NAVIGATED);
+  const home = urls.slice(0, NAVIGATED);
+  const away = some.map((_, n) => ctx.server.pageUrl(n + WEB_TABS));
+  return { some, home, away, pages: new Set([...home, ...away]) };
+}
+
 /**
- * The one kind of request the favicon page may see cancelled: the plain request for the icon of a site a tab has just gone
- * to (the tab reports no icon yet), replaced by the one with its icon version (`&t=`). A request with `&t=` is never
- * replaced since M5 step 3: the old code's time-stamped request was, and the old allowance hid that.
+ * The one kind of request the favicon page may see cancelled, and only after the icon changes are over: the plain request
+ * for the icon of a page a tab has just navigated to or back from (the tab reports no icon yet), replaced by the one with its
+ * icon version (`&t=`). A request with `&t=` is never replaced since M5 step 3 (the old code's time-stamped request was, and
+ * the old allowance hid that), and neither is a request for any other page. `pages` are the pages of the trip.
  */
-function isReplacedIconRequest(ctx: CaseContext, url: string): boolean {
-  return (
-    url.startsWith(`chrome-extension://${ctx.s.extensionId}/_favicon/?pageUrl=http%3A%2F%2F127.0.0.1`) &&
-    !url.includes('&t=')
-  );
+function isNavigationIconRequest(url: string, pages: Set<string>): boolean {
+  const query = new URL(url).searchParams;
+  const page = query.get('pageUrl');
+  return page !== null && pages.has(page) && !query.has('t');
 }
 
 /**
  * A genuine navigation to another site must still change the icon: `NAVIGATED` tabs go to other pages of the server (each
  * with its own icon); their rows must show the colour of the page they are on. Then they go back, for the next run.
  */
-async function navigatedSites(ctx: CaseContext, page: Page, ids: number[], urls: string[]): Promise<void> {
-  const some = ids.slice(0, NAVIGATED);
-  const home = urls.slice(0, NAVIGATED);
-  const away = some.map((_, n) => ctx.server.pageUrl(n + WEB_TABS));
+async function navigatedSites(ctx: CaseContext, page: Page, trip: NavigationTrip): Promise<void> {
+  const { some, home, away } = trip;
   const go = async (from: string[], to: string[], titles: number[]) => {
     const tabs = await ctx.drive.attach(from);
     try {

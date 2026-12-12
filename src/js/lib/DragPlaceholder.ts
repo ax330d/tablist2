@@ -24,26 +24,46 @@ export interface DragPosition {
 /**
  * Within the top 20 % of its box a pointer drops before an element whose top edge is the nearest one; below that it
  * drops after it. Only 'before' edges (the first row, the first tab of an open group) are ever nearest with the
- * pointer this high, so the fraction decides there and nowhere else.
+ * pointer this high, so the fraction decides there and nowhere else; when the nearest edge is a bottom edge, the
+ * drop is after that element, wherever the pointer is.
  */
 const BEFORE_FRACTION = 0.2;
+
+/** The position whose edge is nearest to `pointerY`, the first one on a tie; null without positions. */
+function nearest(positions: readonly DragPosition[], pointerY: number): DragPosition | null {
+  const first = positions[0];
+  if (!first) return null;
+  return positions.reduce(
+    (best, pos) => (Math.abs(pointerY - pos.y) < Math.abs(pointerY - best.y) ? pos : best),
+    first,
+  );
+}
 
 /**
  * The drop position for a pointer height. The nearest edge of the drag-start positions wins (the first one on a
  * tie); the pointer is then compared with that element's box from the same snapshot. A pure function of its two
- * arguments: no layout is read and nothing depends on where the placeholder is now or how the pointer got here.
+ * arguments and of which rows are still in the list: no layout is read and nothing depends on where the placeholder is
+ * now or how the pointer got here. A row that has left the list is not a drop place; the nearest one still there is.
  * @param positions - The positions from `buildDragPositions`, in document order.
  * @param pointerY - The pointer height in document coordinates (`MouseEvent.pageY`).
- * @returns The element and side to drop at, with the `y` of that side, or null without positions.
+ * @returns The element and side to drop at, with the `y` of that side, or null without a position whose row is in the list.
  */
 export function pickDropPosition(positions: readonly DragPosition[], pointerY: number): DragPosition | null {
-  const first = positions[0];
-  if (!first) return null;
-  const closest = positions.reduce(
-    (best, pos) => (Math.abs(pointerY - pos.y) < Math.abs(pointerY - best.y) ? pos : best),
-    first,
-  );
-  const position = pointerY < closest.top + (closest.bottom - closest.top) * BEFORE_FRACTION ? 'before' : 'after';
+  let closest = nearest(positions, pointerY);
+  // The common case reads one flag; only after a row has left the list is the search made again without such rows.
+  if (closest && !closest.element.isConnected) {
+    closest = nearest(
+      positions.filter((pos) => pos.element.isConnected),
+      pointerY,
+    );
+  }
+  if (!closest) return null;
+  // Only the nearest edge being a top edge can mean "before": the bottom edge of a row is the nearest one for a pointer
+  // above it only when the places before it were taken away (the pinned boundary, a row that left the list).
+  const position =
+    closest.position === 'before' && pointerY < closest.top + (closest.bottom - closest.top) * BEFORE_FRACTION
+      ? 'before'
+      : 'after';
   return { ...closest, position, y: position === 'before' ? closest.top : closest.bottom };
 }
 
@@ -107,8 +127,31 @@ export class DragPlaceholder {
       }
       add(element, 'after');
     });
-    if (DEBUG) logInfo(E_TYPE, 'Built drag positions:', positions.length);
-    return positions;
+    const allowed = this.onSourceSideOfPinnedBoundary(positions, elements);
+    if (DEBUG) logInfo(E_TYPE, 'Built drag positions:', `${allowed.length} of ${positions.length}`);
+    return allowed;
+  }
+
+  /**
+   * Keeps the positions on the dragged row's side of the pinned boundary. Chrome keeps pinned tabs before the others
+   * and moves a tab that is dropped on the wrong side of the boundary to it, so a place beyond it would be shown and
+   * then not taken. Observed in Chrome for Testing 159: `tabs.move` to an index before the last pinned tab puts an
+   * unpinned tab at the first unpinned index (the tabs.move page of developer.chrome.com does not state this; the
+   * rule is in Chromium's tab_strip_model.cc, https://chromium.googlesource.com/chromium/src/+/5369596de2bbd4cb130284f1aa271f1f0a12b75a/chrome/browser/ui/tabs/tab_strip_model.cc).
+   * A pinned tab keeps the places among the pinned rows (before the first one, after each); a tab that is not pinned,
+   * or a group, keeps those after the last pinned row and below. Pinned rows are always direct children of the list
+   * (a pinned tab is never in a group). Reads `data-pinned` only, so no layout.
+   */
+  private onSourceSideOfPinnedBoundary(positions: DragPosition[], elements: HTMLElement[]): DragPosition[] {
+    const isPinned = (element: Element): boolean => (element as HTMLElement).dataset['pinned'] === 'true';
+    const lastPinned = elements.filter(isPinned).at(-1);
+    if (!lastPinned) return positions;
+    const dragged = this.dragState.draggedElement;
+    const sourcePinned = !this.dragState.isGroupDrag && !!dragged && isPinned(dragged);
+    return positions.filter((pos) => {
+      if (sourcePinned) return isPinned(pos.element);
+      return !isPinned(pos.element) || (pos.element === lastPinned && pos.position === 'after');
+    });
   }
 
   /**
@@ -131,16 +174,24 @@ export class DragPlaceholder {
         logError(E_TYPE, 'mouseY required for mouse dragging');
         return;
       }
+      if (this.dragPositions.length === 0) {
+        logError(E_TYPE, 'No drop zone found for mouseY:', mouseY);
+        return;
+      }
       dropZone = pickDropPosition(this.dragPositions, mouseY);
       if (!dropZone) {
-        logError(E_TYPE, 'No drop zone found for mouseY:', mouseY);
+        // Every row of the positions has left the list (their tabs closed or moved to another window during the drag):
+        // nowhere to drop. The placeholder goes, so a release cancels the drop. Expected, not an error.
+        this.removePlaceholder();
+        this.currentDropZone = null;
+        if (DEBUG) logInfo(E_TYPE, 'No drop position: every row left the list');
         return;
       }
     }
 
-    // A row can leave the list during a drag (its tab closed or moved to another window). The positions are those of
-    // the drag start, so one can name it; a row that is gone has no parent to put the placeholder in. This is an
-    // expected race, not an error, and it can repeat on every move: skipped, logged only while debugging.
+    // The keyboard names its position by index and can name a row that has left the list (its tab closed or moved to
+    // another window during the drag; the positions are those of the drag start). A row that is gone has no parent to
+    // put the placeholder in. This is an expected race, not an error: skipped, logged only while debugging.
     if (!dropZone.element.isConnected) {
       if (DEBUG) logInfo(E_TYPE, 'Drop position skipped: its row left the list');
       return;
@@ -183,6 +234,11 @@ export class DragPlaceholder {
       parent.insertBefore(this.placeholder, dropZone.element.nextSibling || null);
     }
     if (DEBUG) logInfo(E_TYPE, 'Placeholder shown at:', dropZone.position);
+  }
+
+  /** Whether the placeholder is in the page: it is not after `removePlaceholder`, nor when the group it was in is gone. */
+  public isShown(): boolean {
+    return this.placeholder?.isConnected === true;
   }
 
   /**

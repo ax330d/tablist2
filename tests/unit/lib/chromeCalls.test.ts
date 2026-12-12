@@ -201,6 +201,21 @@ describe('DropHandler: dropping a tab or group', () => {
     expect(logError).toHaveBeenCalledWith('DropHandler', expect.any(String), expect.any(Error));
   });
 
+  it('asks for a re-render when Chrome put the tab at another index than the list shows, not when it did not', async () => {
+    jest.useFakeTimers();
+    const { fake, handler, container, tabLine } = setup();
+    const reconcile = jest.fn();
+    handler.setReconcile(reconcile);
+    handler.handleDropLogic(tabLine(1), container); // the fake moves it where asked
+    await flushPromises();
+    expect(reconcile).not.toHaveBeenCalled();
+    // A tab dropped before a pinned one: Chrome keeps it after the pinned tabs (release review of 2.0.4), here at 2.
+    (fake.tabs.move as jest.Mock).mockResolvedValueOnce({ id: 1, index: 2, groupId: -1 });
+    handler.handleDropLogic(tabLine(1), container);
+    await flushPromises();
+    expect(reconcile).toHaveBeenCalledTimes(1);
+  });
+
   it('expects no echo and asks for a re-render when the tab is already gone', async () => {
     jest.useFakeTimers();
     const { fake, handler, container, tabLine } = setup();

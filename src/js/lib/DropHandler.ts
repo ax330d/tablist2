@@ -160,7 +160,11 @@ export class DropHandler {
         if (expected && this.expectedMoves.get(tabId) === expected) {
           expected.timer = setTimeout(() => this.forgetExpectedMove(tabId, expected), 500);
         }
-        if (movedTab) this.updateTabGroup(tabId, targetContainer, movedTab.groupId);
+        if (!movedTab) return;
+        // Chrome put the tab at another index than the one the list shows (a pinned tab moved or a tab pinned while
+        // the drag was on): the list is wrong, and when the tab ended where it was no `onMoved` comes to say so.
+        if (movedTab.index !== newIndex) this.reconcile();
+        this.updateTabGroup(tabId, targetContainer, movedTab.groupId);
       })
       .catch((err: unknown) => {
         logError(E_TYPE, `Error moving tab ${tabId}:`, err);

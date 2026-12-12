@@ -286,3 +286,29 @@ describe('pin and mute buttons name the action they do now (finding 14)', () => 
     ]);
   });
 });
+
+/** The drag offers only the places on the dragged row's side of the pinned boundary, and reads that from the line. */
+describe('a line says whether its tab is pinned (data-pinned)', () => {
+  it.each([
+    [{}, 'false'],
+    [{ pinned: false }, 'false'],
+    [{ pinned: true }, 'true'],
+  ])('a new line for %j has data-pinned %s', async (tab, expected) => {
+    getManifest.mockReturnValue(manifestWithNewTab());
+    const page = buildPage({ tabs: [{ ...tab, id: 1 }] });
+    await renderList(page);
+    expect(page.container.querySelector<HTMLElement>('[data-tab-id="1"]')!.dataset['pinned']).toBe(expected);
+  });
+
+  it('follows a tab that is pinned and unpinned', async () => {
+    getManifest.mockReturnValue(manifestWithNewTab());
+    const page = buildPage({ tabs: [{ id: 1 }] });
+    await renderList(page);
+    const line = page.container.querySelector<HTMLElement>('[data-tab-id="1"]')!;
+    const tab = page.fake.state.tabs.get(1)!;
+    await page.tabManager.updateTabContent(line, { ...tab, pinned: true });
+    expect(line.dataset['pinned']).toBe('true');
+    await page.tabManager.updateTabContent(line, { ...tab, pinned: false });
+    expect(line.dataset['pinned']).toBe('false');
+  });
+});

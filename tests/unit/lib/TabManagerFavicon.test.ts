@@ -155,4 +155,21 @@ describe('invert_favicons analyses the icon that is shown', () => {
     await flushPromises();
     expect(img.style.filter).toBe('');
   });
+
+  it('does not keep the inversion of the previous icon when the analysis of the new one fails', async () => {
+    document.documentElement.setAttribute('color-mode', 'light');
+    const { manager, line, img } = await lineWithLog(makeTab(1, page, 'a1.png'), { invert_favicons: true });
+    mockAnalyze.mockResolvedValueOnce({ white: true, black: false });
+    await manager.updateTabContent(line, makeTab(1, page, 'a2.png'), { favIconUrl: 'a2.png' });
+    await flushPromises();
+    expect(img.style.filter).toBe('invert(1)');
+    const failure = deferred<{ white: boolean; black: boolean }>();
+    mockAnalyze.mockReturnValueOnce(failure.promise);
+    await manager.updateTabContent(line, makeTab(1, page, 'a3.png'), { favIconUrl: 'a3.png' });
+    expect(img.style.filter).toBe(''); // cleared at the assignment, before the analysis answers
+    failure.reject(new Error('cannot decode'));
+    await flushPromises();
+    expect(img.style.filter).toBe('');
+    expect(img.getAttribute('src')).toBe(`ext://f/?p=${page}&t=a3.png`);
+  });
 });

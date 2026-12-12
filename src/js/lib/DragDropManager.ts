@@ -165,8 +165,13 @@ export class DragDropManager {
   private initializeDrag(element: HTMLElement, isGroupDrag: boolean): void {
     this.dragState.isGroupDrag = isGroupDrag;
     this.dragState.draggedElement = element;
-    element.classList.add(isGroupDrag ? 'dragging-group' : 'dragging');
-    setTimeout(() => (element.style.opacity = '0.1'), 0);
+    const draggingClass = isGroupDrag ? 'dragging-group' : 'dragging';
+    element.classList.add(draggingClass);
+    // Dim the row after the browser has taken its drag image (dimming it at once would dim the image too). Every end of a
+    // drag (mouse, keyboard, drop) removes the class, so a timer that runs after the end finds it gone and leaves the row alone.
+    setTimeout(() => {
+      if (element.classList.contains(draggingClass)) element.style.opacity = '0.1';
+    }, 0);
     this.initializeDragState(element);
     this.dragPlaceholder.dragPositions = this.dragPlaceholder.buildDragPositions();
   }

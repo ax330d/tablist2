@@ -72,6 +72,14 @@ describe('an active drag is cancelled by Escape wherever the focus is', () => {
     expect(page.fake.tabs.move).not.toHaveBeenCalled();
   });
 
+  it('before the row was dimmed: it stays at full opacity', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    press(page.line(1), 'Escape');
+    await jest.advanceTimersByTimeAsync(1);
+    expect(page.line(1).style.opacity).toBe('1');
+  });
+
   it('with the focus on the page body', async () => {
     const page = await setup();
     press(page.line(1), 'd');

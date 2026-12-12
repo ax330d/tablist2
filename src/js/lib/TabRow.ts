@@ -4,9 +4,9 @@
  *
  * Invariant: while a row is in the document, its `id` is `tab-<id>` and its `data-tab-id` is `<id>`, the same tab, and
  * no other element has that id. Both are written together by `setRowTabId`, and only there. The `data-tab-id`
- * attribute stays for the drag code and for selectors over many rows; the `id` is what makes a lookup of one row
- * constant time: `[data-tab-id="…"]` is matched against every element of the list, rows and their children, on every
- * tab event (measured at 1,000 tabs: M5 step 3). The prefix keeps the id clear of the page's other ids (`menu-…`,
+ * attribute stays for the drag code and for selectors over many rows; the `id` is how one row is found: a
+ * `[data-tab-id="…"]` search matches against every element of the list, rows and their children, on every tab event,
+ * and the lookup by id was measured faster at 1,000 tabs (M5 step 3; no document promises its complexity). The prefix keeps the id clear of the page's other ids (`menu-…`,
  * `group-…`, `window-…`).
  * https://developer.mozilla.org/en-US/docs/Web/API/Document/getElementById
  */

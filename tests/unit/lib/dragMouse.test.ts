@@ -25,6 +25,8 @@ async function settle() {
   await flushPromises();
 }
 
+type Started = Awaited<ReturnType<typeof startDrag>>;
+
 /** Rows 1 to 4 of 80 px at 100, 195, 290 and 385 (15 px between them), a drag of row 1 started on its handle. */
 async function startDrag() {
   const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }] });
@@ -170,5 +172,44 @@ describe('a row that leaves the list during the drag', () => {
     expect(() => fire(page.container, 'drop')).not.toThrow();
     await settle();
     expect(page.fake.tabs.move).not.toHaveBeenCalled();
+  });
+
+  it('a placeholder that is in the page but outside the list is not dropped at', async () => {
+    const { page, drag, fire } = await startDrag();
+    drag(265);
+    const outside = document.createElement('div'); // in the document, not in the list
+    document.body.appendChild(outside);
+    outside.appendChild(page.container.querySelector('.drop-placeholder')!);
+    expect(() => fire(page.container, 'drop')).not.toThrow();
+    await settle();
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    outside.remove();
+  });
+});
+
+describe('the dimming of the dragged row', () => {
+  it('is applied after the drag started, once the browser has its drag image', async () => {
+    const { line, fire, handle } = await startDrag();
+    expect(line(1).style.opacity).toBe('');
+    await jest.advanceTimersByTimeAsync(1);
+    expect(line(1).style.opacity).toBe('0.1');
+    fire(handle, 'dragend');
+    expect(line(1).style.opacity).toBe('1');
+  });
+
+  it.each([
+    ['a drag that ends', (c: Started) => c.fire(c.handle, 'dragend')],
+    [
+      'a drop that is cancelled (no placeholder) and then ends',
+      (c: Started) => {
+        c.fire(c.page.container, 'drop');
+        c.fire(c.handle, 'dragend');
+      },
+    ],
+  ])('does not dim a row after %s before the timer ran', async (_what, end) => {
+    const c = await startDrag();
+    end(c);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(c.line(1).style.opacity).toBe('1');
   });
 });

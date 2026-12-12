@@ -98,6 +98,18 @@ test('a changed icon shows, stays after a title change, follows later changes, a
   // every write of `src`, also one of the same value, from before the titles change until the canary's title shows.
   const sources = () => page.$$eval('.favicon-container-image', (images) => images.map((i) => i.getAttribute('src')));
   const before = await sources();
+  // The same image elements must stay in their rows: a replacement with the same `src` is no attribute change on the
+  // observed element, so the observer cannot see it (the re-check of 2.0.4 replaced the image on a title update).
+  const imageOf = async (id: number) => {
+    const handle = await page.evaluateHandle(
+      (selector) => document.querySelector(selector)?.querySelector('.favicon-container-image') ?? null,
+      rowSelector(id),
+    );
+    const element = handle.asElement();
+    if (!element) throw new Error(`row ${id} has no icon image`);
+    return element;
+  };
+  const images = await Promise.all(ids.map(imageOf));
   await page.evaluate(() => {
     const writes: string[] = [];
     (window as unknown as { __srcWrites: string[] }).__srcWrites = writes;
@@ -131,6 +143,9 @@ test('a changed icon shows, stays after a title change, follows later changes, a
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expectIcons(page, ids, sites, [1, 1, 1]);
   expect(await sources()).toEqual(before);
+  for (const [n, image] of images.entries()) {
+    expect(await (await imageOf(ids[n] as number)).evaluate((now, original) => now === original, image)).toBe(true);
+  }
   expect(await page.evaluate(() => (window as unknown as { __srcWrites: string[] }).__srcWrites)).toEqual([]);
 
   for (const version of [2, 3]) {

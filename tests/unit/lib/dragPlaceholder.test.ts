@@ -126,7 +126,7 @@ describe('a move reads nothing from the layout', () => {
     expect(scroll).not.toHaveBeenCalled();
   });
 
-  it('measures the boxes, the scroll offset and the row height once, when the positions are built', () => {
+  it('reads the scroll offset and the row height once, and the boxes only when the positions are built', () => {
     const { container, placeholder } = setup();
     const scroll = jest.fn(() => 50);
     Object.defineProperty(window, 'scrollY', { get: scroll, configurable: true });

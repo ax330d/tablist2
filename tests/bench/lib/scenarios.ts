@@ -602,26 +602,62 @@ interface IconRequestCounts {
   cancelled: number;
 }
 
+/** A request for the extension's `_favicon` endpoint for a page of the local server: its page and whether it has no `t` parameter. */
+interface IconRequest {
+  page: string;
+  plain: boolean;
+}
+
+/**
+ * The one matcher for the extension's icon requests: the origin is this extension's, the path is `/_favicon/`, and the
+ * parameters are read by name, in any order. Returns null for any other request, and for a page that is not of the local server.
+ */
+function parseIconRequest(url: string, extensionId: string): IconRequest | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  // `URL.origin` is "null" for a `chrome-extension:` address, so the scheme and the host (the extension id) are compared.
+  if (parsed.protocol !== 'chrome-extension:' || parsed.host !== extensionId || parsed.pathname !== '/_favicon/')
+    return null;
+  const page = parsed.searchParams.get('pageUrl');
+  if (page === null || !page.startsWith('http://127.0.0.1')) return null;
+  return { page, plain: !parsed.searchParams.has('t') };
+}
+
 /**
  * Follows the page's own requests for the extension's `_favicon` endpoint, for the sites of the local server, from the
- * moment it is attached (before the page loads, so the opening is included). `counts()` covers only the time since
- * `startCounting()`, which the published numbers use; `cancelled()` lists every cancelled request since the start, so a
- * check made after any phase sees a cancellation of an earlier one.
+ * moment it is attached (before the page loads, so the opening is included) until `stop()`. `counts()` covers only the
+ * time since `startCounting()`, which the published numbers use. `cancelled()` lists every cancelled request since the
+ * start that nothing explains, so a check made after any phase sees a cancellation of an earlier one. While a
+ * navigation leg is open (`navigating(pages)`, `navigating(null)` closes it) a plain request (no `t`) for one of its
+ * destination `pages` that is cancelled is explained instead: `explained()` lists those, and nothing else is.
  */
 function trackIconRequests(
   page: Page,
   ctx: CaseContext,
-): { counts(): IconRequestCounts; startCounting(): void; cancelled(): string[]; stop(): void } {
-  const mine = (url: string): boolean =>
-    url.startsWith(`chrome-extension://${ctx.s.extensionId}/_favicon/?pageUrl=http%3A%2F%2F127.0.0.1`);
+): {
+  counts(): IconRequestCounts;
+  startCounting(): void;
+  cancelled(): string[];
+  explained(): string[];
+  navigating(pages: Set<string> | null): void;
+  stop(): void;
+} {
+  const parse = (url: string) => parseIconRequest(url, ctx.s.extensionId);
   const count: IconRequestCounts = { started: 0, finished: 0, cancelled: 0 };
   const cancelled: string[] = [];
-  const started = (r: { url(): string }) => mine(r.url()) && count.started++;
-  const finished = (r: { url(): string }) => mine(r.url()) && count.finished++;
+  const explained: string[] = [];
+  let leg: Set<string> | null = null;
+  const started = (r: { url(): string }) => parse(r.url()) && count.started++;
+  const finished = (r: { url(): string }) => parse(r.url()) && count.finished++;
   const failed = (r: { url(): string; failure(): { errorText: string } | null }) => {
-    if (!mine(r.url()) || r.failure()?.errorText !== 'net::ERR_ABORTED') return;
+    const request = parse(r.url());
+    if (!request || r.failure()?.errorText !== 'net::ERR_ABORTED') return;
     count.cancelled++;
-    cancelled.push(r.url());
+    (request.plain && leg?.has(request.page) ? explained : cancelled).push(r.url());
   };
   page.on('request', started);
   page.on('requestfinished', finished);
@@ -632,6 +668,10 @@ function trackIconRequests(
       count.started = count.finished = count.cancelled = 0;
     },
     cancelled: () => [...cancelled],
+    explained: () => [...explained],
+    navigating(pages) {
+      leg = pages;
+    },
     stop() {
       page.off('request', started);
       page.off('requestfinished', finished);
@@ -739,18 +779,20 @@ const favicon: BenchCase = {
     }
     const trip = navigationTrip(ctx, ids, urls);
     try {
-      await navigatedSites(ctx, page, trip);
-      const unexpected = requests.cancelled().filter((url) => !isNavigationIconRequest(url, trip.pages));
-      if (unexpected.length > 0)
-        throw new Error(
-          `favicon: ${unexpected.length} requests for the extension's icons were cancelled that no navigation explains, first: ${unexpected[0]}`,
-        );
+      await navigatedSites(ctx, page, trip, (pages) => requests.navigating(pages));
+      expectNoCancelledIconRequests(requests, 'that no navigation explains');
+      // The page's own log must agree. The session's log also holds the pages of the earlier runs, so the addresses the
+      // tracker explained in every run so far are kept in the session's memory.
+      const explained = (ctx.memory.get('explainedIconRequests') as Set<string> | undefined) ?? new Set<string>();
+      for (const url of requests.explained()) explained.add(url);
+      ctx.memory.set('explainedIconRequests', explained);
+      await finish(ctx, page, 'favicon', (url) => explained.has(url));
+      expectNoCancelledIconRequests(requests, 'during the final check');
     } finally {
       requests.stop();
     }
     const favicon = result.probe.favicon;
     const sum = (record: Record<string, number>) => ids.reduce((total, id) => total + (record[String(id)] ?? 0), 0);
-    await finish(ctx, page, 'favicon', (url) => isNavigationIconRequest(url, trip.pages));
     return {
       'favicon.srcChangesPerIcon': sum(favicon.srcChanges) / ids.length,
       'favicon.loadsPerIcon': sum(favicon.loads) / ids.length,
@@ -771,36 +813,28 @@ interface NavigationTrip {
   some: number[];
   home: string[];
   away: string[];
-  /** Every page of the trip, home and away: the pages whose plain icon request a navigation may replace. */
-  pages: Set<string>;
 }
 
 function navigationTrip(ctx: CaseContext, ids: number[], urls: string[]): NavigationTrip {
   const some = ids.slice(0, NAVIGATED);
   const home = urls.slice(0, NAVIGATED);
   const away = some.map((_, n) => ctx.server.pageUrl(n + WEB_TABS));
-  return { some, home, away, pages: new Set([...home, ...away]) };
-}
-
-/**
- * The one kind of request the favicon page may see cancelled, and only after the icon changes are over: the plain request
- * for the icon of a page a tab has just navigated to or back from (the tab reports no icon yet), replaced by the one with its
- * icon version (`&t=`). A request with `&t=` is never replaced since M5 step 3 (the old code's time-stamped request was, and
- * the old allowance hid that), and neither is a request for any other page. `pages` are the pages of the trip.
- */
-function isNavigationIconRequest(url: string, pages: Set<string>): boolean {
-  const query = new URL(url).searchParams;
-  const page = query.get('pageUrl');
-  return page !== null && pages.has(page) && !query.has('t');
+  return { some, home, away };
 }
 
 /**
  * A genuine navigation to another site must still change the icon: `NAVIGATED` tabs go to other pages of the server (each
  * with its own icon); their rows must show the colour of the page they are on. Then they go back, for the next run.
  */
-async function navigatedSites(ctx: CaseContext, page: Page, trip: NavigationTrip): Promise<void> {
+async function navigatedSites(
+  ctx: CaseContext,
+  page: Page,
+  trip: NavigationTrip,
+  leg: (pages: Set<string> | null) => void,
+): Promise<void> {
   const { some, home, away } = trip;
   const go = async (from: string[], to: string[], titles: number[]) => {
+    leg(new Set(to));
     const tabs = await ctx.drive.attach(from);
     try {
       await ctx.drive.evaluate(
@@ -820,6 +854,7 @@ async function navigatedSites(ctx: CaseContext, page: Page, trip: NavigationTrip
       some.map((id, i) => [id, `Web page ${titles[i]}`] as [number, string]),
     );
     await waitInPage(page, { kind: 'quiet', ms: 500 });
+    leg(null);
   };
   await go(
     home,

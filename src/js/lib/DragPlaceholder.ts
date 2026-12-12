@@ -87,8 +87,9 @@ export class DragPlaceholder {
   ) {}
 
   /**
-   * Builds the drop positions in one read phase at drag start: every box is read once, and so is the scroll offset
-   * and the height of a row for the placeholder. Nothing is read from the layout while the drag runs.
+   * Builds the drop positions in one read phase at drag start: the box of each place's row (twice for the first row and
+   * for the first tab of each open group: once per edge), the scroll offset once and the height of a row for the
+   * placeholder. Choosing a place during the drag reads no layout (the `dragleave` handler still reads the list's box).
    * `window.scrollY` is the document's scroll offset: https://developer.mozilla.org/en-US/docs/Web/API/Window/scrollY
    * @returns Array of pre-calculated drop positions.
    */
@@ -236,9 +237,9 @@ export class DragPlaceholder {
     if (DEBUG) logInfo(E_TYPE, 'Placeholder shown at:', dropZone.position);
   }
 
-  /** Whether the placeholder is in the page: it is not after `removePlaceholder`, nor when the group it was in is gone. */
+  /** Whether the placeholder is in the list: it is not after `removePlaceholder`, nor when the group it was in is gone, nor elsewhere in the page. */
   public isShown(): boolean {
-    return this.placeholder?.isConnected === true;
+    return this.placeholder !== null && this.container.contains(this.placeholder);
   }
 
   /**

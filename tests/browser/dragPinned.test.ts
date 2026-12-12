@@ -11,7 +11,7 @@ import type { KeyInput, Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedTabs } from './helpers/seed';
 import { rowIds, rowSelector } from './helpers/tabs';
-import { edge, startMouseDrag } from './helpers/drag';
+import { edge, moveUntil, startMouseDrag, watchDragEvents } from './helpers/drag';
 import { waitForValue, waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -75,19 +75,17 @@ beforeEach(async () => {
 
 /**
  * Presses on `source`, moves the pointer to the viewport height `y` and waits until a `drag` event at that height has been
- * handled; returns the place the page shows, with the button still down.
+ * handled; returns the place the page shows, with the button still down. With `until`, a pointer going down goes on in
+ * small steps until that is true (the marker moves on only a gap below the edge it is meant for: `moveUntil`).
  */
-async function dragTowards(source: number, y: number): Promise<{ prev: number; next: number } | null> {
-  await page.evaluate(() => {
-    const w = window as unknown as { __lastDragY: number };
-    w.__lastDragY = -1;
-    // On `document`: after the list's own listener of the same event.
-    document.addEventListener('drag', (e) => (w.__lastDragY = e.clientY));
-  });
-  const { x } = await startMouseDrag(page, source);
-  await page.mouse.move(x, y, { steps: 10 });
-  await page.mouse.move(x, y + 1); // Chrome sends each `drag` with the previous position
-  await waitUntil(page, (y) => Math.abs((window as unknown as { __lastDragY: number }).__lastDragY - y) <= 1, y);
+async function dragTowards(
+  source: number,
+  y: number,
+  until: (place: { prev: number; next: number } | null) => boolean = () => true,
+): Promise<{ prev: number; next: number } | null> {
+  await watchDragEvents(page);
+  const { x, y: from } = await startMouseDrag(page, source);
+  await moveUntil(page, x, from, y, async () => until(await placeholderPlace()));
   return placeholderPlace();
 }
 
@@ -128,7 +126,8 @@ describe('the mouse', () => {
     await expectOrder(start);
     const below = (await edge(page, rowSelector(ids[D]!))).bottom + 2; // below D
     await waitUntil(page, () => !document.querySelector('.dragging'));
-    expect(await dragTowards(ids[C]!, below)).toMatchObject({ prev: ids[D] });
+    // Coming down from C the marker is pushed along: the pointer goes on until the marker is after D.
+    expect(await dragTowards(ids[C]!, below, (place) => place?.prev === ids[D])).toMatchObject({ prev: ids[D] });
     await page.mouse.up();
     await expectOrder(moveAfter(start, ids[C]!, ids[D]!));
   });

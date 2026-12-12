@@ -1,11 +1,12 @@
 /**
- * Where the drop placeholder goes for a pointer position during a real mouse drag (docs/design.md §5): the same place
- * whether the pointer came from above or from below, and whether the page is scrolled. Only the placeholder is
+ * Where the drop placeholder goes for a pointer position during a real mouse drag (docs/design.md §5): the rows are
+ * taken as they are shown, so the placeholder, which pushes the rows below it down, makes the marker move on later
+ * going down than going up; going up it is where it always was. Also on a scrolled page. Only the placeholder is
  * looked at; the order of tabs after a drop is in dragDrop.test.ts.
  */
 import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
-import { edge, startMouseDrag, waitUntilGroupSettled } from './helpers/drag';
+import { edge, moveUntil, startMouseDrag, waitUntilGroupSettled, watchDragEvents } from './helpers/drag';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { rowSelector } from './helpers/tabs';
 import { waitUntil } from './helpers/wait';
@@ -94,6 +95,9 @@ beforeEach(async () => {
   await waitUntilGroupSettled(page, group, ids[5]!);
 });
 
+/** How far the placeholder pushes the rows after it down: its 44 px (half a row and its 2 px borders) and the 15 px spacing. */
+const GAP = 59;
+
 /** The list: this page's own tab, A, B, C, group (D, E, F), G, H. `t(i)` names ids[i], `g()` the group. */
 const t = (i: number): string => `t${ids[i]}`;
 const g = (): string => `g${group}`;
@@ -111,7 +115,9 @@ const top = (selector: () => string, dy: number) => async (p: Page) => (await ed
 const bottom = (selector: () => string, dy: number) => async (p: Page) => (await edge(p, selector())).bottom + dy;
 
 // The rows are 80 px high with 15 px between them. The nearest edge splits the gap at its middle, and the first tab of
-// a group drops before it only in its top 20 % (16 px); every point is at least 6 px from such a boundary.
+// a group drops before it only in its top 20 % (16 px); every point is at least 6 px from such a boundary. The heights
+// are those of the rows at drag start and are the answer going up; going down the marker pushes the rows below it down
+// by GAP, so the pointer must be GAP lower for the same place (the first test of the file shows that GAP is true).
 const cases: Case[] = [
   { name: 'B top+10', y: top(() => row(1), 10), expect: () => ({ prev: t(0), next: t(1) }) },
   { name: 'B top+60', y: top(() => row(1), 60), expect: () => ({ prev: t(1), next: t(2) }) },
@@ -140,13 +146,14 @@ const cases: Case[] = [
 ];
 
 describe.each([
-  ['from above', 0],
-  ['from below', 7],
-])('a drag %s', (_direction, sourceIndex) => {
+  // The dragged row's 1 px border makes it 2 px taller at drag start, so the rows below it are 2 px lower than measured.
+  ['from above', 0, GAP + 2],
+  ['from below', 7, 0],
+])('a drag %s', (_direction, sourceIndex, push) => {
   beforeEach(() => page.setViewport({ width: 1200, height: 1400 })); // the whole list fits: no scrolling
 
   test.each(cases.map((c) => [c.name, c] as const))('%s', async (_name, c) => {
-    const y = Math.round(await c.y(page));
+    const y = Math.round(await c.y(page)) + push;
     const seen = await dragToY(ids[sourceIndex]!, y);
     expect({ prev: seen.prev, next: seen.next }).toEqual(c.expect());
   });
@@ -155,7 +162,7 @@ describe.each([
 describe('a page that is scrolled', () => {
   // 500 px of viewport and 300 px scrolled: C, the group and D to F are visible; the source is C or F.
   test.each([
-    ['from above', 2, 4, 10, [3, 4]],
+    ['from above', 2, 4, 10 + GAP + 2, [3, 4]],
     ['from below', 5, 4, 60, [4, 5]],
   ] as const)('E %s gives the same place as on a page that is not scrolled', async (_d, source, target, dy, place) => {
     await page.setViewport({ width: 1200, height: 500 });
@@ -196,6 +203,160 @@ describe('a pointer at the very top of the viewport of a scrolled page', () => {
       (window as unknown as { __seen: Seen[] }).__seen.find((s) => s.clientY === 0)!,
     );
     expect(top).toMatchObject({ prev: t(1) });
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+  });
+});
+
+/** Where the placeholder is now: the names of the rows around it, and where it is (the list or a group). */
+function placeNow(): Promise<{ prev: string; next: string; in: string }> {
+  return page.evaluate(() => {
+    const name = (e: Element | null): string => {
+      const d = (e as HTMLElement | null)?.dataset;
+      return !d ? '-' : d['tabId'] ? `t${d['tabId']}` : d['groupId'] ? `g${d['groupId']}` : '?';
+    };
+    const p = document.querySelector('.drop-placeholder');
+    return {
+      prev: p ? name(p.previousElementSibling) : 'none',
+      next: p ? name(p.nextElementSibling) : 'none',
+      in: p?.parentElement?.classList.contains('tab-group-content') ? 'group' : 'list',
+    };
+  });
+}
+
+/** What the placeholder is and what it does to the rows after it, read in the page with it in and out of the list. */
+function pushNow(): Promise<{ height: number; shifts: number[] }> {
+  return page.evaluate(() => {
+    const top = (e: HTMLElement): number => {
+      let y = 0;
+      for (let n: HTMLElement | null = e; n; n = n.offsetParent as HTMLElement | null) y += n.offsetTop;
+      return y;
+    };
+    const p = document.querySelector<HTMLElement>('.drop-placeholder')!;
+    const rows = [...document.querySelectorAll<HTMLElement>('#tabs-container .data-container')].filter(
+      (r) => !!(p.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING) && !r.classList.contains('dragging'),
+    );
+    const parent = p.parentElement!;
+    const next = p.nextSibling;
+    const height = p.offsetHeight;
+    const withP = rows.map(top);
+    p.remove();
+    const without = rows.map(top);
+    parent.insertBefore(p, next); // the page's own state is as it was
+    return { height, shifts: withP.map((t, i) => t - without[i]!) };
+  });
+}
+
+/** Moves the pointer through `heights` in turn, each seen by a `drag` event, and returns the place after each. */
+async function walk(x: number, from: number, heights: number[]): Promise<Array<{ prev: string; next: string }>> {
+  const out: Array<{ prev: string; next: string }> = [];
+  let at = from;
+  for (const y of heights) {
+    await moveUntil(page, x, at, y, async () => true);
+    at = Math.round(y);
+    const { prev, next } = await placeNow();
+    out.push({ prev, next });
+  }
+  return out;
+}
+
+describe('what the placeholder takes (the GAP of this file)', () => {
+  test('it is 44 px high and pushes every row after it down by 59 px, in the list and in a group', async () => {
+    await page.setViewport({ width: 1200, height: 1400 });
+    await watchDragEvents(page);
+    const start = await startMouseDrag(page, ids[0]!);
+    await waitUntil(page, () => !!document.querySelector('.drop-placeholder'));
+    const inList = await pushNow(); // after A, the source
+    expect(inList.height).toBe(44);
+    expect(inList.shifts.length).toBeGreaterThan(5);
+    expect(new Set(inList.shifts)).toEqual(new Set([GAP]));
+    // into the group: before D, the first tab of the group (the pointer goes on until the marker is there)
+    const d = (await edge(page, row(3))).top;
+    await moveUntil(page, start.x, start.y + 20, d + 10, async () => (await placeNow()).in === 'group');
+    expect((await placeNow()).next).toBe(t(3));
+    const inGroup = await pushNow();
+    expect(inGroup.height).toBe(44);
+    expect(new Set(inGroup.shifts)).toEqual(new Set([GAP]));
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+  });
+
+  test('at the very first place of the list, with the mouse, it pushes by 46 px: its 2 px margin replaces the row margin', async () => {
+    await page.setViewport({ width: 1200, height: 1400 });
+    await watchDragEvents(page);
+    const start = await startMouseDrag(page, ids[1]!);
+    const first = (await edge(page, `#tabs-container > :first-child`)).top; // the page's own tab
+    await moveUntil(page, start.x, start.y + 20, first + 2, async () => (await placeNow()).prev === '-');
+    expect(await placeNow()).toMatchObject({ prev: '-', in: 'list' });
+    const push = await pushNow();
+    expect(push.height).toBe(44);
+    expect(new Set(push.shifts)).toEqual(new Set([46]));
+    // The marker is measured to push by 46 here, so going down it leaves this place when the pointer is 46 px lower than
+    // the top of the first row plus its top fifth (16 px): 62 px. With 59 px, as in the rest of the list, it would
+    // stay up to 75 px. 68 px is 6 and 7 px from the two.
+    await walk(start.x, Math.round(first + 2), [Math.round(first + 68)]);
+    expect((await placeNow()).prev).not.toBe('-');
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+  });
+});
+
+describe('dragging down, the marker moves on when the pointer passes the middle of the row as it is shown', () => {
+  // Rows are 80 px high with 15 px between them; B is the row after the source A. At drag start B's top is `b` (A's
+  // 1 px border makes it 2 px lower); with the marker after A, B is shown at b + 2 + 59. The marker moves from after A
+  // to after B at the middle between A's bottom and B's bottom plus GAP: about b + 93. Coming back it moves at b + 34.
+  test('after A until about b + 93, after B from there; back up it stays after B down to about b + 34', async () => {
+    await page.setViewport({ width: 1200, height: 1400 });
+    await watchDragEvents(page);
+    const b = Math.round((await edge(page, row(1))).top);
+    const start = await startMouseDrag(page, ids[0]!);
+    const afterA = { prev: t(0), next: t(1) };
+    const afterB = { prev: t(1), next: t(2) };
+    const places = await walk(start.x, start.y + 20, [
+      b + 40, // above B as it is shown (b + 61): after A (the dragged row)
+      b + 71, // 10 px into B as it is shown: still after A (d03e2b6 and 2.0.4 are after B from b + 35)
+      b + 85, // a good way into B, short of its shown middle
+      b + 101, // past the middle: after B
+      b + 60, // coming back: B is above the marker again, its boundary is its own middle (b + 34)
+      b + 40,
+      b + 20, // past it
+    ]);
+    expect(places).toEqual([afterA, afterA, afterA, afterB, afterB, afterB, afterA]);
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+  });
+
+  test('the same height gives the place the pointer came from, and holding it there changes nothing', async () => {
+    await page.setViewport({ width: 1200, height: 1400 });
+    await watchDragEvents(page);
+    const b = Math.round((await edge(page, row(1))).top);
+    const start = await startMouseDrag(page, ids[0]!);
+    const afterA = { prev: t(0), next: t(1) };
+    const afterB = { prev: t(1), next: t(2) };
+    const y = b + 70; // between the two boundaries (b + 34 and b + 93)
+    expect(await walk(start.x, start.y + 20, [y])).toEqual([afterA]); // from above
+    await walk(start.x, y, [b + 110]);
+    // from below, and jiggling by a pixel at the same height: no flicker
+    expect(await walk(start.x, b + 110, [y, y + 1, y, y + 1, y])).toEqual([afterB, afterB, afterB, afterB, afterB]);
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+  });
+
+  test('into a group the marker enters at the shifted boundary, and the top fifth of the first tab is the one as shown', async () => {
+    await page.setViewport({ width: 1200, height: 1400 });
+    await watchDragEvents(page);
+    const d = Math.round((await edge(page, row(3))).top); // D, the first tab of the group
+    const start = await startMouseDrag(page, ids[0]!);
+    const afterC = { prev: t(2), next: g() };
+    const beforeD = { prev: '-', next: t(3) };
+    const afterD = { prev: t(3), next: t(4) };
+    // Marker after C: the group is shown 59 lower. It is entered about d + 30 (the middle of the gap between C and D,
+    // plus GAP); D, shown at d + 61, keeps the marker before it up to its top fifth (d + 61 + 16).
+    const places = await walk(start.x, start.y + 20, [d + 10, d + 20, d + 45, d + 70, d + 95]);
+    expect(places).toEqual([afterC, afterC, beforeD, beforeD, afterD]);
+    // back up: the pointer 15 px into D (inside D as it is when the marker is after it) is in the top fifth: before D
+    const back = await walk(start.x, d + 95, [d + 40, d + 10]);
+    expect(back[1]).toEqual(beforeD);
     await page.mouse.up();
     await waitUntil(page, () => !document.querySelector('.dragging'));
   });

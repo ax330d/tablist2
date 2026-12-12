@@ -50,6 +50,54 @@ export async function waitUntilGroupSettled(page: Page, group: number, lastTab: 
   );
 }
 
+/**
+ * Starts recording the viewport height of every `drag` event in `window.__lastDragY` (on `document`, after the list's
+ * own listener of the same event). Chrome sends the `drag` event of a move with the pointer's previous position and
+ * none while the pointer rests (observed in Chrome for Testing 158 on macOS), which `moveTo` accounts for.
+ */
+export async function watchDragEvents(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __lastDragY: number };
+    w.__lastDragY = -1;
+    document.addEventListener('drag', (e) => (w.__lastDragY = e.clientY));
+  });
+}
+
+/** Moves the pointer to `y` and waits until the page has seen a `drag` event at that height (see `watchDragEvents`). */
+async function moveTo(page: Page, x: number, y: number, dir: number): Promise<void> {
+  await page.mouse.move(x, y);
+  await page.mouse.move(x, y + dir); // the event of this move carries `y`
+  await waitUntil(page, (y) => Math.abs((window as unknown as { __lastDragY: number }).__lastDragY - y) <= 1, y);
+}
+
+/**
+ * Moves the pointer on from `from` to `to` and, when `arrived` is still false there, on in the same direction in 4 px
+ * steps, at most `maxPx` more, each step seen by a `drag` event before `arrived` is asked. The marker lags the pointer
+ * on the way down: it pushes the rows below it down, so it moves on only when the pointer is a gap further (docs/design.md
+ * §5, decision 20 of M5), and a test that wants "the marker is there" moves until it is, as a person does, instead of
+ * aiming at a height. Never overshoots by more than one step: the answer is asked after every step.
+ * @returns Whether `arrived` became true.
+ */
+export async function moveUntil(
+  page: Page,
+  x: number,
+  from: number,
+  to: number,
+  arrived: () => Promise<boolean>,
+  maxPx = 150,
+): Promise<boolean> {
+  to = Math.round(to); // `clientY` of the events is a whole number
+  const dir = Math.sign(to - from) || 1;
+  await page.mouse.move(x, to, { steps: 10 });
+  await page.mouse.move(x, to + dir);
+  await waitUntil(page, (y) => Math.abs((window as unknown as { __lastDragY: number }).__lastDragY - y) <= 1, to);
+  for (let moved = 0; !(await arrived()); moved += 4) {
+    if (moved >= maxPx) return false;
+    await moveTo(page, x, to + dir * (moved + 4), dir);
+  }
+  return true;
+}
+
 /** Where a drag ends: right below the element `after`, or right above the element `before` (a CSS selector). */
 export type DropAt = { after: string } | { before: string };
 
@@ -64,17 +112,18 @@ export async function dragTo(page: Page, tabId: number, at: DropAt): Promise<voi
     'after' in at
       ? ([at.after, 'previousElementSibling', (await edge(page, at.after)).bottom] as const)
       : ([at.before, 'nextElementSibling', (await edge(page, at.before)).top + 2] as const);
-  const { x } = await startMouseDrag(page, tabId);
-  await page.mouse.move(x, y, { steps: 10 });
-  // Chrome sends the `drag` event of a move with the pointer's previous position and none while the pointer rests
-  // (observed in Chrome for Testing 158 on macOS), so one more 1 px move makes the page see `y` itself. Without it the
-  // last event can be one step short of `y`, and which one depends on where the placeholder, which takes space, is.
-  await page.mouse.move(x, y + 1);
-  await waitUntil(
-    page,
-    (side, selector) => document.querySelector('.drop-placeholder')?.[side]?.matches(selector) === true,
-    side,
-    selector,
-  );
+  await watchDragEvents(page);
+  const { x, y: from } = await startMouseDrag(page, tabId);
+  const placeholderIsThere = () =>
+    page.evaluate(
+      (side, selector) => document.querySelector('.drop-placeholder')?.[side]?.matches(selector) === true,
+      side,
+      selector,
+    );
+  // Dragging down the marker moves on only when the pointer is a gap lower than the edge it is meant for, so the move
+  // goes on, a few pixels at a time, until the marker is there. Dragging up the first height is enough.
+  if (!(await moveUntil(page, x, from, y, placeholderIsThere))) {
+    throw new Error(`the drop placeholder did not come ${'after' in at ? 'after' : 'before'} ${selector}`);
+  }
   await page.mouse.up();
 }

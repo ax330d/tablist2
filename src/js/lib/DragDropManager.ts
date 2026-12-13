@@ -233,6 +233,11 @@ export class DragDropManager {
     this.dragEnd = end;
     this.follower.start(end.signal);
     const options = { signal: end.signal };
+    // On the document, not the list: the end-of-list band is outside the list's box, and a pointer there is over the page
+    // (observed: the footer). The events of the list bubble here too.
+    document.addEventListener('dragover', (e) => this.overPage(e), options);
+    document.addEventListener('dragenter', (e) => this.overPage(e), options);
+    document.addEventListener('drop', (e) => this.dropOutsideList(e), options);
     document.addEventListener('keydown', (e) => e.key === 'Escape' && this.endMouseDrag(), options);
     document.addEventListener(
       'visibilitychange',
@@ -257,15 +262,25 @@ export class DragDropManager {
   }
 
   /**
-   * Records the pointer of a drag over the list; the place is chosen at the next frame. `dragover` and `dragenter` carry
-   * the pointer's current position; the `drag` event carries the previous one (observed in Chrome for Testing 158 and
-   * 159, M6 analysis; MDN says nothing about the coordinates of either).
+   * A `dragover` or `dragenter` of this page's own drag, anywhere on the page. Records the pointer: the place is chosen at
+   * the next frame. `dragover` and `dragenter` carry the pointer's current position; the `drag` event carries the previous
+   * one (observed in Chrome for Testing 158 and 159, M6 analysis; MDN says nothing about the coordinates of either).
+   * Over the list and its end band the event is cancelled, which is what allows a drop there: the band is outside the
+   * list's box, so without it the browser would refuse a release over the footer. The drop is decided by the placeholder
+   * (shown or not), not by where the cancelled event was.
    * https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/dragover_event
    * @param e - The dragover or dragenter event.
    */
-  private pointerMoved(e: DragEvent): void {
-    if (!this.isOwnDrag(e) || hasNoPosition(e)) return;
-    this.follower.point(e.clientY);
+  private overPage(e: DragEvent): void {
+    if (!this.isOwnDrag(e)) return;
+    if (!this.dragPlaceholder.isOutside(e.clientY)) e.preventDefault();
+    if (!hasNoPosition(e)) this.follower.point(e.clientY);
+  }
+
+  /** A drop of this page's own drag on the page but not in the list (the band under it): handled like one in the list. */
+  private dropOutsideList(e: DragEvent): void {
+    if (e.target instanceof Node && this.container.contains(e.target)) return; // the list's own listener has it
+    if (this.isOwnDrag(e)) this.handleDrop(e);
   }
 
   /**
@@ -275,7 +290,6 @@ export class DragDropManager {
    */
   private handleDragOver(e: DragEvent): void {
     e.preventDefault();
-    this.pointerMoved(e);
   }
 
   /**
@@ -284,7 +298,6 @@ export class DragDropManager {
    */
   private handleDragEnter(e: DragEvent): void {
     e.preventDefault();
-    this.pointerMoved(e);
   }
 
   /**
@@ -295,9 +308,8 @@ export class DragDropManager {
     // A `dragleave` of a drag that is not this page's mouse drag (a favicon image dragged out of the list during a
     // keyboard drag, selected text) must not take the placeholder of another operation away.
     if (!this.isOwnDrag(e)) return;
-    const rect = this.container.getBoundingClientRect();
     const mouseY = e.clientY;
-    if (mouseY < rect.top || mouseY > rect.bottom) {
+    if (this.dragPlaceholder.isOutside(mouseY)) {
       this.follower.forget();
       this.dragPlaceholder.removePlaceholder();
       this.dragPlaceholder.currentDropZone = null;

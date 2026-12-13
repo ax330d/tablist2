@@ -378,6 +378,74 @@ describe('the pointer outside the list', () => {
   });
 });
 
+describe('the end-of-list band (decision 9)', () => {
+  // The list spans 0 to 120 and a row is 30 px: the band is 120 to 150. Past it, and above the list, nothing is placed.
+  it.each([
+    ['at the list bottom', 120, '4'],
+    ['just inside the band', 121, '4'],
+    ['half a row below the list', 135, '4'],
+    ['at the band bottom', 150, '4'],
+    ['just below the band', 151, undefined],
+    ['far below', 400, undefined],
+    ['above the list', -1, undefined],
+  ])('%s (y=%d): place after the last row, or none', async (_where, y, expected) => {
+    const { over, after } = await startDrag();
+    over(y);
+    await frame();
+    expect(after()).toBe(expected);
+  });
+
+  it('a dragover that comes from outside the list (an element under the pointer that is not in it) is followed', async () => {
+    const { fire, page, after } = await startDrag();
+    fire(document.body, 'dragover', { clientX: 200, clientY: 135, screenX: 300, screenY: 175 });
+    await frame();
+    expect(after()).toBe('4');
+    expect(page.container.querySelector('.drop-placeholder')).not.toBeNull();
+  });
+
+  it.each([
+    [119, '4'],
+    [121, undefined],
+  ])('a hidden row does not make the band zero: list 0-90, a 30 px band, y=%d', async (y, expected) => {
+    const { over, line, after } = await startDrag();
+    line(2).classList.add('hidden');
+    over(y);
+    await frame();
+    expect(after()).toBe(expected);
+  });
+
+  it.each([
+    [240, '4'],
+    [260, undefined],
+  ])('the band is as tall as a row as drawn now: rows of 50 px, list 0-200, y=%d', async (y, expected) => {
+    const { over, page, after } = await startDrag();
+    page.container.querySelectorAll<HTMLElement>('.data-container').forEach((r) => (r.dataset['h'] = '50'));
+    over(y);
+    await frame();
+    expect(after()).toBe(expected);
+  });
+
+  it('dragleave into the band keeps the placeholder; further out takes it away', async () => {
+    const { over, page, fire, marker } = await startDrag();
+    over(135);
+    await frame();
+    expect(marker()).not.toBeNull();
+    fire(page.container, 'dragleave', { clientY: 135 });
+    expect(marker()).not.toBeNull();
+    fire(page.container, 'dragleave', { clientY: 400 });
+    expect(marker()).toBeNull();
+  });
+
+  it('a drop with the pointer in the band moves the tab to the end', async () => {
+    const c = await startDrag();
+    c.over(135);
+    await frame();
+    c.fire(c.page.container, 'drop', { clientX: 200, clientY: 135, screenX: 300, screenY: 175 });
+    await settle();
+    expect([...c.page.container.children].map((e) => e.getAttribute('data-tab-id'))).toEqual(['2', '3', '4', '1']);
+  });
+});
+
 describe('the drop lands where the placeholder is shown', () => {
   const order = (c: Started) => [...c.page.container.children].map((e) => e.getAttribute('data-tab-id'));
 

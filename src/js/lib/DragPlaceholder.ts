@@ -113,14 +113,42 @@ export class DragPlaceholder {
   }
 
   /**
+   * Whether a pointer at viewport height `clientY` is outside the list for a drop (decision 3, M6): above the list's box,
+   * or below the end-of-list band. The band is one row tall and right under the box (decision 9): it is the end of the
+   * list, so the drop after a final open group, whose own margin is 15 px, is not a matter of aim. The height is that of
+   * a row as drawn now: the first tab row that has a box (a hidden row has none) and is not the dragged one (that one is
+   * dimmed and has a border while it drags). No row with a box: no band.
+   * @param clientY - The pointer's height in the viewport.
+   */
+  public isOutside(clientY: number): boolean {
+    const rect = this.container.getBoundingClientRect();
+    if (clientY < rect.top) return true;
+    // The row is looked for only when the pointer is below the box: most frames are not.
+    return clientY > rect.bottom && clientY > rect.bottom + this.bandHeight();
+  }
+
+  /** The height of one row as it is drawn now, see `isOutside`; 0 when there is none. */
+  private bandHeight(): number {
+    const dragged = this.dragState.draggedElement;
+    let fallback = 0;
+    for (const row of this.container.querySelectorAll<HTMLElement>('.data-container')) {
+      const height = row.getBoundingClientRect().height;
+      if (height === 0) continue;
+      if (row !== dragged) return height;
+      fallback = height;
+    }
+    return fallback;
+  }
+
+  /**
    * Puts the placeholder at the place for a pointer at viewport height `clientY`, on the list as it is now (DropPlaces).
-   * The pointer outside the list's box, above or below it, takes the placeholder out: a drop there does nothing. When
-   * the place is the one shown, or the pointer is over the placeholder, nothing is written to the page.
+   * A pointer outside the list (see `isOutside`) takes the placeholder out: a drop there does nothing. In the band under
+   * the list the place is the end of the list. When the place is the one shown, or the pointer is over the placeholder,
+   * nothing is written to the page.
    * @param clientY - The pointer's height in the viewport.
    */
   public showAtPointer(clientY: number): void {
-    const rect = this.container.getBoundingClientRect();
-    if (clientY < rect.top || clientY > rect.bottom) {
+    if (this.isOutside(clientY)) {
       this.removePlaceholder();
       return;
     }

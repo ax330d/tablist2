@@ -29,6 +29,12 @@ const ready = async (last: number, height = 1400): Promise<void> => {
   await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), last);
   await watchLiveDrag(page);
 };
+// The real footer is about one row tall, so the band under the list covers all of it and there is no page below the
+// band to point at. A taller footer gives the room to test "below the band".
+const makeRoomBelow = async (): Promise<void> => {
+  await page.addStyleTag({ content: '#footer { height: 400px; }' });
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); // the band and the room under it on screen
+};
 const moveAfter = (order: number[], moved: number, after: number): number[] => {
   const rest = order.filter((id) => id !== moved);
   return [...rest.slice(0, rest.indexOf(after) + 1), moved, ...rest.slice(rest.indexOf(after) + 1)];
@@ -306,15 +312,17 @@ test('fractional row heights (79.37 px rows): the middle of a row is the middle 
 // Red on 8d7c864: `drag` events keep placing the marker while the pointer is outside the list (the drop does nothing either way). Green since M6 step 3.
 test.each([
   ['above', -30],
-  ['below', 30],
+  ['below the end-of-list band', 30], // decision 9: the band is one row tall; this is 30 px under it
 ] as const)('the pointer %s the list: no place is shown and the drop moves nothing', async (side, dy) => {
   const ids = await seedTabs(s, ['A', 'B', 'C']);
-  await ready(ids[2]!, 1000);
+  await ready(ids[2]!);
+  await makeRoomBelow();
   const { x } = await startMouseDrag(page, ids[0]!);
   const list = await edge(page, '#tabs-container');
   await pointAt(page, x, Math.round(list.top + 120)); // inside: a place is shown
   expect(await placeNow(page)).not.toBeNull();
-  await pointAt(page, x, Math.round((side === 'above' ? list.top : list.bottom) + dy));
+  const band = (await edge(page, rowSelector(ids[1]!))).height;
+  await pointAt(page, x, Math.round(side === 'above' ? list.top + dy : list.bottom + band + dy));
   expect(await placeNow(page)).toBeNull();
   const before = await chromeOrder();
   await page.mouse.up();
@@ -420,4 +428,97 @@ test('the dragged tab closes during the drag: the drag ends, no placeholder is l
   await page.mouse.up();
   const after = (await chromeOrder()).filter((id) => ids.includes(id));
   expect(after).toEqual([ids[1], ids[2], ids[3]]);
+});
+
+// Decision 9 (M6): a band one row tall right below the list is the end of the list. Without it only the 15 px bottom margin
+// of a final open group gave "after the group" at the top level (above it is the end of the group, below it the drop
+// was cancelled). The band is outside the list's box, so the page watches `dragover` on the document for it.
+/** 20 tabs, the last two in an open group at the end of the list, the page scrolled to the bottom. */
+async function longListEndingInGroup(): Promise<{ ids: number[]; group: number; x: number }> {
+  const ids = await seedTabs(
+    s,
+    Array.from({ length: 20 }, (_, i) => `T${i}`),
+  );
+  ({ page } = await s.openPage());
+  await page.setViewport({ width: 1200, height: 1000 });
+  const group = await seedGroup(s, [ids[18]!, ids[19]!], 'Last');
+  await s.run(async (g: number) => void (await chrome.tabGroups.move(g, { index: -1 })), group);
+  const gsel = `[data-group-id="${group}"]`;
+  await waitUntil(
+    page,
+    (sel) => {
+      const e = document.querySelector(sel);
+      return !!e && !e.nextElementSibling;
+    },
+    gsel,
+  );
+  await waitUntilGroupSettled(page, group, ids[19]!);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await waitUntil(page, () => scrollY + innerHeight >= document.documentElement.scrollHeight - 1);
+  await watchLiveDrag(page);
+  const { x } = await startMouseDrag(page, ids[15]!);
+  return { ids, group, x };
+}
+
+test('a long list ending in an open group: half a row below the list is the end of the list, and a drop there lands there', async () => {
+  const { ids, group, x } = await longListEndingInGroup();
+  await makeRoomBelow(); // slow mode grows the page after the scroll: the band must stay on screen
+  const list = await edge(page, '#tabs-container');
+  const row = (await edge(page, rowSelector(ids[15]!))).height;
+  await pointAt(page, x, Math.round(list.bottom + row / 2));
+  expect(await placeNow(page)).toEqual({ prev: `g${group}`, next: '-', in: 'list' });
+  const before = await chromeOrder();
+  await page.mouse.up();
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  await waitForValue(chromeOrder, moveAfter(before, ids[15]!, ids[19]!));
+  expect(await s.run(async (id) => (await chrome.tabs.get(id)).groupId, ids[15]!)).toBe(-1);
+});
+
+test('the band edges: its top is the list bottom, one row below it the placeholder is gone', async () => {
+  const { ids, group, x } = await longListEndingInGroup();
+  await makeRoomBelow();
+  const list = await edge(page, '#tabs-container');
+  const row = (await edge(page, rowSelector(ids[15]!))).height;
+  await pointAt(page, x, Math.round(list.bottom + 3));
+  expect(await placeNow(page)).toEqual({ prev: `g${group}`, next: '-', in: 'list' });
+  await pointAt(page, x, Math.round(list.bottom - 40)); // inside the group's end
+  const settled = await edge(page, '#tabs-container');
+  await pointAt(page, x, Math.round(settled.bottom + row + 25)); // below the band
+  expect(await placeNow(page)).toBeNull();
+  const before = await chromeOrder();
+  await page.mouse.up();
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  expect(await chromeOrder()).toEqual(before);
+});
+
+test('a long list ending in an open group: a release right after the pointer enters the band still drops at the end', async () => {
+  const { ids, x } = await longListEndingInGroup();
+  await makeRoomBelow(); // slow mode grows the page after the scroll: the band must stay on screen
+  const list = await edge(page, '#tabs-container');
+  const row = (await edge(page, rowSelector(ids[15]!))).height;
+  const before = await chromeOrder();
+  await pointAt(page, x, Math.round(list.bottom + row / 2)); // the `dragover`, then two frames
+  await page.mouse.up(); // at once: the `drop` goes to whatever is under the pointer
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  await waitForValue(chromeOrder, moveAfter(before, ids[15]!, ids[19]!));
+});
+
+test('a short list: half a row below it is the end of the list; a row and a bit below it is outside', async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C']);
+  await ready(ids[2]!);
+  await makeRoomBelow();
+  const { x } = await startMouseDrag(page, ids[0]!);
+  const list = await edge(page, '#tabs-container');
+  const last = await edge(page, rowSelector(ids[2]!));
+  const row = last.height;
+  // The list's box is taller than its rows here (it fills the window); `slack` shows it in a failure message.
+  const slack = Math.round(list.bottom - last.bottom);
+  await pointAt(page, x, Math.round(list.bottom + row / 2));
+  // The last row is the tab of this TabList page itself (opened after the seeded ones).
+  const lastTab = (await chromeOrder()).at(-1)!;
+  expect({ slack, place: await placeNow(page) }).toMatchObject({ place: { prev: t(lastTab), next: '-', in: 'list' } });
+  await pointAt(page, x, Math.round((await edge(page, '#tabs-container')).bottom + row + 25));
+  expect(await placeNow(page)).toBeNull();
+  await page.mouse.up();
+  await waitUntil(page, () => !document.querySelector('.dragging'));
 });

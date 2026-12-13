@@ -52,22 +52,38 @@ export async function waitUntilGroupSettled(page: Page, group: number, lastTab: 
 
 /**
  * Starts recording the viewport height of every `drag` event in `window.__lastDragY` (on `document`, after the list's
- * own listener of the same event). Chrome sends the `drag` event of a move with the pointer's previous position and
- * none while the pointer rests (observed in Chrome for Testing 158 on macOS), which `moveTo` accounts for.
+ * own listener of the same event) and counting animation frames in `window.__frames`. Chrome sends the `drag` event of
+ * a move with the pointer's previous position and none while the pointer rests (observed in Chrome for Testing 158 on
+ * macOS), which `moveTo` accounts for. The page chooses the drop place once per animation frame, so `moveTo` also
+ * waits for two frames after the event; a page that is not in front gets no frames, so it is brought to the front.
  */
 export async function watchDragEvents(page: Page): Promise<void> {
+  await page.bringToFront();
   await page.evaluate(() => {
-    const w = window as unknown as { __lastDragY: number };
+    const w = window as unknown as { __lastDragY: number; __frames: number };
     w.__lastDragY = -1;
+    w.__frames = 0;
     document.addEventListener('drag', (e) => (w.__lastDragY = e.clientY));
+    const count = (): void => {
+      w.__frames++;
+      requestAnimationFrame(count);
+    };
+    requestAnimationFrame(count);
   });
 }
 
-/** Moves the pointer to `y` and waits until the page has seen a `drag` event at that height (see `watchDragEvents`). */
+/** Waits until two animation frames have run since now (see `watchDragEvents`). */
+async function twoFrames(page: Page): Promise<void> {
+  const seen = await page.evaluate(() => (window as unknown as { __frames: number }).__frames);
+  await waitUntil(page, (seen) => (window as unknown as { __frames: number }).__frames >= seen + 2, seen);
+}
+
+/** Moves the pointer to `y` and waits until the page has seen a `drag` event at that height and had its frames after it. */
 async function moveTo(page: Page, x: number, y: number, dir: number): Promise<void> {
   await page.mouse.move(x, y);
   await page.mouse.move(x, y + dir); // the event of this move carries `y`
   await waitUntil(page, (y) => Math.abs((window as unknown as { __lastDragY: number }).__lastDragY - y) <= 1, y);
+  await twoFrames(page);
 }
 
 /**
@@ -91,6 +107,7 @@ export async function moveUntil(
   await page.mouse.move(x, to, { steps: 10 });
   await page.mouse.move(x, to + dir);
   await waitUntil(page, (y) => Math.abs((window as unknown as { __lastDragY: number }).__lastDragY - y) <= 1, to);
+  await twoFrames(page);
   for (let moved = 0; !(await arrived()); moved += 4) {
     if (moved >= maxPx) return false;
     await moveTo(page, x, to + dir * (moved + 4), dir);

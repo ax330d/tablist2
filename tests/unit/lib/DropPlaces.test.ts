@@ -177,6 +177,20 @@ describe('the placeholder in the list', () => {
     expect(name(placeAt(ctx(), 140))).toBe('G>end');
   });
 
+  test('placeOf names the gap as placeAt does when the row after the placeholder is hidden', () => {
+    // a 0-30, marker 30-89, h (hidden), b 89-119. The same gap, named once: otherwise samePlace is false every frame.
+    const marker2 = marker();
+    container.replaceChildren(row('a'), marker2, row('h', 'hidden'), row('b'));
+    const pointer = 100; // over b's upper half: the place before b, which is where the placeholder is
+    expect(name(placeOf(marker2))).toBe('list>b');
+    expect(samePlace(placeAt(ctx({ marker: marker2 }), pointer), placeOf(marker2))).toBe(true);
+    // and the other side of the placeholder: a hidden row after `a` and before the placeholder
+    const marker3 = marker();
+    container.replaceChildren(row('a'), row('h', 'hidden'), marker3, row('b'));
+    expect(name(placeOf(marker3))).toBe('list>b');
+    expect(samePlace(placeAt(ctx({ marker: marker3 }), 100), placeOf(marker3))).toBe(true);
+  });
+
   test('placeOf is null for a placeholder that is not in the page', () => {
     expect(placeOf(marker())).toBeNull();
   });

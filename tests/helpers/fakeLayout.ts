@@ -36,9 +36,14 @@ function translation(e: Element): number {
   return m ? Number((m[2] ?? '').split(',')[m[1] ? 13 : 5]) : 0;
 }
 
-/** Installs the layout on every element; returns the function that removes it. */
+/**
+ * Installs the layout on every element, and `getAnimations` (jsdom has no Web Animations) reporting none running;
+ * returns the function that removes both.
+ */
 export function installFakeLayout(): () => void {
   const original = Element.prototype.getBoundingClientRect;
+  const originalAnimations = Element.prototype.getAnimations;
+  Element.prototype.getAnimations = () => [];
   Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
     const top = layoutTopOf(this) + translation(this) - window.scrollY;
     const h = height(this);
@@ -46,6 +51,7 @@ export function installFakeLayout(): () => void {
   };
   return () => {
     Element.prototype.getBoundingClientRect = original;
+    Element.prototype.getAnimations = originalAnimations;
   };
 }
 

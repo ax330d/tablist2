@@ -5,6 +5,7 @@
  */
 import { DialogManager } from '../../../src/js/lib/DialogManager';
 import { dragFirer } from '../../helpers/dragData';
+import { installFakeLayout } from '../../helpers/fakeLayout';
 import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { logError } from '../../../src/js/lib/logging';
@@ -12,11 +13,19 @@ import { logError } from '../../../src/js/lib/logging';
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helpers/faviconsMock').faviconsMock());
 
-beforeEach(() => jest.useFakeTimers());
+let uninstallLayout: () => void;
+beforeEach(() => {
+  jest.useFakeTimers();
+  uninstallLayout = installFakeLayout(); // the mouse drag chooses its place from boxes, once per frame
+});
 afterEach(() => {
+  uninstallLayout();
   jest.useRealTimers();
   jest.clearAllMocks();
 });
+
+/** Lets one animation frame run: the mouse drag places its placeholder there. */
+const frame = () => jest.advanceTimersByTimeAsync(17);
 
 async function settle() {
   await flushPromises();
@@ -214,6 +223,7 @@ describe('mouse move', () => {
     fire(handle, 'dragstart');
     expect(page.line(1).classList.contains('dragging')).toBe(true);
     fire(page.container, 'dragenter');
+    await frame();
     fire(page.container, 'drop');
     fire(handle, 'dragend');
     await settle();
@@ -296,6 +306,7 @@ describe('mouse move', () => {
       await foreignDrag(page);
       fire(page.line(1).querySelector('.drag-handle')!, 'dragstart');
       fire(page.container, 'dragenter');
+      await frame();
       expect(page.container.querySelector('.drop-placeholder')).not.toBeNull();
     });
   });
@@ -304,6 +315,7 @@ describe('mouse move', () => {
     const page = await setup();
     fire(page.header(), 'dragstart');
     fire(page.container, 'dragenter');
+    await frame();
     fire(page.container, 'drop');
     fire(page.header(), 'dragend');
     await settle();
@@ -318,6 +330,7 @@ describe('a mouse drag whose source leaves the list (M4 release review, finding 
     const handle = page.line(1).querySelector('.drag-handle')!;
     fire(handle, 'dragstart');
     fire(page.container, 'dragenter');
+    await frame();
     expect(page.container.querySelector('.drop-placeholder')).not.toBeNull();
     return { fire, handle };
   }

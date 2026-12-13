@@ -1,11 +1,12 @@
 /**
- * The mouse drag's events (M5 step 5, release review fixes): every `drag` position counts, also the one that crosses the
- * edge of a row by one pixel; only an event with no position at all is ignored; a row that leaves the list during the
- * drag is replaced by the nearest one still there, and a drop with no placeholder in the list does nothing. jsdom has no
- * layout, so the drop positions are given as numbers (as in dragPlaceholder.test.ts).
+ * The mouse drag's events (M6 Drag step 3): the pointer comes from `dragover`, `dragenter` and `drop`; the place is
+ * chosen from the layout once per animation frame, also when the page scrolls or the list changes; nothing is written
+ * when the place is the one shown; every end of the drag stops the loop at once; the drop lands where the placeholder
+ * is shown. jsdom has no layout, so a stacked one is faked (tests/helpers/fakeLayout.ts): rows 1 to 4 are 30 px high at
+ * 0, 30, 60 and 90; the placeholder is 59 px high. What real boxes decide is in tests/browser/dragLive.test.ts.
  */
-import type { DragPlaceholder, DragPosition } from '../../../src/js/lib/DragPlaceholder';
 import { dragFirer } from '../../helpers/dragData';
+import { installFakeLayout } from '../../helpers/fakeLayout';
 import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { logError } from '../../../src/js/lib/logging';
@@ -13,10 +14,25 @@ import { logError } from '../../../src/js/lib/logging';
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helpers/faviconsMock').faviconsMock());
 
-beforeEach(() => jest.useFakeTimers());
+let uninstallLayout: () => void;
+let animations: unknown[];
+/** Ends every drag a test started, so that a drag left running does not answer the next test's `scroll` or Escape. */
+const running: Array<() => void> = [];
+beforeEach(() => {
+  jest.useFakeTimers();
+  uninstallLayout = installFakeLayout();
+  animations = [];
+  // the page asks the list for running animations while it settles
+  Element.prototype.getAnimations = jest.fn(() => animations) as unknown as typeof Element.prototype.getAnimations;
+});
 afterEach(() => {
+  running.splice(0).forEach((end) => end());
+  uninstallLayout();
   jest.useRealTimers();
+  jest.restoreAllMocks();
   jest.clearAllMocks();
+  window.scrollY = 0;
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
 });
 
 async function settle() {
@@ -24,162 +40,436 @@ async function settle() {
   await jest.advanceTimersByTimeAsync(600);
   await flushPromises();
 }
+/** Lets one animation frame (and the microtasks before it, such as a MutationObserver callback) run. */
+const frame = () => jest.advanceTimersByTimeAsync(17);
 
 type Started = Awaited<ReturnType<typeof startDrag>>;
 
-/** Rows 1 to 4 of 80 px at 100, 195, 290 and 385 (15 px between them), a drag of row 1 started on its handle. */
-async function startDrag() {
-  const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }] });
+/** Rows 1 to 4, a drag of row 1 started on its handle. */
+async function startDrag(tabs = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }]) {
+  const page = buildPage({ tabs });
   await renderList(page);
   await settle();
   const line = (id: number) => page.container.querySelector<HTMLElement>(`.data-container[data-tab-id="${id}"]`)!;
   const fire = dragFirer();
   const handle = line(1).querySelector('.drag-handle')!;
   fire(handle, 'dragstart');
-  const placeholder = (page.dragDropManager as unknown as { dragPlaceholder: DragPlaceholder }).dragPlaceholder;
-  const at = (id: number, position: 'before' | 'after'): DragPosition => {
-    const top = 100 + (id - 1) * 95;
-    return { element: line(id), position, y: position === 'before' ? top : top + 80, top, bottom: top + 80 };
+  running.push(() => fire(handle, 'dragend'));
+  /** A `dragover` of a pointer at viewport height `y`. */
+  const over = (y: number, extra: object = {}) =>
+    fire(page.container, 'dragover', { clientX: 200, clientY: y, screenX: 300, screenY: y + 40, ...extra });
+  const marker = () => page.container.querySelector('.drop-placeholder');
+  /** The row before the placeholder, by tab id; null when it is the first thing in the list; undefined without one. */
+  const after = () => {
+    const m = marker();
+    return m ? (m.previousElementSibling?.getAttribute('data-tab-id') ?? null) : undefined;
   };
-  placeholder.dragPositions = [at(1, 'before'), at(1, 'after'), at(2, 'after'), at(3, 'after'), at(4, 'after')];
-  /** A `drag` event of a pointer at document height `pageY`; Chrome gives it its viewport position as well. */
-  const drag = (pageY: number, extra: object = {}) =>
-    fire(page.container, 'drag', {
-      pageY,
-      clientX: 200,
-      clientY: pageY - 50,
-      screenX: 300,
-      screenY: pageY + 40,
-      ...extra,
-    });
-  /** The row before the placeholder, by tab id, or null when it is the first thing in the list. */
-  const after = () => placeholder.placeholder?.previousElementSibling?.getAttribute('data-tab-id') ?? null;
-  return { page, line, fire, drag, after, placeholder, handle };
+  /** Counts the times the placeholder is put into the list. */
+  const insertions = { count: 0 };
+  new MutationObserver((records) => {
+    for (const r of records)
+      for (const n of r.addedNodes) if ((n as Element).classList?.contains('drop-placeholder')) insertions.count++;
+  }).observe(page.container, { childList: true, subtree: true });
+  const count = async () => {
+    await flushPromises();
+    return insertions.count;
+  };
+  return { page, line, fire, over, marker, after, handle, count };
 }
 
-describe('the edge of a row decides, not the direction the pointer came from', () => {
-  // Row 1 is 100 to 180: its top 20 % ends at 116. 115 is "before row 1", 116 is "after row 1".
+describe('the place follows the pointer, once per frame', () => {
+  it('a dragover puts the placeholder at the nearer half of the row under the pointer, at the next frame', async () => {
+    const { over, after, marker } = await startDrag();
+    over(40); // row 2 spans 30 to 60: its upper half is before it
+    expect(marker()).toBeNull(); // nothing is written before the frame
+    await frame();
+    expect(after()).toBe('1');
+  });
+
   it.each([
-    ['from above', [115, 116]],
-    ['from below', [125, 116]],
-    ['in one step', [116]],
-    ['from above, one pixel at a time', [114, 115, 116]],
-  ])('116 gives the same place %s', async (_path, heights) => {
-    const { drag, after } = await startDrag();
-    for (const y of heights) drag(y);
-    expect(after()).toBe('1');
+    ['upper half', 100, '3'],
+    ['lower half', 118, '4'],
+  ])('row 4, %s: the place is before or after it', async (_half, y, expected) => {
+    const { over, after } = await startDrag();
+    over(y);
+    await frame();
+    expect(after()).toBe(expected);
   });
 
-  it('115 gives the place before the row, from either side', async () => {
-    const { drag, after } = await startDrag();
-    for (const y of [125, 115]) drag(y);
-    expect(after()).toBeNull();
-    drag(104);
-    drag(115);
-    expect(after()).toBeNull();
+  it('two events in one frame are one evaluation, of the last pointer', async () => {
+    const { over, after, count } = await startDrag();
+    over(10);
+    over(100);
+    await frame();
+    expect(after()).toBe('3');
+    expect(await count()).toBe(1);
   });
 
-  it('an event that moves less than 2 px is still looked at', async () => {
-    const { drag, after, placeholder } = await startDrag();
-    drag(200);
-    const spy = jest.spyOn(placeholder, 'updatePlaceholderPosition');
-    drag(201);
-    expect(spy).toHaveBeenCalledWith(201);
-    expect(after()).toBe('1');
+  it.each([
+    ['over the placeholder (upper half of row 2)', 40, '1'],
+    ['over the row the placeholder is after (lower half of row 4)', 118, '4'],
+  ])('a pointer held still %s writes nothing after the first place', async (_where, y, expected) => {
+    const { over, after, count } = await startDrag();
+    over(y);
+    await frame();
+    for (let i = 0; i < 5; i++) {
+      over(y); // dragover repeats while the pointer rests
+      await frame();
+    }
+    expect(after()).toBe(expected);
+    expect(await count()).toBe(1);
+    expect(jest.getTimerCount()).toBe(0); // and the loop has stopped: no frame is waiting
+  });
+
+  it('an event with no position at all is not a position', async () => {
+    const { over, after } = await startDrag();
+    over(100);
+    await frame();
+    over(0, { clientX: 0, clientY: 0, screenX: 0, screenY: 0 });
+    await frame();
+    expect(after()).toBe('3');
+  });
+
+  it('a pointer at the top of the viewport (clientY 0) with some other coordinate is a position', async () => {
+    const { over, after } = await startDrag();
+    over(100);
+    await frame();
+    over(0, { clientX: 0, screenY: 40 });
+    await frame();
+    expect(after()).toBeNull(); // above the first row: before it
+  });
+
+  it('a drag event no longer places it: the pointer comes from dragover', async () => {
+    const { fire, page, marker } = await startDrag();
+    fire(page.container, 'drag', { clientX: 200, clientY: 100, screenX: 300, screenY: 140 });
+    await frame();
+    expect(marker()).toBeNull();
+  });
+
+  it('a drag that is not this page’s own is ignored', async () => {
+    const { page, marker } = await startDrag();
+    const foreign = dragFirer();
+    foreign(page.container, 'dragover', { clientX: 200, clientY: 100, screenX: 300, screenY: 140 });
+    await frame();
+    expect(marker()).toBeNull();
+  });
+
+  it('a dragenter is a pointer too', async () => {
+    const { fire, page, after } = await startDrag();
+    fire(page.container, 'dragenter', { clientX: 200, clientY: 100, screenX: 300, screenY: 140 });
+    await frame();
+    expect(after()).toBe('3');
   });
 });
 
-describe('a drag event without a position', () => {
-  it('is ignored: the placeholder stays where it is', async () => {
-    const { drag, after } = await startDrag();
-    drag(240); // after row 2
-    expect(after()).toBe('2');
-    drag(0, { pageY: 0, clientX: 0, clientY: 0, screenX: 0, screenY: 0 });
-    expect(after()).toBe('2');
+describe('scrolling and changes of the list start an evaluation with no event of the pointer', () => {
+  it('a scroll with the pointer still: the document height under it changed', async () => {
+    const { over, after, fire } = await startDrag();
+    over(40);
+    await frame();
+    expect(after()).toBe('1'); // list: 1 0-30, placeholder 30-89, 2 89-119, 3 119-149, 4 149-179
+    window.scrollY = 100; // the pointer is now over document height 140: row 3, lower half
+    fire(window as unknown as Node, 'scroll');
+    await frame();
+    expect(after()).toBe('3');
   });
 
-  it('a pointer at the top of the viewport of a scrolled page is a position: clientY 0, pageY 240', async () => {
-    const { drag, after } = await startDrag();
-    drag(110); // before row 1
-    drag(240, { clientX: 200, clientY: 0 });
-    expect(after()).toBe('2');
+  it('a row that appears above the placeholder: the pointer is over it, so the place moves with no other event', async () => {
+    const { over, page, line, marker } = await startDrag();
+    over(40);
+    await frame();
+    expect(marker()!.nextElementSibling).toBe(line(2));
+    const extra = document.createElement('div');
+    extra.className = 'data-container';
+    page.container.insertBefore(extra, marker()); // 30-60, right under the pointer; the placeholder is pushed to 60-119
+    await frame();
+    expect(marker()!.nextElementSibling).toBe(extra); // the pointer is in its upper half: before it
   });
 
-  it('an event that carries only some coordinates is a position', async () => {
-    const { drag, after } = await startDrag();
-    drag(240, { clientX: 0, clientY: 0, screenX: 0, screenY: 40 });
-    expect(after()).toBe('2');
+  it.each([
+    ['a row is hidden', (row: HTMLElement) => row.classList.add('hidden')],
+    ['a row is pinned', (row: HTMLElement) => row.setAttribute('data-pinned', 'true')],
+  ])('%s: a frame is asked for, and runs once', async (_what, change) => {
+    const { over, line } = await startDrag();
+    over(40);
+    await frame();
+    expect(jest.getTimerCount()).toBe(0);
+    change(line(3));
+    await flushPromises(); // the observer's callback
+    expect(jest.getTimerCount()).toBe(1);
+    await frame();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('while an animation runs the list is looked at again each frame, and stops when none runs', async () => {
+    const { over, page, line } = await startDrag();
+    over(40);
+    await frame();
+    animations = [{}];
+    page.container.insertBefore(document.createElement('div'), line(3)); // a change: rows may be animating
+    await frame();
+    await frame();
+    expect(jest.getTimerCount()).toBe(1); // a frame is waiting: an animation still moves rows
+    animations = [];
+    await frame();
+    await frame();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('an animation that never ends is looked at for a second at most', async () => {
+    const { over, page, line } = await startDrag();
+    over(40);
+    await frame();
+    animations = [{}];
+    page.container.insertBefore(document.createElement('div'), line(3));
+    await jest.advanceTimersByTimeAsync(1200);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+describe('every end of the drag stops the loop at once', () => {
+  // The observer is disconnected at once, not left to notice the end at its next frame.
+  let disconnect: jest.SpyInstance;
+  beforeEach(() => {
+    disconnect = jest.spyOn(MutationObserver.prototype, 'disconnect');
+    disconnect.mockClear();
+  });
+  /** After the end, a change of the list and ten frames put no placeholder back and leave no frame waiting. */
+  async function expectStopped({ page, line, marker, count }: Started, before: number) {
+    const extra = document.createElement('div');
+    extra.className = 'data-container';
+    page.container.insertBefore(extra, line(3));
+    window.dispatchEvent(new Event('scroll'));
+    for (let i = 0; i < 10; i++) await frame();
+    expect(marker()).toBeNull();
+    expect(await count()).toBe(before);
+    expect(jest.getTimerCount()).toBe(0);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  }
+
+  it('drop: before the drop is handled, not at dragend', async () => {
+    const c = await startDrag();
+    c.over(100);
+    await frame();
+    c.over(100);
+    c.fire(c.page.container, 'drop', { clientX: 200, clientY: 100, screenX: 300, screenY: 140 });
+    // no `dragend` yet: Chrome sends it after the drop
+    for (let i = 0; i < 10; i++) await frame();
+    expect(c.marker()).toBeNull();
+    expect(await c.count()).toBe(1);
+    expect(jest.getTimerCount()).toBeLessThanOrEqual(1); // the dimming timer is not ours
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('dragend', async () => {
+    const c = await startDrag();
+    c.over(100);
+    await frame();
+    const inserted = await c.count();
+    c.fire(c.handle, 'dragend');
+    await expectStopped(c, inserted);
+  });
+
+  it('Escape', async () => {
+    const c = await startDrag();
+    c.over(100);
+    await frame();
+    const inserted = await c.count();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await expectStopped(c, inserted);
+  });
+
+  it('the dragged row leaves the page', async () => {
+    const c = await startDrag();
+    c.over(100);
+    await frame();
+    const inserted = await c.count();
+    c.line(1).remove();
+    await frame();
+    c.page.container.append(c.line(2).cloneNode(true)); // any later change
+    await frame();
+    expect(c.marker()).toBeNull();
+    expect(await c.count()).toBe(inserted);
+    expect(jest.getTimerCount()).toBe(0);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it('the page is hidden', async () => {
+    const c = await startDrag();
+    c.over(100);
+    await frame();
+    const inserted = await c.count();
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await expectStopped(c, inserted);
+  });
+
+  it('cancelIfOriginGone, as a render calls it', async () => {
+    const c = await startDrag();
+    c.over(100);
+    await frame();
+    const inserted = await c.count();
+    c.line(1).remove();
+    expect(c.page.dragDropManager.cancelIfOriginGone()).toBe(true);
+    await expectStopped(c, inserted);
+  });
+
+  it('a new drag after an end follows the pointer again, with one loop', async () => {
+    const c = await startDrag();
+    c.over(100);
+    await frame();
+    c.fire(c.handle, 'dragend');
+    c.fire(c.handle, 'dragstart');
+    c.over(100);
+    await frame();
+    expect(c.after()).toBe('3');
+    expect(await c.count()).toBe(2);
+    expect(jest.getTimerCount()).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('the pointer outside the list', () => {
+  it.each([
+    ['above', -30],
+    ['below', 400],
+  ])('%s: no placeholder, and the drop moves nothing', async (_side, y) => {
+    const { over, page, fire, marker, handle } = await startDrag();
+    over(100);
+    await frame();
+    expect(marker()).not.toBeNull();
+    over(y);
+    await frame();
+    expect(marker()).toBeNull();
+    fire(page.container, 'drop', { clientX: 200, clientY: y, screenX: 300, screenY: y + 40 });
+    fire(handle, 'dragend');
+    await settle();
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it('the pointer coming back takes a place again', async () => {
+    const { over, after } = await startDrag();
+    over(-30);
+    await frame();
+    over(100);
+    await frame();
+    expect(after()).toBe('3');
+  });
+
+  it('dragleave out of the list takes the placeholder out and the pointer is forgotten until the next dragover', async () => {
+    const { over, page, fire, marker, line } = await startDrag();
+    over(100);
+    await frame();
+    fire(page.container, 'dragleave', { clientY: -50 });
+    expect(marker()).toBeNull();
+    page.container.insertBefore(document.createElement('div'), line(3));
+    await frame();
+    await frame();
+    expect(marker()).toBeNull();
+  });
+
+  it('dragleave inside the list (onto a child) keeps the place', async () => {
+    const { over, page, fire, marker } = await startDrag();
+    over(100);
+    await frame();
+    fire(page.container, 'dragleave', { clientY: 50 });
+    expect(marker()).not.toBeNull();
+  });
+});
+
+describe('the drop lands where the placeholder is shown', () => {
+  const order = (c: Started) => [...c.page.container.children].map((e) => e.getAttribute('data-tab-id'));
+
+  it('at the shown place', async () => {
+    const c = await startDrag();
+    c.over(100);
+    await frame(); // before row 4
+    c.fire(c.page.container, 'drop', { clientX: 200, clientY: 100, screenX: 300, screenY: 140 });
+    await settle();
+    expect(order(c)).toEqual(['2', '3', '1', '4']);
+    expect(c.page.fake.tabs.move).toHaveBeenCalledTimes(1);
+  });
+
+  it('a pointer that moved after the last frame does not change it: the row lands where it was shown', async () => {
+    const c = await startDrag();
+    c.over(100);
+    await frame(); // before row 4
+    c.fire(c.page.container, 'drop', { clientX: 200, clientY: 70, screenX: 300, screenY: 110 });
+    await settle();
+    expect(order(c)).toEqual(['2', '3', '1', '4']);
+  });
+
+  it('no placeholder at the drop (the pointer never entered the list): nothing moves', async () => {
+    const c = await startDrag();
+    c.fire(c.page.container, 'drop', { clientX: 200, clientY: -40, screenX: 300, screenY: 0 });
+    c.fire(c.handle, 'dragend');
+    await settle();
+    expect(c.page.fake.tabs.move).not.toHaveBeenCalled();
+    expect(c.line(1).classList.contains('dragging')).toBe(false);
   });
 });
 
 describe('a row that leaves the list during the drag', () => {
-  it('moves the placeholder to the nearest row that is still there, also while the pointer rests at its old place', async () => {
-    const { drag, after, line } = await startDrag();
-    drag(265); // nearest the bottom of row 2 (275)
-    expect(after()).toBe('2');
-    line(2).remove(); // its tab closed
-    drag(265);
-    expect(after()).toBe('1'); // row 1's bottom (180) is nearer than row 3's (370)
+  it('the place stays at the row under the pointer, also while the pointer rests', async () => {
+    const { over, after, line } = await startDrag();
+    over(118); // after row 4: list 1 0-30, 2 30-60, 3 60-90, 4 90-120, placeholder 120-179
+    await frame();
+    expect(after()).toBe('4');
+    line(2).remove(); // its tab closed: rows move up 30 px, the placeholder with them
+    await frame();
+    // the pointer at 118 is over the placeholder (now 90-149): the place is kept
+    expect(after()).toBe('4');
     expect(logError).not.toHaveBeenCalled();
   });
 
-  it('a drop at the moved placeholder moves the tab there', async () => {
-    const { page, drag, fire, line } = await startDrag();
-    drag(265);
+  it('a drop at the shown place moves the tab there', async () => {
+    const { page, over, fire, line } = await startDrag();
+    over(118);
+    await frame();
     line(2).remove();
-    drag(265);
-    fire(page.container, 'drop');
+    await frame();
+    fire(page.container, 'drop', { clientX: 200, clientY: 118, screenX: 300, screenY: 158 });
     await settle();
     expect(page.fake.tabs.move).toHaveBeenCalledTimes(1);
-    expect([...page.container.children].map((c) => c.getAttribute('data-tab-id'))).toEqual(['1', '3', '4']);
+    expect([...page.container.children].map((c) => c.getAttribute('data-tab-id'))).toEqual(['3', '4', '1']);
   });
 
-  it('leave, remove, enter again and drop: no error, and the drop goes to a row that is left', async () => {
-    const { page, drag, fire, line, after } = await startDrag();
-    drag(265);
-    fire(page.container, 'dragleave', { clientY: -50 }); // out of the list: the placeholder is taken out
-    expect(page.container.querySelector('.drop-placeholder')).toBeNull();
-    line(2).remove();
-    fire(page.container, 'dragenter', { pageY: 265 });
-    expect(after()).toBe('1');
-    expect(() => fire(page.container, 'drop')).not.toThrow();
-    await settle();
-    expect(page.fake.tabs.move).toHaveBeenCalledTimes(1);
-    expect(logError).not.toHaveBeenCalled();
-  });
-
-  it('with no row left, a drop does nothing: no throw, no Chrome call, the row goes back at dragend', async () => {
-    const { page, drag, fire, line, handle, placeholder } = await startDrag();
-    placeholder.dragPositions = placeholder.dragPositions.filter((p) => p.element !== line(1)); // places at rows 2 to 4 only
-    drag(265);
-    expect(page.container.querySelector('.drop-placeholder')).not.toBeNull();
+  it('with no other row left the only place is the dragged row’s own: no throw, no error, the row goes back at dragend', async () => {
+    const { page, over, fire, line, handle, marker } = await startDrag();
+    over(100);
+    await frame();
     for (const id of [2, 3, 4]) line(id).remove();
-    drag(300);
-    expect(page.container.querySelector('.drop-placeholder')).toBeNull();
-    expect(() => fire(page.container, 'drop')).not.toThrow();
+    over(10);
+    await frame();
+    expect(marker()).not.toBeNull();
+    expect(() => fire(page.container, 'drop', { clientX: 200, clientY: 10, screenX: 300, screenY: 50 })).not.toThrow();
     fire(handle, 'dragend');
     await settle();
-    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    expect(marker()).toBeNull();
+    expect([...page.container.children].map((c) => c.getAttribute('data-tab-id'))).toEqual(['1']);
     expect(line(1).classList.contains('dragging')).toBe(false);
     expect(logError).not.toHaveBeenCalled();
   });
 
   it('a placeholder that went with the group it was in is not dropped at', async () => {
-    const { page, drag, fire } = await startDrag();
-    drag(265);
+    const { page, over, fire, marker } = await startDrag();
+    over(100);
+    await frame();
     const gone = document.createElement('div'); // a group that left the list, with the placeholder in it
-    gone.appendChild(page.container.querySelector('.drop-placeholder')!);
+    gone.appendChild(marker()!);
     expect(() => fire(page.container, 'drop')).not.toThrow();
     await settle();
     expect(page.fake.tabs.move).not.toHaveBeenCalled();
   });
 
   it('a placeholder that is in the page but outside the list is not dropped at', async () => {
-    const { page, drag, fire } = await startDrag();
-    drag(265);
+    const { page, over, fire, marker } = await startDrag();
+    over(100);
+    await frame();
     const outside = document.createElement('div'); // in the document, not in the list
     document.body.appendChild(outside);
-    outside.appendChild(page.container.querySelector('.drop-placeholder')!);
+    outside.appendChild(marker()!);
     expect(() => fire(page.container, 'drop')).not.toThrow();
     await settle();
     expect(page.fake.tabs.move).not.toHaveBeenCalled();

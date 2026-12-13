@@ -1,12 +1,15 @@
 /**
  * Mouse and keyboard drag and drop of tabs and groups: starts and ends drags, follows the pointer or the arrow keys,
- * and owns the drag state.
- * Does not draw the placeholder (see DragPlaceholder) and does not apply drops to Chrome (see DropHandler).
+ * and owns the drag state. A mouse drag is followed by a frame loop (DragFollower) that lives exactly as long as the
+ * drag: every way it ends (drop, dragend, Escape, the row gone, the page hidden) aborts one signal, at once.
+ * Does not draw the placeholder (see DragPlaceholder), does not choose the places (see DropPlaces) and does not apply
+ * drops to Chrome (see DropHandler).
  */
 import { GroupManager } from './GroupManager';
 import { logError, DEBUG, logInfo } from './logging';
 import { isModalOpen } from './shortcuts';
 
+import { DragFollower } from './DragFollower';
 import { DragPlaceholder } from './DragPlaceholder';
 import { DropHandler } from './DropHandler';
 import { KeyboardDrag } from './KeyboardDrag';
@@ -31,20 +34,12 @@ const E_TYPE = 'DragDropManager';
 const OWN_DRAG_TYPE = 'application/x-tablist-row';
 
 /**
- * The pointer height in document coordinates, the space of the drop positions: `pageY` is relative to the top of the
- * document and includes the scroll offset, so no scroll is read or corrected here.
- * https://developer.mozilla.org/en-US/docs/Web/API/MouseEvent/pageY
- * No page states whether reading it forces a layout. It is a property of the event, which holds the position it was
- * created with; M5 step 4 measures the layout time of a drag (docs/milestones/M5.md), not this claim.
- */
-const pointerY = (e: MouseEvent): number => e.pageY;
-
-/**
- * Whether a `drag` event is one with no pointer position: `clientX`, `clientY`, `screenX` and `screenY` all 0. It is
+ * Whether a drag event is one with no pointer position: `clientX`, `clientY`, `screenX` and `screenY` all 0. It is
  * kept (narrowed) from the first version, which skipped every event with `clientY` 0 and so also a live pointer at the
  * top of a scrolled page. Not observed in Chrome for Testing 159 under Puppeteer: no `drag` event of that shape came
  * before `drop` or `dragend`, and a live pointer at the viewport top has a non-zero `clientX`. The HTML standard and
- * MDN say nothing about the coordinates of any `drag` event. Needs `=== 0`: a missing field is not a position of 0.
+ * MDN say nothing about the coordinates of any drag event; `dragover` is guarded the same way as `drag` was. Needs
+ * `=== 0`: a missing field is not a position of 0.
  * https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/drag_event
  */
 const hasNoPosition = (e: MouseEvent): boolean =>
@@ -69,6 +64,9 @@ export class DragDropManager {
    * finds the source gone (`isOwnDrag`).
    */
   private mouseSource: HTMLElement | null = null;
+  /** Owner of everything the running mouse drag listens to or has scheduled; aborted on every end of the drag. */
+  private dragEnd: AbortController | null = null;
+  private readonly follower: DragFollower;
 
   // Other instance properties
   private readonly dragPlaceholder: DragPlaceholder;
@@ -92,6 +90,7 @@ export class DragDropManager {
   constructor(container: HTMLDivElement, groupManager: GroupManager) {
     this.container = container;
     this.dragPlaceholder = new DragPlaceholder(container, this.dragState);
+    this.follower = new DragFollower(container, (clientY) => this.followPointer(clientY));
     this.dropHandler = new DropHandler(container, groupManager, this.dragState, this.dragPlaceholder, (element) =>
       this.keyboard.resetDragState(element),
     );
@@ -147,11 +146,9 @@ export class DragDropManager {
    */
   private setupEventListeners(): void {
     this.container.addEventListener('dragstart', this.handleDragStart.bind(this));
-    // `drag` bubbles; one listener for the whole page, not one per drag start.
-    this.container.addEventListener('drag', this.handleDrag.bind(this));
     this.container.addEventListener('dragenter', this.handleDragEnter.bind(this));
     this.container.addEventListener('dragleave', this.handleDragLeave.bind(this));
-    this.container.addEventListener('dragover', (e) => e.preventDefault());
+    this.container.addEventListener('dragover', this.handleDragOver.bind(this));
     this.container.addEventListener('drop', this.handleDrop.bind(this));
     this.container.addEventListener('dragend', this.handleDragEnd.bind(this));
     this.container.addEventListener('keydown', (e) => this.keyboard.handleKeyDown(e), true);
@@ -173,7 +170,6 @@ export class DragDropManager {
       if (element.classList.contains(draggingClass)) element.style.opacity = '0.1';
     }, 0);
     this.initializeDragState(element);
-    this.dragPlaceholder.dragPositions = this.dragPlaceholder.buildDragPositions();
   }
 
   /**
@@ -181,7 +177,8 @@ export class DragDropManager {
    * @param e - The dragstart event.
    */
   private handleDragStart(e: DragEvent): void {
-    this.mouseDragActive = false; // a drag whose `dragend` never arrived (its element was re-rendered) must not leak into this one
+    this.endLoop(); // a drag whose `dragend` never arrived (its element was re-rendered) must not leak into this one
+    this.mouseDragActive = false;
     this.mouseSource = null;
     if (isModalOpen()) {
       e.preventDefault(); // second line of defence: no drag starts behind a popup or dialog
@@ -205,6 +202,7 @@ export class DragDropManager {
     this.initializeDrag(element, isGroupDrag);
     this.mouseDragActive = true;
     this.mouseSource = element;
+    this.beginLoop();
 
     const dataTransfer = e.dataTransfer!;
     dataTransfer.dropEffect = 'move';
@@ -224,28 +222,69 @@ export class DragDropManager {
   }
 
   /**
-   * Updates the placeholder position during continuous mouse dragging.
-   * @param e - The drag event.
+   * Starts following the pointer of the mouse drag that just started, and stops at the first of these ends: a drop (see
+   * `handleDrop`), `dragend`, Escape, the source leaving the page (see `followPointer` and `cancelIfOriginGone`), the page
+   * being hidden. Each aborts `dragEnd`, which stops the frame loop and removes these listeners at once.
+   * Escape normally reaches the page as `dragend` (the browser cancels its own drag); the key is also listened to in
+   * case the page gets it.
    */
-  private handleDrag(e: DragEvent): void {
-    if (!this.isOwnDrag(e)) return;
-    if (hasNoPosition(e)) return;
-    // Every position is looked at, also one that moves the pointer by a single pixel across the edge of a row: skipping
-    // small moves would let the direction of the pointer decide the place. `updatePlaceholderPosition` does nothing
-    // when the place is the one already shown.
-    this.dragPlaceholder.updatePlaceholderPosition(pointerY(e));
+  private beginLoop(): void {
+    const end = new AbortController();
+    this.dragEnd = end;
+    this.follower.start(end.signal);
+    const options = { signal: end.signal };
+    document.addEventListener('keydown', (e) => e.key === 'Escape' && this.endMouseDrag(), options);
+    document.addEventListener(
+      'visibilitychange',
+      () => document.visibilityState === 'hidden' && this.endMouseDrag(),
+      options,
+    );
+  }
+
+  /** Stops the frame loop and everything it listens to, at once and with no frame needed. */
+  private endLoop(): void {
+    this.dragEnd?.abort();
+    this.dragEnd = null;
+  }
+
+  /** Called once per frame with the pointer's viewport height: places the placeholder, or ends a drag whose row is gone. */
+  private followPointer(clientY: number): void {
+    if (!this.mouseSource?.isConnected) {
+      this.endMouseDrag();
+      return;
+    }
+    this.dragPlaceholder.showAtPointer(clientY);
   }
 
   /**
-   * Handles drag entering the container for mouse dragging, updating the placeholder.
+   * Records the pointer of a drag over the list; the place is chosen at the next frame. `dragover` and `dragenter` carry
+   * the pointer's current position; the `drag` event carries the previous one (observed in Chrome for Testing 158 and
+   * 159, M6 analysis; MDN says nothing about the coordinates of either).
+   * https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/dragover_event
+   * @param e - The dragover or dragenter event.
+   */
+  private pointerMoved(e: DragEvent): void {
+    if (!this.isOwnDrag(e) || hasNoPosition(e)) return;
+    this.follower.point(e.clientY);
+  }
+
+  /**
+   * `preventDefault` is what allows a drop here (and also for drags this page did not start: without it a drop would
+   * navigate the page).
+   * @param e - The dragover event.
+   */
+  private handleDragOver(e: DragEvent): void {
+    e.preventDefault();
+    this.pointerMoved(e);
+  }
+
+  /**
+   * Handles drag entering the container for mouse dragging.
    * @param e - The dragenter event.
    */
   private handleDragEnter(e: DragEvent): void {
-    e.preventDefault(); // also for drags this page did not start: without it a drop would navigate the page
-    if (!this.isOwnDrag(e)) return;
-    const mouseY = pointerY(e);
-    this.dragPlaceholder.updatePlaceholderPosition(mouseY);
-    if (DEBUG) logInfo(E_TYPE, 'Drag entered container at mouseY:', mouseY);
+    e.preventDefault();
+    this.pointerMoved(e);
   }
 
   /**
@@ -259,6 +298,7 @@ export class DragDropManager {
     const rect = this.container.getBoundingClientRect();
     const mouseY = e.clientY;
     if (mouseY < rect.top || mouseY > rect.bottom) {
+      this.follower.forget();
       this.dragPlaceholder.removePlaceholder();
       this.dragPlaceholder.currentDropZone = null;
       if (DEBUG) logInfo(E_TYPE, 'Drag left container, cleaned up placeholder');
@@ -272,6 +312,9 @@ export class DragDropManager {
   private handleDrop(e: DragEvent): void {
     e.preventDefault();
     if (!this.isOwnDrag(e) || !this.dragState.draggedElement) return;
+    // The loop stops now, before anything else moves: a frame between `drop` and `dragend` would put a placeholder back
+    // that `dragend` then takes out, a jump after the drop. The drop lands where the placeholder is shown.
+    this.endLoop();
     // No placeholder in the page (it was taken out when the pointer left the list, or with the group it was in, or no
     // row is left to drop at): nothing to drop at. The drag ends with `dragend`, which shows the row again.
     const placeholder = this.dragPlaceholder.placeholder;
@@ -294,6 +337,7 @@ export class DragDropManager {
 
   /** Ends the mouse drag in progress: the row is shown again, the placeholder and the drag state are cleared. */
   private endMouseDrag(): void {
+    this.endLoop();
     this.mouseDragActive = false;
     this.mouseSource = null;
     const element = this.dragState.draggedElement;

@@ -1,9 +1,12 @@
 /**
- * The drop placeholder and the list of drop positions of a drag: where a dragged tab or group can land, which
- * one is nearest to the pointer, and the placeholder element shown there.
- * Does not start or end drags and does not talk to Chrome (see DragDropManager and DropHandler).
+ * The drop placeholder: the one box that shows where a dragged tab or group will land. The mouse drag puts it at the
+ * place DropPlaces names for the pointer; the keyboard drag (until M6 step 4) still steps through the list of drop
+ * positions taken when it starts.
+ * Does not choose the mouse drag's place (see DropPlaces), does not start or end drags and does not talk to Chrome (see
+ * DragDropManager and DropHandler).
  */
 import type { DragState } from './DragDropManager';
+import { placeAt, placeOf, samePlace, type Place } from './DropPlaces';
 import { assertElement, logError, DEBUG, logInfo } from './logging';
 
 const E_TYPE = 'DragPlaceholder';
@@ -21,96 +24,12 @@ export interface DragPosition {
   bottom: number; // Bottom of the element
 }
 
-/**
- * Within the top 20 % of its box a pointer drops before an element whose top edge is the nearest one; below that it
- * drops after it. Only 'before' edges (the first row, the first tab of an open group) are ever nearest with the
- * pointer this high, so the fraction decides there and nowhere else; when the nearest edge is a bottom edge, the
- * drop is after that element, wherever the pointer is.
- */
-const BEFORE_FRACTION = 0.2;
-
-/**
- * Index of the position whose edge is nearest to `pointerY` on the rows as they are shown now; the first one on a tie;
- * -1 without a position. The marker (index `marker`, -1 without one) takes `gap` px, so its own edge is the stretch
- * `[y, y + gap]` (distance 0 inside it) and every edge after it in document order is `gap` lower than at drag start;
- * edges before it have not moved.
- * @param onlyConnected - Skip the positions whose row has left the list.
- */
-function nearest(
-  positions: readonly DragPosition[],
-  pointerY: number,
-  marker: number,
-  gap: number,
-  onlyConnected: boolean,
-): number {
-  let best = -1;
-  let bestDistance = Infinity;
-  for (let i = 0; i < positions.length; i++) {
-    const pos = positions[i]!;
-    if (onlyConnected && !pos.element.isConnected) continue;
-    let distance: number;
-    if (marker < 0 || i < marker) distance = Math.abs(pointerY - pos.y);
-    else if (i === marker) distance = Math.max(pos.y - pointerY, pointerY - pos.y - gap, 0);
-    else distance = Math.abs(pointerY - pos.y - gap);
-    if (distance < bestDistance) {
-      best = i;
-      bestDistance = distance;
-    }
-  }
-  return best;
-}
-
-/**
- * The drop position for a pointer height, on the rows as they are shown (docs/design.md §5). The marker takes `gap`
- * px and pushes the rows after it down, so the nearest edge is looked for among the drag-start edges with those after
- * the marker moved down by `gap`, and the marker's own edge standing for the whole stretch it occupies. Going down
- * the marker therefore moves on later than the drag-start geometry says, going up exactly as it does: the same
- * pointer height can give two places, and once the marker has moved the same pointer gives the same place again.
- * Then, as before, a nearest top edge means "before" only within the top fifth of that row's box, as it is shown; the
- * rest of the row means after it. No layout is read. A row that has left the list is not a drop place; the nearest
- * one still there is.
- * @param positions - The positions from `buildDragPositions`, in document order.
- * @param pointerY - The pointer height in document coordinates (`MouseEvent.pageY`).
- * @param current - The place of the marker as it is shown (a member of `positions`), or null when none is shown.
- * @param gap - How far the marker pushes the rows after it down, in px (ignored without a marker).
- * @returns A member of `positions`, or null without a position whose row is in the list.
- */
-export function pickDropPosition(
-  positions: readonly DragPosition[],
-  pointerY: number,
-  current: DragPosition | null = null,
-  gap: number = 0,
-): DragPosition | null {
-  const marker = current ? positions.indexOf(current) : -1;
-  const shift = marker < 0 ? 0 : gap;
-  let index = nearest(positions, pointerY, marker, shift, false);
-  // The common case reads one flag; only after a row has left the list is the search made again without such rows.
-  if (index >= 0 && !positions[index]!.element.isConnected) index = nearest(positions, pointerY, marker, shift, true);
-  const closest = positions[index];
-  if (!closest) return null;
-  // The bottom edge of a row is the nearest one for a pointer above it only when the places before it were taken away
-  // (the pinned boundary, a row that left the list): the drop is after that row.
-  if (closest.position === 'after') return closest;
-  // The row is shown `shift` lower when the marker is before it (at its own top edge or above).
-  const shownTop = closest.top + (marker >= 0 && index >= marker ? shift : 0);
-  if (pointerY < shownTop + (closest.bottom - closest.top) * BEFORE_FRACTION) return closest;
-  return (
-    positions.find((pos) => pos.element === closest.element && pos.position === 'after') ?? {
-      ...closest,
-      position: 'after',
-      y: closest.bottom,
-    }
-  );
-}
-
-/** Owns the drop positions, the current drop zone and the single reusable placeholder element. */
+/** Owns the keyboard drag's drop positions and drop zone and the single reusable placeholder element. */
 export class DragPlaceholder {
   public dragPositions: DragPosition[] = []; // Pre-calculated drop positions for efficient lookup
   public placeholder: HTMLDivElement | null = null; // Single reusable placeholder element
   public currentDropZone: DragPosition | null = null; // Current drop position
   private tabHeight: number = 0;
-  /** How far the placeholder pushes the rows after it down, in px, measured when it was shown; 0 while none is shown. */
-  private gap = 0;
 
   private readonly DEFAULT_TAB_HEIGHT_PX = 80;
   private readonly PLACEHOLDER_HEIGHT_FACTOR = 0.5;
@@ -194,41 +113,48 @@ export class DragPlaceholder {
   }
 
   /**
-   * Updates the placeholder position based on mouse or keyboard input.
-   * For mouse dragging, picks the drop zone for the pointer (see `pickDropPosition`); for keyboard, uses the current index.
-   * Adjusts group heights when dropping at the bottom of a group and resets when leaving.
-   * @param mouseY - Pointer height in document coordinates (required for mouse dragging, ignored for keyboard).
-   * @param isKeyboard - Whether this is a keyboard-driven update (default: false).
+   * Puts the placeholder at the place for a pointer at viewport height `clientY`, on the list as it is now (DropPlaces).
+   * The pointer outside the list's box, above or below it, takes the placeholder out: a drop there does nothing. When
+   * the place is the one shown, or the pointer is over the placeholder, nothing is written to the page.
+   * @param clientY - The pointer's height in the viewport.
    */
-  public updatePlaceholderPosition(mouseY?: number, isKeyboard: boolean = false): void {
-    let dropZone: DragPosition | null;
-    if (isKeyboard) {
-      dropZone = this.currentDropZone;
-      if (!dropZone) {
-        logError(E_TYPE, 'No currentDropZone set for keyboard dragging');
-        return;
-      }
-    } else {
-      if (mouseY === undefined) {
-        logError(E_TYPE, 'mouseY required for mouse dragging');
-        return;
-      }
-      if (this.dragPositions.length === 0) {
-        logError(E_TYPE, 'No drop zone found for mouseY:', mouseY);
-        return;
-      }
-      const marker = this.isShown() ? this.currentDropZone : null;
-      dropZone = pickDropPosition(this.dragPositions, mouseY, marker, marker ? this.gap : 0);
-      if (!dropZone) {
-        // Every row of the positions has left the list (their tabs closed or moved to another window during the drag):
-        // nowhere to drop. The placeholder goes, so a release cancels the drop. Expected, not an error.
-        this.removePlaceholder();
-        this.currentDropZone = null;
-        if (DEBUG) logInfo(E_TYPE, 'No drop position: every row left the list');
-        return;
-      }
+  public showAtPointer(clientY: number): void {
+    const rect = this.container.getBoundingClientRect();
+    if (clientY < rect.top || clientY > rect.bottom) {
+      this.removePlaceholder();
+      return;
     }
+    const marker = this.isShown() ? this.placeholder : null;
+    const place = placeAt(
+      {
+        container: this.container,
+        marker,
+        isGroupDrag: this.dragState.isGroupDrag,
+        source: this.dragState.draggedElement,
+      },
+      clientY + window.scrollY,
+    );
+    if (place) this.showAt(place);
+  }
 
+  /** Puts the placeholder at `place`, unless it is already there (the page is not written to then). */
+  private showAt(place: Place): void {
+    const marker = this.ensureMarker();
+    if (marker.isConnected && samePlace(placeOf(marker), place)) return;
+    place.parent.insertBefore(marker, place.before);
+    if (DEBUG) logInfo(E_TYPE, 'Placeholder shown at:', place.before?.dataset['tabId'] ?? 'the end');
+  }
+
+  /**
+   * Moves the placeholder to the drop zone of the keyboard drag (`currentDropZone`, set by KeyboardDrag).
+   * Skips a zone whose row has left the list.
+   */
+  public updatePlaceholderPosition(): void {
+    const dropZone = this.currentDropZone;
+    if (!dropZone) {
+      logError(E_TYPE, 'No currentDropZone set for keyboard dragging');
+      return;
+    }
     // The keyboard names its position by index and can name a row that has left the list (its tab closed or moved to
     // another window during the drag; the positions are those of the drag start). A row that is gone has no parent to
     // put the placeholder in. This is an expected race, not an error: skipped, logged only while debugging.
@@ -236,24 +162,23 @@ export class DragPlaceholder {
       if (DEBUG) logInfo(E_TYPE, 'Drop position skipped: its row left the list');
       return;
     }
-
-    if (
-      !isKeyboard &&
-      dropZone.element === this.currentDropZone?.element &&
-      dropZone.position === this.currentDropZone?.position
-    ) {
-      if (DEBUG) logInfo(E_TYPE, 'Drop zone unchanged, skipping update');
-      return;
-    }
-
     this.removePlaceholder();
     this.showPlaceholder(dropZone);
-    this.currentDropZone = dropZone;
-    if (!isKeyboard) this.gap = this.measureGap(dropZone);
     if (DEBUG) {
       const info = `${dropZone.position} of element ${dropZone.element.dataset['tabId'] || dropZone.element.dataset['groupId']}`;
       logInfo(E_TYPE, 'Placeholder updated at:', info);
     }
+  }
+
+  /** The placeholder element, made on first use. Its height is half a row's. */
+  private ensureMarker(): HTMLDivElement {
+    if (!this.placeholder) {
+      const height = this.getTabHeight(this.container);
+      this.placeholder = document.createElement('div');
+      this.placeholder.className = 'drop-placeholder';
+      this.placeholder.style.height = `${height * this.PLACEHOLDER_HEIGHT_FACTOR}px`;
+    }
+    return this.placeholder;
   }
 
   /**
@@ -261,41 +186,14 @@ export class DragPlaceholder {
    * @param dropZone - The position where the placeholder should appear.
    */
   private showPlaceholder(dropZone: DragPosition): void {
-    if (!this.placeholder) {
-      const height = this.getTabHeight(this.container);
-      this.placeholder = document.createElement('div');
-      this.placeholder.className = 'drop-placeholder';
-      this.placeholder.style.height = `${height * this.PLACEHOLDER_HEIGHT_FACTOR}px`;
-    }
-
+    const marker = this.ensureMarker();
     const parent = dropZone.element.parentNode as HTMLElement;
     if (dropZone.position === 'before') {
-      parent.insertBefore(this.placeholder, dropZone.element);
+      parent.insertBefore(marker, dropZone.element);
     } else {
-      parent.insertBefore(this.placeholder, dropZone.element.nextSibling || null);
+      parent.insertBefore(marker, dropZone.element.nextSibling || null);
     }
     if (DEBUG) logInfo(E_TYPE, 'Placeholder shown at:', dropZone.position);
-  }
-
-  /**
-   * How far the placeholder just shown at `dropZone` pushed the rows after it down: the shown edge of the next place
-   * whose row is in the list and has a box, minus its edge at drag start (one box read per change of place, not per
-   * move; the next frame needs that layout anyway). Measured, not assumed: it is 59 px at the default row spacing, 46 px
-   * at the very first place (the placeholder's 2 px top margin replaces the row's), and depends on the spacing setting.
-   * A hidden row has no box and is skipped. 0 when no place is after it: nothing is pushed.
-   */
-  private measureGap(dropZone: DragPosition): number {
-    const positions = this.dragPositions;
-    for (let i = positions.indexOf(dropZone) + 1; i > 0 && i < positions.length; i++) {
-      const next = positions[i]!;
-      if (!next.element.isConnected) continue;
-      const rect = next.element.getBoundingClientRect();
-      if (rect.height === 0) continue;
-      const shown = (next.position === 'after' ? rect.bottom : rect.top) + window.scrollY;
-      const pushed = shown - next.y;
-      return Number.isFinite(pushed) ? Math.max(0, pushed) : 0;
-    }
-    return 0;
   }
 
   /** Whether the placeholder is in the list: it is not after `removePlaceholder`, nor when the group it was in is gone, nor elsewhere in the page. */
@@ -307,7 +205,6 @@ export class DragPlaceholder {
    * Removes the placeholder from the DOM if it exists.
    */
   public removePlaceholder(): void {
-    this.gap = 0;
     if (this.placeholder && this.placeholder.parentNode) {
       this.placeholder.remove();
       if (DEBUG) logInfo(E_TYPE, 'Removed existing placeholder');

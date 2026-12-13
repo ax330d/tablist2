@@ -55,8 +55,11 @@ describe('P2: keyboard navigation is registered once, not per render', () => {
 });
 
 describe('P10: the drag listener is registered once', () => {
-  it('runs the drag handler once per drag event after three drag starts', async () => {
-    const handleDrag = jest.spyOn(DragDropManager.prototype as unknown as { handleDrag(): void }, 'handleDrag');
+  it('runs the dragover handler once per dragover event after three drag starts', async () => {
+    const handleDragOver = jest.spyOn(
+      DragDropManager.prototype as unknown as { handleDragOver(): void },
+      'handleDragOver',
+    );
     const page = buildPage({ tabs: [{ id: 1 }] });
     await render(page);
     const line = page.container.querySelector('.data-container') as HTMLElement;
@@ -69,11 +72,11 @@ describe('P10: the drag listener is registered once', () => {
       fire('dragend');
     }
     fire('dragstart');
-    handleDrag.mockClear();
-    fire('drag');
+    handleDragOver.mockClear();
+    fire('dragover');
 
-    expect(handleDrag).toHaveBeenCalledTimes(1);
-    handleDrag.mockRestore();
+    expect(handleDragOver).toHaveBeenCalledTimes(1);
+    handleDragOver.mockRestore();
   });
 });
 

@@ -121,6 +121,7 @@ export class KeyboardDrag {
     this.isKeyboardDragging = true;
     const isGroupDrag = element.classList.contains('tab-group-container');
     this.initializeDrag(element, isGroupDrag);
+    this.dragPlaceholder.dragPositions = this.dragPlaceholder.buildDragPositions();
 
     // Find the initial index based on the element's 'after' position
     this.currentDragIndex = this.dragPlaceholder.dragPositions.findIndex(
@@ -218,7 +219,7 @@ export class KeyboardDrag {
       logInfo(E_TYPE, 'Moving to position:', info);
     }
 
-    this.dragPlaceholder.updatePlaceholderPosition(undefined, true);
+    this.dragPlaceholder.updatePlaceholderPosition();
   }
 
   /**

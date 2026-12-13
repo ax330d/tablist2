@@ -453,8 +453,12 @@ async function longListEndingInGroup(): Promise<{ ids: number[]; group: number; 
     gsel,
   );
   await waitUntilGroupSettled(page, group, ids[19]!);
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  await waitUntil(page, () => scrollY + innerHeight >= document.documentElement.scrollHeight - 1);
+  // Scrolled to the bottom: each check scrolls again, because the page can still grow after a scroll (seen in slow mode,
+  // and a single scroll then never reached the bottom on CI, run 49103573380).
+  await waitUntil(page, () => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    return scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+  });
   await watchLiveDrag(page);
   const { x } = await startMouseDrag(page, ids[15]!);
   return { ids, group, x };

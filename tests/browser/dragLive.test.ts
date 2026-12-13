@@ -1,0 +1,326 @@
+/**
+ * M6 step 1: the places of a mouse drag come from the page as it is now. Each test holds the pointer at a fixed height
+ * (`pointAt`: the `dragover` at that height, then two animation frames), so the answer cannot depend on a search that
+ * "moves until it arrives". Fixed points are measured from the boxes of rows before the drag. docs/design.md §5.
+ */
+import type { Page } from 'puppeteer';
+import { type Session, startSession } from './helpers/session';
+import { seedGroup, seedTabs } from './helpers/seed';
+import { rowIds, rowSelector } from './helpers/tabs';
+import { edge, placeNow, pointAt, startMouseDrag, waitUntilGroupSettled, watchLiveDrag } from './helpers/drag';
+import { waitForValue, waitUntil } from './helpers/wait';
+
+let s: Session;
+let page: Page;
+beforeAll(async () => {
+  s = await startSession();
+});
+beforeEach(() => s.reset());
+afterAll(async () => {
+  await s?.close();
+});
+
+const chromeOrder = (): Promise<number[]> =>
+  s.run(async () => (await chrome.tabs.query({ currentWindow: true })).map((t) => t.id as number));
+const t = (id: number): string => `t${id}`;
+const ready = async (last: number, height = 1400): Promise<void> => {
+  ({ page } = await s.openPage());
+  await page.setViewport({ width: 1200, height });
+  await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), last);
+  await watchLiveDrag(page);
+};
+const moveAfter = (order: number[], moved: number, after: number): number[] => {
+  const rest = order.filter((id) => id !== moved);
+  return [...rest.slice(0, rest.indexOf(after) + 1), moved, ...rest.slice(rest.indexOf(after) + 1)];
+};
+
+// Red on 8d7c864: the hidden row's all-zero box wins and the place jumps to the end of the list. Green at M6 step 3.
+test.failing('a hidden row is never a place: Hide TabList on, page scrolled, the pointer held', async () => {
+  await s.run(async () => {
+    await chrome.storage.sync.set({ hide_tablist: true });
+  });
+  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J']);
+  await ready(ids[9]!, 500);
+  const [, b, , d] = ids as [number, number, number, number];
+  const scroll = Math.round((await edge(page, rowSelector(b))).bottom - 82);
+  await page.evaluate((y) => scrollTo(0, y), scroll);
+  await waitUntil(page, (y) => scrollY === y, scroll);
+  const before = await chromeOrder();
+  const { x } = await startMouseDrag(page, d);
+  await pointAt(page, x, 59); // B's bottom edge is at viewport 82: 59 is in B's lower half
+  // twice at the same height: the answer does not change
+  expect((await placeNow(page))?.prev).toBe(t(b));
+  await pointAt(page, x + 1, 59);
+  expect((await placeNow(page))?.prev).toBe(t(b));
+  await page.mouse.up();
+  await waitForValue(chromeOrder, moveAfter(before, d, b));
+});
+
+// Red on 8d7c864: the place stays at the closed row's old position. Green at M6 step 3.
+test.failing('a row that closes during the drag: the place stays at the row under the pointer', async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
+  await ready(ids[5]!);
+  const [a, b, c] = ids as [number, number, number];
+  const { x } = await startMouseDrag(page, a);
+  await pointAt(page, x, Math.round((await edge(page, rowSelector(a))).bottom));
+  await waitUntil(
+    page,
+    (id) =>
+      document.querySelector('.drop-placeholder')?.previousElementSibling?.getAttribute('data-tab-id') === String(id),
+    a,
+  );
+  await s.run(async (id) => void (await chrome.tabs.remove(id)), b);
+  await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"]`), b);
+  // no animation of ours is running yet (the glide comes in step 5; decision 7 covers a release inside it)
+  await waitUntil(page, () => document.getAnimations().every((a) => a.id !== 'glide'));
+  const box = await edge(page, rowSelector(c));
+  await pointAt(page, x, Math.round(box.top + box.height / 2 + 10)); // 10 px into the lower half of C
+  expect((await placeNow(page))?.prev).toBe(t(c));
+  const before = await chromeOrder();
+  await page.mouse.up();
+  await waitForValue(chromeOrder, moveAfter(before, a, c));
+});
+
+// Red on 8d7c864: Chrome scrolls with no drag event, so the place stays where the pointer was. Green at M6 step 3.
+test.failing(
+  'autoscroll with the pointer held at the bottom edge: after every scroll the place is next to the row under the pointer',
+  async () => {
+    const ids = await seedTabs(
+      s,
+      Array.from({ length: 40 }, (_, i) => `T${i}`),
+    );
+    await ready(ids[39]!, 500);
+    // Chrome scrolls the page with no drag event while the pointer rests near the edge (observed, Chrome for Testing 159).
+    // Two frames after each `scroll` event (the page's own frame has run by then) the page records how far the placeholder
+    // is from the pointer: it is a row (95 px) or less away, whatever the page's scroll. The last 150 px of the page are
+    // left out: the pointer is then below the last row.
+    await page.evaluate(() => {
+      const w = window as unknown as { __checks: Array<{ ok: boolean; y: number; away: number }> };
+      w.__checks = [];
+      window.addEventListener('scroll', () =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (scrollY + innerHeight > document.documentElement.scrollHeight - 150) return;
+            const r = document.querySelector('.drop-placeholder')?.getBoundingClientRect();
+            const away = r ? Math.abs((r.top + r.bottom) / 2 - 494) : Infinity;
+            w.__checks.push({ ok: away <= 95, y: Math.round(scrollY), away: Math.round(away) });
+          }),
+        ),
+      );
+    });
+    const { x } = await startMouseDrag(page, ids[2]!);
+    await page.mouse.move(x, 494, { steps: 10 });
+    type Checks = Array<{ ok: boolean; y: number; away: number }>;
+    await waitUntil(page, () => scrollY > 600 && (window as unknown as { __checks: Checks }).__checks.length >= 20);
+    const checks = await page.evaluate(() => (window as unknown as { __checks: Checks }).__checks);
+    await page.mouse.up();
+    expect(checks.filter((c) => !c.ok)).toEqual([]);
+    expect(checks.at(-1)!.y).toBeGreaterThan(600);
+  },
+);
+
+// Red on 8d7c864: the place stays inside the folded group and the tab joins it. Green at M6 step 3.
+test.failing(
+  'a group folds during the drag: the place leaves the folded group and the tab does not join it',
+  async () => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F', 'G']);
+    const g = await seedGroup(s, [ids[2]!, ids[3]!, ids[4]!], 'Trio');
+    await ready(ids[6]!);
+    await waitUntilGroupSettled(page, g, ids[4]!);
+    const { x } = await startMouseDrag(page, ids[0]!);
+    const d = await edge(page, rowSelector(ids[3]!));
+    await pointAt(page, x, Math.round(d.top + 60)); // between D and E, inside the group
+    expect((await placeNow(page))?.in).toBe('group');
+    await s.run(async (g) => void (await chrome.storage.session.set({ groupStates: { [g]: true } })), g);
+    // the fold is a CSS transition of the group's `max-height`: rows move until it ends, with no change of the DOM
+    await waitUntil(page, () => !!document.querySelector('.tab-group-container.collapsed'));
+    await waitUntil(page, () => document.getAnimations().every((a) => !(a instanceof CSSTransition)));
+    const seen = await pointAt(page, x, Math.round(d.top + 60)).then(() => placeNow(page));
+    expect(seen?.in).toBe('list');
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+    expect(await s.run(async (id) => (await chrome.tabs.get(id)).groupId, ids[0]!)).toBe(-1);
+  },
+);
+
+// With the placeholder in the flow it pushes the rows after it, so a pointer inside the band the placeholder occupies has
+// two stable places, by the way it came (decision 1, M6 Approach 2). At the middle of B, arriving from above the place
+// is before B (the placeholder is above B and has pushed it down: the pointer is over the placeholder); arriving from
+// below it is after B. What must hold in both: the drop lands where the placeholder is shown.
+test.each([
+  ['from above', 1, 'before'],
+  ['from below', -1, 'after'],
+] as const)('released at the middle of a row %s: the drop lands at the place shown', async (_direction, dir, side) => {
+  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
+  await ready(ids[4]!);
+  const [a, b, , d] = ids as [number, number, number, number];
+  const { x } = await startMouseDrag(page, d);
+  const box = await edge(page, rowSelector(b));
+  const mid = Math.round((box.top + box.bottom) / 2);
+  await page.mouse.move(x, mid - dir * 12, { steps: 10 });
+  await pointAt(page, x, mid - dir * 12);
+  await pointAt(page, x, mid - dir);
+  await pointAt(page, x, mid);
+  const place = await placeNow(page);
+  const before = await chromeOrder();
+  await page.mouse.up();
+  const expected = side === 'before' ? moveAfter(before, d, a) : moveAfter(before, d, b);
+  expect(place).toMatchObject(side === 'before' ? { next: t(b) } : { prev: t(b) });
+  await waitForValue(chromeOrder, expected);
+});
+
+test('a group dragged by its header is placed among the top-level rows only, never inside another group', async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
+  const g1 = await seedGroup(s, [ids[1]!, ids[2]!], 'One');
+  const g2 = await seedGroup(s, [ids[4]!, ids[5]!], 'Two');
+  await ready(ids[5]!);
+  await waitUntilGroupSettled(page, g1, ids[2]!);
+  const header = `[data-group-id="${g2}"] .tab-group-header`;
+  const hb = (await (await page.$(header))!.boundingBox())!;
+  const x = Math.round(hb.x + 20);
+  const y = Math.round(hb.y + hb.height / 2);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 20, { steps: 20 });
+  await waitUntil(page, () => !!document.querySelector('.dragging-group'));
+  // the middle of the first group's second tab: for a tab a place inside the group, for a group one of the two sides
+  const c = await edge(page, rowSelector(ids[2]!));
+  await pointAt(page, x, Math.round(c.top + c.height / 2 - 10));
+  const place = await placeNow(page);
+  expect(place?.in).toBe('list');
+  await page.mouse.up();
+  await waitUntil(page, () => !document.querySelector('.dragging-group'));
+  // Chrome's order: the tab of group Two moved as one block
+  const order = await s.run(async () =>
+    (await chrome.tabs.query({ currentWindow: true })).map((t) => [t.id, t.groupId]),
+  );
+  const groups = (order as Array<[number, number]>).filter(([id]) => ids.includes(id)).map(([, g]) => g);
+  expect(groups.join(',')).toMatch(new RegExp(`${g2},${g2}`)); // the two tabs of Two are still next to each other
+  expect((order as Array<[number, number]>).filter(([, g]) => g === g1).length).toBe(2);
+});
+
+test('a folded group is one place: before or after it, never inside, and it stays folded', async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
+  const g = await seedGroup(s, [ids[1]!, ids[2]!], 'Pair', 'blue', true);
+  await ready(ids[4]!);
+  const { x } = await startMouseDrag(page, ids[4]!);
+  const gb = await edge(page, `[data-group-id="${g}"]`);
+  // from below: the lower half is "after the group", then the upper half is "before it" (the placeholder is in the flow,
+  // so a pointer inside the band it takes has two places by the way it came: the test goes the way it names)
+  await pointAt(page, x, Math.round(gb.top + gb.height * 0.75));
+  expect(await placeNow(page)).toMatchObject({ in: 'list', prev: `g${g}` });
+  await pointAt(page, x, Math.round(gb.top + gb.height * 0.25));
+  expect(await placeNow(page)).toMatchObject({ in: 'list', next: `g${g}` });
+  await page.mouse.up();
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  expect(await s.run(async (id) => (await chrome.tabs.get(id)).groupId, ids[4]!)).toBe(-1);
+  expect(
+    await page.evaluate((g) => document.querySelector(`[data-group-id="${g}"]`)?.classList.contains('collapsed'), g),
+  ).toBe(true);
+});
+
+// Pinning a tab that Chrome moves to the front makes the page draw the list again, which ends the drag (a render that
+// replaces the dragged row, `cancelIfOriginGone`; observed on 8d7c864 and the prototype). The first tab is already in
+// front: pinning it moves nothing, so only `data-pinned` changes while the drag runs, the case this test is about.
+// Red on 8d7c864: the pinned boundary is the one at drag start, so the place is before the pinned row. Green at M6 step 3.
+test.failing(
+  'the first tab pinned during the drag: the boundary is the one now, not the one at the start',
+  async () => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D']);
+    await ready(ids[3]!);
+    const d = ids[3]!;
+    const first = (await rowIds(page))[0]!;
+    const { x } = await startMouseDrag(page, d);
+    await s.run(async (id) => void (await chrome.tabs.update(id, { pinned: true })), first);
+    await waitUntil(
+      page,
+      (id) => document.querySelector(`[data-tab-id="${id}"]`)?.getAttribute('data-pinned') === 'true',
+      first,
+    );
+    const top = await edge(page, '#tabs-container > :first-child');
+    await pointAt(page, x, Math.round(top.top + 5)); // above every row, where "before the first row" would be
+    const place = await placeNow(page);
+    // not before the pinned first row (Chrome would put the tab after the pinned ones): after it
+    expect(place).toMatchObject({ prev: t(first) });
+    const before = await chromeOrder();
+    await page.mouse.up();
+    const rest = before.filter((id) => id !== d);
+    await waitForValue(chromeOrder, [rest[0]!, d, ...rest.slice(1)]);
+    await waitForValue(() => rowIds(page), [rest[0]!, d, ...rest.slice(1)]);
+  },
+);
+
+test("the page's own tab is a row like the others, as a place and as the dragged row", async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C']);
+  await ready(ids[2]!);
+  const own = await page.evaluate(async () => (await chrome.tabs.getCurrent())!.id!);
+  const [a, , c] = ids as [number, number, number];
+  const moveBefore = (order: number[], moved: number, target: number): number[] => {
+    const rest = order.filter((id) => id !== moved);
+    return [...rest.slice(0, rest.indexOf(target)), moved, ...rest.slice(rest.indexOf(target))];
+  };
+  // as a place: C dragged to the top of the page's own tab's upper half
+  const start = await chromeOrder();
+  const ob = await edge(page, rowSelector(own));
+  const drag = await startMouseDrag(page, c);
+  await pointAt(page, drag.x, Math.round(ob.top + 8));
+  expect(await placeNow(page)).toMatchObject({ next: t(own) });
+  await page.mouse.up();
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  const afterFirst = moveBefore(start, c, own);
+  await waitForValue(chromeOrder, afterFirst);
+  await waitForValue(() => rowIds(page), afterFirst);
+  // as the dragged row: the page's own tab dragged to the lower half of A
+  const { x } = await startMouseDrag(page, own);
+  const ab = await edge(page, rowSelector(a));
+  await pointAt(page, x, Math.round(ab.bottom - 8));
+  expect(await placeNow(page)).toMatchObject({ prev: t(a) });
+  await page.mouse.up();
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  const afterSecond = moveAfter(afterFirst, own, a);
+  await waitForValue(chromeOrder, afterSecond);
+  await waitForValue(() => rowIds(page), afterSecond);
+});
+
+// Red on 8d7c864: the old top-fifth rule keeps the place after B above its middle (decision 2). Green at M6 step 3.
+test.failing('fractional row heights (79.37 px rows): the middle of a row is the middle as drawn', async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
+  await ready(ids[4]!);
+  // rows 79.6 px high are what the page has by default; this makes every box fractional and not a multiple of a pixel
+  await page.addStyleTag({
+    content: '.data-container { height: 79.37px !important; margin-top: 15.43px !important; }',
+  });
+  const [, b, , d] = ids as [number, number, number, number];
+  const { x } = await startMouseDrag(page, d);
+  const box = await page.$eval(rowSelector(b), (e) => {
+    const r = e.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom };
+  });
+  const mid = (box.top + box.bottom) / 2; // a fraction: 2 px either side are on a definite side
+  await page.mouse.move(x, Math.round(mid + 40), { steps: 10 });
+  await pointAt(page, x, Math.round(mid + 2));
+  expect(await placeNow(page)).toMatchObject({ prev: t(b) });
+  await pointAt(page, x, Math.round(mid - 2));
+  expect(await placeNow(page)).toMatchObject({ next: t(b) });
+  await page.mouse.up();
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+});
+
+// Red on 8d7c864: `drag` events keep placing the marker while the pointer is outside the list (the drop does nothing either way). Green at M6 step 3.
+test.failing.each([
+  ['above', -30],
+  ['below', 30],
+] as const)('the pointer %s the list: no place is shown and the drop moves nothing', async (side, dy) => {
+  const ids = await seedTabs(s, ['A', 'B', 'C']);
+  await ready(ids[2]!, 1000);
+  const { x } = await startMouseDrag(page, ids[0]!);
+  const list = await edge(page, '#tabs-container');
+  await pointAt(page, x, Math.round(list.top + 120)); // inside: a place is shown
+  expect(await placeNow(page)).not.toBeNull();
+  await pointAt(page, x, Math.round((side === 'above' ? list.top : list.bottom) + dy));
+  expect(await placeNow(page)).toBeNull();
+  const before = await chromeOrder();
+  await page.mouse.up();
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  expect(await chromeOrder()).toEqual(before);
+});

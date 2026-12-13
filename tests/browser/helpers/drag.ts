@@ -127,3 +127,60 @@ export async function dragTo(page: Page, tabId: number, at: DropAt): Promise<voi
   }
   await page.mouse.up();
 }
+
+/** The live-drag probe: the last `dragover` height and a count of animation frames, both kept by the page itself. */
+interface LiveProbe {
+  overY: number;
+  frames: number;
+}
+
+/**
+ * Installs the probe the fixed-point drag tests use: on `document` (so after the list's own listener) the height of every
+ * `dragover`, and a counter of animation frames. Frames are what the page's evaluation waits for (`pointAt`), so the
+ * counter is the ordering barrier: "two frames after the last `dragover`" means the page has had its frame for it.
+ */
+export async function watchLiveDrag(page: Page): Promise<void> {
+  // A page that is not in front gets no animation frames, and the waits of `pointAt` need them.
+  await page.bringToFront();
+  await page.evaluate(() => {
+    const live: LiveProbe = { overY: -1, frames: 0 };
+    (window as unknown as { __live: LiveProbe }).__live = live;
+    document.addEventListener('dragover', (e) => (live.overY = e.clientY));
+    const count = (): void => {
+      live.frames++;
+      requestAnimationFrame(count);
+    };
+    requestAnimationFrame(count);
+  });
+}
+
+/**
+ * Moves the pointer to the viewport height `y` (whole px) with the button down and holds it there: a last move to `y`
+ * comes after one past it, so the `dragover` that carries the position is at `y`, and the wait is for that event and then
+ * for two animation frames after it (the barrier of the "nothing happened" assertions: the page has had its frame).
+ */
+export async function pointAt(page: Page, x: number, y: number): Promise<void> {
+  await page.mouse.move(x, y, { steps: 10 });
+  await page.mouse.move(x + 1, y);
+  await page.mouse.move(x, y);
+  await waitUntil(page, (y) => (window as unknown as { __live: LiveProbe }).__live.overY === y, y);
+  const seen = await page.evaluate(() => (window as unknown as { __live: LiveProbe }).__live.frames);
+  await waitUntil(page, (seen) => (window as unknown as { __live: LiveProbe }).__live.frames >= seen + 2, seen);
+}
+
+/** The names of the rows around the drop placeholder (`t<id>`, `g<id>`, `-` for none) and where it sits, or null without one. */
+export function placeNow(page: Page): Promise<{ prev: string; next: string; in: 'list' | 'group' } | null> {
+  return page.evaluate(() => {
+    const name = (e: Element | null): string => {
+      const d = (e as HTMLElement | null)?.dataset;
+      return !d ? '-' : d['tabId'] ? `t${d['tabId']}` : d['groupId'] ? `g${d['groupId']}` : '?';
+    };
+    const p = document.querySelector('.drop-placeholder');
+    if (!p) return null;
+    return {
+      prev: name(p.previousElementSibling),
+      next: name(p.nextElementSibling),
+      in: p.parentElement?.classList.contains('tab-group-content') ? ('group' as const) : ('list' as const),
+    };
+  });
+}

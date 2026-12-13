@@ -238,6 +238,7 @@ export class DragDropManager {
     document.addEventListener('dragover', (e) => this.overPage(e), options);
     document.addEventListener('dragenter', (e) => this.overPage(e), options);
     document.addEventListener('drop', (e) => this.dropOutsideList(e), options);
+    document.addEventListener('dragleave', (e) => this.leftWindow(e), options);
     document.addEventListener('keydown', (e) => e.key === 'Escape' && this.endMouseDrag(), options);
     document.addEventListener(
       'visibilitychange',
@@ -277,6 +278,20 @@ export class DragDropManager {
     if (!hasNoPosition(e)) this.follower.point(e.clientY);
   }
 
+  /**
+   * The pointer left the browser window: Chrome fires `dragleave` with a null `relatedTarget` at the last target (observed
+   * in Chrome for Testing 159, from every side of the window). The HTML spec gives a `dragleave` a related target only when
+   * the target changed, and a null one otherwise: https://html.spec.whatwg.org/multipage/dnd.html#dnd. A release outside the
+   * window moves nothing, so the placeholder is taken out until the pointer comes back (the next `dragover` shows a place
+   * again).
+   * @param e - The dragleave event.
+   */
+  private leftWindow(e: DragEvent): void {
+    if (e.relatedTarget !== null || !this.isOwnDrag(e)) return;
+    this.follower.forget();
+    this.dragPlaceholder.removePlaceholder();
+  }
+
   /** A drop of this page's own drag on the page but not in the list (the band under it): handled like one in the list. */
   private dropOutsideList(e: DragEvent): void {
     if (e.target instanceof Node && this.container.contains(e.target)) return; // the list's own listener has it
@@ -312,7 +327,6 @@ export class DragDropManager {
     if (this.dragPlaceholder.isOutside(mouseY)) {
       this.follower.forget();
       this.dragPlaceholder.removePlaceholder();
-      this.dragPlaceholder.currentDropZone = null;
       if (DEBUG) logInfo(E_TYPE, 'Drag left container, cleaned up placeholder');
     }
   }
@@ -361,8 +375,6 @@ export class DragDropManager {
     }
 
     this.dragPlaceholder.removePlaceholder();
-    this.dragPlaceholder.dragPositions = [];
-    this.dragPlaceholder.currentDropZone = null;
     this.keyboard.clearState();
     this.dragState.draggedElement = null;
     if (DEBUG) logInfo(E_TYPE, 'Mouse drag operation ended');

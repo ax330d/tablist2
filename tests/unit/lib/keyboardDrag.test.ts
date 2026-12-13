@@ -1,11 +1,13 @@
 /**
  * The rules of a keyboard drag (M3 review finding 8): an active drag is cancelled independently of the focus and
  * when its row disappears, and its commands obey the same modifier, repeat and composition rules as the shortcuts.
- * Enter on a group header follows the same rules. jsdom has no layout; the drop position comes from the order of the
- * drag positions (see groupsAndDrag.test.ts).
+ * Enter on a group header follows the same rules. The places a key steps through are DropPlaces' list, read at each key
+ * press (M6 step 4): a tab that closes, hides, pins, or a group that folds or goes between two presses is seen by the next
+ * press. Places need no layout, so jsdom is enough; what Chrome does with the keys is in tests/browser.
  */
 import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
+import { logError } from '../../../src/js/lib/logging';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helpers/faviconsMock').faviconsMock());
@@ -54,6 +56,7 @@ function press(target: Element, key: string, mods: Mods = {}): KeyboardEvent {
   target.dispatchEvent(event);
   return event;
 }
+const logErrors = (): number => (logError as jest.Mock).mock.calls.length;
 const dragging = (page: { container: HTMLElement }) => page.container.querySelectorAll('.dragging, .dragging-group');
 const placeholder = (page: { container: HTMLElement }) => page.container.querySelector('.drop-placeholder');
 
@@ -317,5 +320,116 @@ describe('Enter on a group header follows the same rules', () => {
     press(page.header(), 'd');
     press(page.header(), 'Enter', { ctrl: true });
     expect(folded(page)).toBe(false);
+  });
+});
+
+/** Where the placeholder is, as the row it is before: `t<id>`, `g` for the group, `end` or `end-of-group`; hidden rows are not rows. */
+function whereIs(page: { container: HTMLElement }): string {
+  const marker = placeholder(page)!;
+  let next = marker.nextElementSibling;
+  while (next?.classList.contains('hidden')) next = next.nextElementSibling;
+  if (next) return (next as HTMLElement).dataset['tabId'] ? `t${(next as HTMLElement).dataset['tabId']}` : 'g';
+  return marker.parentElement === page.container ? 'end' : 'end-of-group';
+}
+
+describe('the keyboard steps through the places of the page as it is at each key press (M6 step 4)', () => {
+  it('visits every place in order and wraps round both ends; the first one is right after the dragged row', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    const seen = [whereIs(page)];
+    for (let i = 0; i < 8; i++) {
+      press(page.line(1), 'ArrowDown');
+      seen.push(whereIs(page));
+    }
+    expect(seen).toEqual(['t2', 't3', 'g', 't4', 't5', 'end-of-group', 'end', 't1', 't2']);
+    press(page.line(1), 'ArrowUp');
+    expect(whereIs(page)).toBe('t1');
+    press(page.line(1), 'ArrowUp');
+    expect(whereIs(page)).toBe('end');
+  });
+
+  it('a group is offered the places among the top-level rows only', async () => {
+    const page = await setup();
+    press(page.header(), 'd');
+    const seen = [whereIs(page)];
+    for (let i = 0; i < 4; i++) {
+      press(page.header(), 'ArrowDown');
+      seen.push(whereIs(page));
+    }
+    expect(seen).toEqual(['end', 't1', 't2', 't3', 'g']);
+  });
+
+  it('a row that closes above the placeholder between two presses: the next press starts from where the placeholder is', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    press(page.line(1), 'ArrowDown'); // before 3
+    page.line(2).remove();
+    press(page.line(1), 'ArrowDown');
+    expect(whereIs(page)).toBe('g');
+  });
+
+  it('the group the placeholder is in goes between two presses: the step starts from the dragged row', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    for (let i = 0; i < 3; i++) press(page.line(1), 'ArrowDown'); // before 4, inside the group
+    expect(whereIs(page)).toBe('t4');
+    page.container.querySelector('.tab-group-container')!.remove(); // the placeholder goes with it
+    expect(() => press(page.line(1), 'ArrowDown')).not.toThrow();
+    expect(placeholder(page)?.parentElement).toBe(page.container);
+    expect(whereIs(page)).toBe('t3'); // from after row 1 (before 2), one step down
+    expect(logErrors()).toBe(0);
+  });
+
+  it('a group that folds between two presses: its rows are no places, and the placeholder inside it is moved out', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    for (let i = 0; i < 3; i++) press(page.line(1), 'ArrowDown'); // before 4, inside the group
+    page.container.querySelector('.tab-group-container')!.classList.add('collapsed');
+    expect(() => press(page.line(1), 'ArrowDown')).not.toThrow();
+    expect(placeholder(page)?.parentElement).toBe(page.container);
+    expect(whereIs(page)).toBe('t3'); // its place is not one any more: one step on from after the dragged row (before 2)
+    const seen = [whereIs(page)];
+    for (let i = 0; i < 3; i++) {
+      press(page.line(1), 'ArrowDown');
+      seen.push(whereIs(page));
+    }
+    expect(seen).not.toContain('t4');
+    expect(seen).not.toContain('t5');
+    expect(seen).not.toContain('end-of-group');
+  });
+
+  it('a row hidden between two presses is no place', async () => {
+    const page = await setup();
+    press(page.line(1), 'd'); // before 2
+    page.line(2).classList.add('hidden');
+    press(page.line(1), 'ArrowDown');
+    expect(whereIs(page)).toBe('g');
+    press(page.line(1), 'ArrowUp');
+    press(page.line(1), 'ArrowUp');
+    expect(whereIs(page)).toBe('t1'); // not before the hidden row 2
+  });
+
+  it('a tab pinned between two presses moves the boundary: the places before it are gone', async () => {
+    const page = await setup();
+    press(page.line(3), 'd'); // before the group
+    press(page.line(3), 'ArrowUp'); // before 3
+    page.line(1).dataset['pinned'] = 'true';
+    press(page.line(3), 'ArrowUp');
+    expect(whereIs(page)).toBe('t2');
+    press(page.line(3), 'ArrowUp'); // before 1 would be before a pinned tab: Chrome would not take it
+    expect(whereIs(page)).toBe('end');
+  });
+
+  it('a pinned tab is offered the places among the pinned rows only', async () => {
+    const page = await setup();
+    page.line(1).dataset['pinned'] = 'true';
+    page.line(2).dataset['pinned'] = 'true';
+    press(page.line(2), 'd');
+    const seen = [whereIs(page)];
+    for (let i = 0; i < 3; i++) {
+      press(page.line(2), 'ArrowDown');
+      seen.push(whereIs(page));
+    }
+    expect(seen).toEqual(['t3', 't1', 't2', 't3']);
   });
 });

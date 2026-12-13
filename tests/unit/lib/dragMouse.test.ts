@@ -378,6 +378,50 @@ describe('the pointer outside the list', () => {
   });
 });
 
+describe('the pointer leaves the window (decision 9, open item)', () => {
+  // Chrome fires `dragleave` with a null `relatedTarget` then; one that moves onto another element has it set.
+  it('a dragleave with no related target, from anywhere on the page, takes the placeholder out and the pointer is forgotten', async () => {
+    const { over, page, fire, marker, line } = await startDrag();
+    over(100);
+    await frame();
+    expect(marker()).not.toBeNull();
+    fire(line(2), 'dragleave', { clientY: 50, relatedTarget: null });
+    expect(marker()).toBeNull();
+    page.container.insertBefore(document.createElement('div'), line(3));
+    await frame();
+    await frame();
+    expect(marker()).toBeNull();
+  });
+
+  it('the pointer coming back shows a place again', async () => {
+    const { over, fire, marker, line } = await startDrag();
+    over(100);
+    await frame();
+    fire(line(2), 'dragleave', { clientY: 50, relatedTarget: null });
+    over(100);
+    await frame();
+    expect(marker()).not.toBeNull();
+  });
+
+  it('a dragleave onto another element keeps the place', async () => {
+    const { over, fire, marker, line } = await startDrag();
+    over(100);
+    await frame();
+    fire(line(2), 'dragleave', { clientY: 50, relatedTarget: line(3) });
+    expect(marker()).not.toBeNull();
+  });
+
+  it('a dragleave of a drag that is not this page’s mouse drag leaves the placeholder alone', async () => {
+    const { over, page, marker } = await startDrag();
+    over(100);
+    await frame();
+    const foreign = new Event('dragleave', { bubbles: true });
+    Object.assign(foreign, { dataTransfer: { types: ['text/plain'] }, relatedTarget: null, clientY: 50 });
+    page.container.dispatchEvent(foreign);
+    expect(marker()).not.toBeNull();
+  });
+});
+
 describe('the end-of-list band (decision 9)', () => {
   // The list spans 0 to 120 and a row is 30 px: the band is 120 to 150. Past it, and above the list, nothing is placed.
   it.each([

@@ -1,7 +1,7 @@
 /**
  * The places where a dragged tab or group can land, read from the page as it is at the moment of the call: the drop
- * place for a pointer height (`placeAt`), every place in order (`listPlaces`, for the keyboard drag) and the place of the
- * drop placeholder itself (`placeOf`). A place is "in this list, before this row" (`Place`).
+ * place for a pointer height (`placeAt`), every place in order (`listPlaces`, for the keyboard drag, read at every key
+ * press) and the place of the drop placeholder itself (`placeOf`). A place is "in this list, before this row" (`Place`).
  * Does not draw the placeholder, listen to events, schedule frames or talk to Chrome (see DragPlaceholder, DragDropManager
  * and DropHandler), and keeps nothing between calls: no row is stored, so a row that closes, hides, folds or is pinned
  * between two calls is seen by the next one (docs/design.md §5, docs/milestones/M6.md).
@@ -106,7 +106,13 @@ function firstRow(parent: Element, marker: Element | null): HTMLElement | null {
 }
 
 const before = (row: HTMLElement): Place => ({ parent: row.parentElement as HTMLElement, before: row });
-const after = (row: HTMLElement, marker: Element | null): Place => ({
+/**
+ * The place right after `row`: before the next row that is shown, or the end of the row's parent. The keyboard drag
+ * starts here.
+ * @param row - A row or a group.
+ * @param marker - The drop placeholder when it is in the page (it is not a row).
+ */
+export const placeAfter = (row: HTMLElement, marker: Element | null): Place => ({
   parent: row.parentElement as HTMLElement,
   before: nextRow(row, marker),
 });
@@ -147,14 +153,14 @@ function inList(
     const inner = enter(next);
     if (inner !== undefined) return inner;
     const box = boxOf(next);
-    return y < (box.top + box.bottom) / 2 ? before(next) : after(next, marker);
+    return y < (box.top + box.bottom) / 2 ? before(next) : placeAfter(next, marker);
   }
   if (marker !== null && (prev === marker || next === marker)) return null;
   if (!next && !prev) return null;
-  if (!next) return after(prev!, marker);
+  if (!next) return placeAfter(prev!, marker);
   if (!prev) return before(next);
   const middle = (boxOf(prev).bottom + boxOf(next).top) / 2;
-  return y < middle ? after(prev, marker) : before(next);
+  return y < middle ? placeAfter(prev, marker) : before(next);
 }
 
 /** What a group offers to a pointer over it: before it, first in it, or null for the places among its rows. */

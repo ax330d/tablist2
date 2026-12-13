@@ -1,9 +1,13 @@
 /**
  * Keyboard drag of a tab or group: `d` starts, the arrow keys move the placeholder, Enter drops, Escape cancels.
+ * The arrow keys step through the places DropPlaces lists for the page as it is at the key press; nothing but the
+ * placeholder itself is kept between presses, so a tab that closes, a group that folds, a tab that is pinned or a row that
+ * is hidden between two presses is seen by the next one.
  * Shares the drag state, placeholder and drop handling with the mouse drag (see DragDropManager).
  * Does not handle mouse drags.
  */
 import { logError, DEBUG, logInfo } from './logging';
+import { listPlaces, placeAfter, placeOf, samePlace } from './DropPlaces';
 import { hasCommandModifier, isModalOpen, isTextFieldTarget, shortcutKey } from './shortcuts';
 import type { DragState } from './DragDropManager';
 import type { DragPlaceholder } from './DragPlaceholder';
@@ -14,7 +18,6 @@ const E_TYPE = 'KeyboardDrag';
 /** The keyboard side of drag and drop. */
 export class KeyboardDrag {
   private isKeyboardDragging: boolean = false; // Indicates if keyboard dragging is active
-  private currentDragIndex: number = -1; // Index of the current keyboard drag position
   /** Owner of the document listener of the running drag; aborted when the drag ends. */
   private commands: AbortController | null = null;
 
@@ -34,7 +37,6 @@ export class KeyboardDrag {
   /** Forgets a keyboard drag (a mouse drag ended). */
   public clearState(): void {
     this.isKeyboardDragging = false;
-    this.currentDragIndex = -1;
     this.commands?.abort();
     this.commands = null;
   }
@@ -67,8 +69,6 @@ export class KeyboardDrag {
   public cancelIfOriginGone(): boolean {
     if (!this.isKeyboardDragging || this.dragState.draggedElement?.isConnected) return false;
     this.dragPlaceholder.removePlaceholder();
-    this.dragPlaceholder.dragPositions = [];
-    this.dragPlaceholder.currentDropZone = null;
     this.dragState.draggedElement = null;
     this.clearState();
     return true;
@@ -121,52 +121,42 @@ export class KeyboardDrag {
     this.isKeyboardDragging = true;
     const isGroupDrag = element.classList.contains('tab-group-container');
     this.initializeDrag(element, isGroupDrag);
-    this.dragPlaceholder.dragPositions = this.dragPlaceholder.buildDragPositions();
-
-    // Find the initial index based on the element's 'after' position
-    this.currentDragIndex = this.dragPlaceholder.dragPositions.findIndex(
-      (pos) => pos.element === element && pos.position === 'after',
-    );
-    if (this.currentDragIndex === -1) {
-      // Fallback to closest position
-      const elementRect = element.getBoundingClientRect();
-      // The positions are in document coordinates (see DragPlaceholder), so the box gets the scroll offset too.
-      const elementY = elementRect.bottom + window.scrollY;
-      this.currentDragIndex = this.dragPlaceholder.dragPositions.reduce((closestIdx, pos, idx) => {
-        const currentPos = this.dragPlaceholder.dragPositions[closestIdx];
-        // If currentPos is null or undefined, treat it as "infinitely far" so idx wins if pos is valid
-        if (currentPos == null) return idx;
-        return Math.abs(pos.y - elementY) < Math.abs(currentPos.y - elementY) ? idx : closestIdx;
-      }, 0);
-    }
-
-    this.moveToCurrentIndex();
+    // The first place is the one right after the dragged row: dropping at once moves nothing.
+    this.dragPlaceholder.showAt(placeAfter(element, null));
     element.focus();
     this.commands?.abort();
     this.commands = new AbortController();
     // Capture phase on the document: before any listener of the page that would also act on the key.
     document.addEventListener('keydown', (e) => this.handleCommand(e), { capture: true, signal: this.commands.signal });
     if (DEBUG) {
-      const info = `${isGroupDrag ? 'group' : 'tab'}, ${element.dataset['groupId'] || element.dataset['tabId']}, at index ${this.currentDragIndex}`;
-      logInfo(E_TYPE, 'Keyboard drag started on:', info);
+      logInfo(
+        E_TYPE,
+        'Keyboard drag started on:',
+        `${isGroupDrag ? 'group' : 'tab'}, ${element.dataset['groupId'] || element.dataset['tabId']}`,
+      );
     }
   }
 
   /**
-   * Moves the placeholder up or down during keyboard dragging.
+   * Moves the placeholder up or down by one place, round the ends. The places are listed now and the placeholder's own place
+   * is looked up in them: it is where the page has it, not where it was at the last key. When the placeholder is not in the
+   * list (the group it was in is gone), the step starts from the place after the dragged row.
    * @param direction - Direction to move (-1 for up, 1 for down).
    */
   private moveKeyboardDrag(direction: number): void {
-    if (!this.dragState.draggedElement || !this.dragPlaceholder.placeholder) return;
-
-    // Steps over the places whose row has left the list (its tab closed during the drag), at most once round.
-    const positions = this.dragPlaceholder.dragPositions;
-    for (let tries = 0; tries < positions.length; tries++) {
-      this.currentDragIndex = this.wrapIndex(this.currentDragIndex + direction, positions.length);
-      if (positions[this.currentDragIndex]?.element.isConnected) break;
-    }
-    this.moveToCurrentIndex();
-    if (DEBUG) logInfo(E_TYPE, 'Keyboard moved to index:', this.currentDragIndex);
+    const source = this.dragState.draggedElement;
+    if (!source) return;
+    const ctx = this.dragPlaceholder.context();
+    const places = listPlaces(ctx);
+    if (places.length === 0) return;
+    const marker = ctx.marker;
+    const here = marker ? placeOf(marker) : placeAfter(source, null);
+    let index = places.findIndex((place) => samePlace(place, here));
+    if (index === -1) index = places.findIndex((place) => samePlace(place, placeAfter(source, marker)));
+    const target =
+      index === -1 ? (direction > 0 ? 0 : places.length - 1) : (index + direction + places.length) % places.length;
+    this.dragPlaceholder.showAt(places[target]!);
+    if (DEBUG) logInfo(E_TYPE, 'Keyboard moved to place:', `${target} of ${places.length}`);
   }
 
   /**
@@ -201,35 +191,6 @@ export class KeyboardDrag {
     dropPlaceholder.remove();
     this.resetDragState(draggedElement);
     if (DEBUG) logInfo(E_TYPE, 'Keyboard drag canceled');
-  }
-
-  /**
-   * Moves the placeholder to the current keyboard drag index.
-   */
-  private moveToCurrentIndex(): void {
-    const position = this.dragPlaceholder.dragPositions[this.currentDragIndex];
-    if (!position) {
-      logError(E_TYPE, 'Invalid drag position index:', this.currentDragIndex);
-      return;
-    }
-
-    this.dragPlaceholder.currentDropZone = position;
-    if (DEBUG) {
-      const info = `${position.position} of element ${position.element.dataset['tabId'] || position.element.dataset['groupId']}`;
-      logInfo(E_TYPE, 'Moving to position:', info);
-    }
-
-    this.dragPlaceholder.updatePlaceholderPosition();
-  }
-
-  /**
-   * Wraps the index around the array bounds for circular navigation.
-   * @param index - The current index.
-   * @param length - The length of the positions array.
-   * @returns The wrapped index.
-   */
-  private wrapIndex(index: number, length: number): number {
-    return (index + length) % length;
   }
 
   /**

@@ -233,7 +233,7 @@ export class TabManager {
     tabLine.classList.toggle('hidden', !!this.options.hide_tablist && !!tab.url && this.isOwnUrl(tab.url));
     tabLine.classList.toggle('discarded-tab', !!tab.discarded);
     tabLine.dataset['tabIndex'] = tab.index.toString();
-    // The drag reads it: Chrome keeps pinned tabs before the others (see DragPlaceholder.buildDragPositions).
+    // The drag reads it: Chrome keeps pinned tabs before the others (see DropPlaces).
     const pinned = tab.pinned ? 'true' : 'false';
     if (tabLine.dataset['pinned'] !== pinned) tabLine.dataset['pinned'] = pinned;
   }

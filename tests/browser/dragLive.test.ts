@@ -522,3 +522,33 @@ test('a short list: half a row below it is the end of the list; a row and a bit 
   await page.mouse.up();
   await waitUntil(page, () => !document.querySelector('.dragging'));
 });
+
+// Chrome fires `dragleave` with a null `relatedTarget` at the last target when the pointer leaves the window (observed in
+// Chrome for Testing 159 for all four sides; the HTML spec gives a `dragleave` a related target only when the target changed:
+// https://html.spec.whatwg.org/multipage/dnd.html#dnd). A release there moves nothing, so the box must not stay.
+test.each([
+  ['right', () => ({ x: 1300, y: 300 })],
+  ['below', (x: number) => ({ x, y: 1100 })],
+  ['above', (x: number) => ({ x, y: -20 })],
+] as const)(
+  'the pointer leaves the window (%s): the placeholder is taken out, a release moves nothing, coming back shows it again',
+  async (_side, out) => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D']);
+    await ready(ids[3]!, 1000);
+    const { x } = await startMouseDrag(page, ids[0]!);
+    const list = await edge(page, '#tabs-container');
+    await pointAt(page, x, Math.round(list.top + 150)); // inside: a place is shown
+    expect(await placeNow(page)).not.toBeNull();
+    const before = await chromeOrder();
+    const to = out(x);
+    await page.mouse.move(to.x, to.y, { steps: 12 });
+    await waitUntil(page, () => !document.querySelector('.drop-placeholder'));
+    await pointAt(page, x, Math.round(list.top + 150)); // back in
+    expect(await placeNow(page)).not.toBeNull();
+    await page.mouse.move(to.x, to.y, { steps: 12 });
+    await waitUntil(page, () => !document.querySelector('.drop-placeholder'));
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+    expect(await chromeOrder()).toEqual(before);
+  },
+);

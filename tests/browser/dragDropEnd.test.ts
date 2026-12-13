@@ -8,7 +8,7 @@ import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { rowSelector } from './helpers/tabs';
 import { barrierByClosing } from './helpers/tabs';
-import { edge, pointAt, startMouseDrag, waitUntilGroupSettled, watchLiveDrag } from './helpers/drag';
+import { edge, pointAt, startGroupDrag, startMouseDrag, waitUntilGroupSettled, watchLiveDrag } from './helpers/drag';
 import { waitForValue, waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -172,16 +172,10 @@ describe('the slide of the dropped row starts where the drag image was drawn', (
     await ready(ids[5]!);
     await waitUntilGroupSettled(page, g, ids[5]!);
     const header = `[data-group-id="${g}"] .tab-group-header`;
-    const hb = (await (await page.$(header))!.boundingBox())!;
     // The default drag image of a group is its header held where the button went down (HTML standard, `setDragImage`:
     // https://html.spec.whatwg.org/multipage/dnd.html#dom-datatransfer-setdragimage; `dragstart`'s `clientY` equals the
     // press point, observed in Chrome for Testing 159). The test measures the grab from the press itself.
-    const x = Math.round(hb.x + 20);
-    const pressY = Math.round(hb.y + hb.height / 2);
-    await page.mouse.move(x, pressY);
-    await page.mouse.down();
-    await page.mouse.move(x, pressY - 20, { steps: 20 });
-    await waitUntil(page, () => !!document.querySelector('.dragging-group'));
+    const { x, y: pressY, header: hb } = await startGroupDrag(page, g);
     const box = await edge(page, rowSelector(ids[0]!));
     await pointAt(page, x, Math.round(box.top + 8));
     await recordDrop(page, `[data-group-id="${g}"]`, header);

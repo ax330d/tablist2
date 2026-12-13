@@ -7,7 +7,15 @@ import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { rowIds, rowSelector } from './helpers/tabs';
-import { edge, placeNow, pointAt, startMouseDrag, waitUntilGroupSettled, watchLiveDrag } from './helpers/drag';
+import {
+  edge,
+  placeNow,
+  pointAt,
+  startGroupDrag,
+  startMouseDrag,
+  waitUntilGroupSettled,
+  watchLiveDrag,
+} from './helpers/drag';
 import { waitForValue, waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -181,14 +189,7 @@ test('a group dragged by its header is placed among the top-level rows only, nev
   const g2 = await seedGroup(s, [ids[4]!, ids[5]!], 'Two');
   await ready(ids[5]!);
   await waitUntilGroupSettled(page, g1, ids[2]!);
-  const header = `[data-group-id="${g2}"] .tab-group-header`;
-  const hb = (await (await page.$(header))!.boundingBox())!;
-  const x = Math.round(hb.x + 20);
-  const y = Math.round(hb.y + hb.height / 2);
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x, y - 20, { steps: 20 });
-  await waitUntil(page, () => !!document.querySelector('.dragging-group'));
+  const { x } = await startGroupDrag(page, g2);
   // the middle of the first group's second tab: for a tab a place inside the group, for a group one of the two sides
   const c = await edge(page, rowSelector(ids[2]!));
   await pointAt(page, x, Math.round(c.top + c.height / 2 - 10));
@@ -209,6 +210,8 @@ test('a folded group is one place: before or after it, never inside, and it stay
   const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
   const g = await seedGroup(s, [ids[1]!, ids[2]!], 'Pair', 'blue', true);
   await ready(ids[4]!);
+  // The page folds the group after the rows are drawn, and the rows below it move for 300 ms: the press must come after.
+  await waitUntil(page, (id) => !!document.querySelector(`[data-group-id="${id}"].collapsed`), g);
   const { x } = await startMouseDrag(page, ids[4]!);
   const gb = await edge(page, `[data-group-id="${g}"]`);
   // from below: the lower half is "after the group", then the upper half is "before it" (the placeholder is in the flow,
@@ -369,13 +372,7 @@ test.each([
   await waitUntilGroupSettled(page, g, ids[3]!);
   let x: number;
   if (groupDrag) {
-    const hb = (await (await page.$(`[data-group-id="${other}"] .tab-group-header`))!.boundingBox())!;
-    x = Math.round(hb.x + 20);
-    const y = Math.round(hb.y + hb.height / 2);
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x, y - 20, { steps: 20 });
-    await waitUntil(page, () => !!document.querySelector('.dragging-group'));
+    ({ x } = await startGroupDrag(page, other));
   } else {
     ({ x } = await startMouseDrag(page, ids[0]!));
   }

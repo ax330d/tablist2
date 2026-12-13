@@ -21,9 +21,9 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Page } from 'puppeteer';
 
 /** Pause between two questions. It paces the polling; it is not a wait for anything to happen. */
-const POLLING_MS = 50;
+export const POLLING_MS = 50;
 /** A condition that has not come true after this long is a failure. */
-const TIMEOUT_MS = 30_000;
+export const TIMEOUT_MS = 30_000;
 
 /** The page navigated while the question was asked: ask again. */
 const isNavigation = (err: unknown): boolean =>

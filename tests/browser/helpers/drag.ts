@@ -4,7 +4,7 @@
  */
 import type { Page } from 'puppeteer';
 import { rowSelector } from './tabs';
-import { waitUntil } from './wait';
+import { POLLING_MS, TIMEOUT_MS, waitUntil } from './wait';
 
 /**
  * Presses on the drag handle of a tab and starts the drag: moves 1 px at a time, 20 px in all, staying inside the
@@ -16,6 +16,8 @@ import { waitUntil } from './wait';
  * @returns The centre of the handle where the button went down.
  */
 export async function startMouseDrag(page: Page, tabId: number): Promise<{ x: number; y: number }> {
+  await page.bringToFront(); // a page that is not in front gets no animation frames
+  await waitForTransitions(page); // a row that is still moving (a group folding) is not where it was measured
   await page.hover(rowSelector(tabId));
   const box = await (await page.$(`${rowSelector(tabId)} .drag-handle`))?.boundingBox();
   if (!box) throw new Error('the drag handle has no box');
@@ -25,7 +27,80 @@ export async function startMouseDrag(page: Page, tabId: number): Promise<{ x: nu
   await page.mouse.down();
   await page.mouse.move(x, y + 20, { steps: 20 });
   await waitUntil(page, (selector) => !!document.querySelector(selector), `${rowSelector(tabId)}.dragging`);
+  await waitForPlaceholder(page, x, y + 20);
   return { x, y };
+}
+
+/**
+ * Presses on a group's header and starts the drag, 20 px up (the default drag image of a group is its header held where
+ * the button went down). Returns when the drag is fully started, like `startMouseDrag`.
+ * @returns The press point and the box of the header before the press.
+ */
+export async function startGroupDrag(
+  page: Page,
+  groupId: number,
+): Promise<{ x: number; y: number; header: { x: number; y: number; width: number; height: number } }> {
+  await page.bringToFront();
+  await waitForTransitions(page);
+  const header = await (await page.$(`[data-group-id="${groupId}"] .tab-group-header`))?.boundingBox();
+  if (!header) throw new Error('the group header has no box');
+  const x = Math.round(header.x + 20);
+  const y = Math.round(header.y + header.height / 2);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 20, { steps: 20 });
+  await waitUntil(page, () => !!document.querySelector('.dragging-group'));
+  await waitForPlaceholder(page, x, y - 20);
+  return { x, y, header };
+}
+
+/**
+ * Waits until the drag is fully started as far as the page shows it: the drop placeholder is in the list and the page has
+ * had two animation frames since. The page puts the placeholder in at the first frame after a `dragover`, and the drag may
+ * have started on the last move, with no `dragover` after it: while there is no placeholder the pointer is moved 1 px
+ * (and back), which sends one. A test that measures rows right after the drag started would otherwise measure them before
+ * the placeholder pushed them down (CI run 49105229992).
+ */
+async function waitForPlaceholder(page: Page, x: number, y: number): Promise<void> {
+  const deadline = Date.now() + TIMEOUT_MS;
+  for (let nudge = 1; !(await page.evaluate(() => !!document.querySelector('.drop-placeholder'))); nudge = -nudge) {
+    if (Date.now() > deadline) throw new Error(`Timed out after ${TIMEOUT_MS} ms waiting for the drop placeholder`);
+    await page.mouse.move(x + nudge, y);
+    await new Promise((resolve) => setTimeout(resolve, POLLING_MS)); // paces the nudges; waits for nothing
+  }
+  await page.mouse.move(x, y);
+  await page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+}
+
+/**
+ * Waits until no CSS transition runs on the page. A group that folds or unfolds moves every row below it for 300 ms (its
+ * `max-height` transition), and a test that measures a row, or presses where it was measured, must not do so meanwhile.
+ * A transition ends by itself; the wait asks the page's animation list and is bounded by `waitUntil`.
+ */
+async function waitForTransitions(page: Page): Promise<void> {
+  try {
+    await waitUntil(
+      page,
+      () => !document.getAnimations().some((a) => a instanceof CSSTransition && a.playState === 'running'),
+    );
+  } catch (err) {
+    // Seen once in slow mode and never reproduced: the timeout then names what still ran, for the next time.
+    const running = await page
+      .evaluate(() => {
+        const names = document
+          .getAnimations()
+          .filter((a): a is CSSTransition => a instanceof CSSTransition && a.playState === 'running')
+          .map((a) => {
+            const target = (a.effect as KeyframeEffect | null)?.target;
+            return `${a.transitionProperty} on ${target?.className || target?.tagName || '?'} at ${String(a.currentTime)} ms`;
+          });
+        return `${names.join('; ')} (page ${document.visibilityState})`;
+      })
+      .catch((reason: unknown) => `not readable: ${String(reason)}`);
+    throw new Error(`${err instanceof Error ? err.message : String(err)}; still running: ${running}`);
+  }
 }
 
 /** The top and bottom edge of an element, in viewport coordinates. */

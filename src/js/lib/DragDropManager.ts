@@ -9,6 +9,7 @@ import { GroupManager } from './GroupManager';
 import { logError, DEBUG, logInfo } from './logging';
 import { isModalOpen } from './shortcuts';
 
+import { DragMotion } from './DragMotion';
 import { DragFollower } from './DragFollower';
 import { DragPlaceholder } from './DragPlaceholder';
 import { DropHandler } from './DropHandler';
@@ -67,6 +68,9 @@ export class DragDropManager {
   /** Owner of everything the running mouse drag listens to or has scheduled; aborted on every end of the drag. */
   private dragEnd: AbortController | null = null;
   private readonly follower: DragFollower;
+  private readonly motion: DragMotion;
+  /** Where the browser holds the mouse drag's image from its top left (the point the pointer drags it by); null: not known. */
+  private grab: { x: number; y: number } | null = null;
 
   // Other instance properties
   private readonly dragPlaceholder: DragPlaceholder;
@@ -89,7 +93,8 @@ export class DragDropManager {
    */
   constructor(container: HTMLDivElement, groupManager: GroupManager) {
     this.container = container;
-    this.dragPlaceholder = new DragPlaceholder(container, this.dragState);
+    this.motion = new DragMotion(container, this.dragState);
+    this.dragPlaceholder = new DragPlaceholder(container, this.dragState, this.motion);
     this.follower = new DragFollower(container, (clientY) => this.followPointer(clientY));
     this.dropHandler = new DropHandler(container, groupManager, this.dragState, this.dragPlaceholder, (element) =>
       this.keyboard.resetDragState(element),
@@ -98,6 +103,7 @@ export class DragDropManager {
       this.dragState,
       this.dragPlaceholder,
       this.dropHandler,
+      this.motion,
       this.initializeDrag.bind(this),
     );
     this.setupEventListeners();
@@ -160,6 +166,7 @@ export class DragDropManager {
    * @param isGroupDrag - Whether the drag involves a group.
    */
   private initializeDrag(element: HTMLElement, isGroupDrag: boolean): void {
+    this.motion.finishAll(); // the last drop's slide may still run
     this.dragState.isGroupDrag = isGroupDrag;
     this.dragState.draggedElement = element;
     const draggingClass = isGroupDrag ? 'dragging-group' : 'dragging';
@@ -210,9 +217,16 @@ export class DragDropManager {
     dataTransfer.setData('text/plain', isGroupDrag ? element.dataset['groupId']! : element.dataset['tabId']!);
     dataTransfer.setData(OWN_DRAG_TYPE, '1');
 
-    if (!isGroupDrag) {
+    if (isGroupDrag) {
+      // Without `setDragImage` the image is the dragged node held where the button went down, and `dragstart`'s pointer is
+      // that press point (observed in Chrome for Testing 159).
+      // https://html.spec.whatwg.org/multipage/dnd.html#dom-datatransfer-setdragimage
+      const rect = groupHeader.getBoundingClientRect();
+      this.grab = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    } else {
       const rect = element.getBoundingClientRect();
       dataTransfer.setDragImage(element, rect.width - 130, rect.height / 2);
+      this.grab = { x: rect.width - 130, y: rect.height / 2 };
     }
 
     if (DEBUG) {
@@ -347,9 +361,13 @@ export class DragDropManager {
     if (!placeholder || !this.dragPlaceholder.isShown()) return;
 
     const targetContainer = placeholder.parentNode as HTMLElement;
-    targetContainer.insertBefore(this.dragState.draggedElement, placeholder);
-    this.dropHandler.handleDropLogic(this.dragState.draggedElement, targetContainer);
-    this.dropHandler.finalizeDrop(targetContainer);
+    const dropped = this.dragState.draggedElement;
+    const ghost = this.grab ? { x: e.clientX - this.grab.x, y: e.clientY - this.grab.y } : null;
+    this.motion.drop(placeholder, dropped, ghost, () => {
+      targetContainer.insertBefore(dropped, placeholder);
+      this.dropHandler.handleDropLogic(dropped, targetContainer);
+      this.dropHandler.finalizeDrop(targetContainer);
+    });
     if (DEBUG) logInfo(E_TYPE, 'Dropped element into container via mouse:', targetContainer);
   }
 

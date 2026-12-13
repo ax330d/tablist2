@@ -12,6 +12,7 @@ import { hasCommandModifier, isModalOpen, isTextFieldTarget, shortcutKey } from 
 import type { DragState } from './DragDropManager';
 import type { DragPlaceholder } from './DragPlaceholder';
 import type { DropHandler } from './DropHandler';
+import type { DragMotion } from './DragMotion';
 
 const E_TYPE = 'KeyboardDrag';
 
@@ -25,12 +26,14 @@ export class KeyboardDrag {
    * @param dragState - The drag state owned by DragDropManager.
    * @param dragPlaceholder - The placeholder of the drag.
    * @param dropHandler - Applies the drop.
+   * @param motion - Slides the dropped row into place.
    * @param initializeDrag - DragDropManager's common drag set-up.
    */
   constructor(
     private dragState: DragState,
     private dragPlaceholder: DragPlaceholder,
     private dropHandler: DropHandler,
+    private motion: DragMotion,
     private initializeDrag: (element: HTMLElement, isGroupDrag: boolean) => void,
   ) {}
 
@@ -174,9 +177,11 @@ export class KeyboardDrag {
       logError(E_TYPE, 'The drop placeholder is not in the list; the keyboard drag is cancelled');
       return;
     }
-    targetContainer.insertBefore(draggedElement, dropPlaceholder);
-    this.dropHandler.handleDropLogic(draggedElement, targetContainer);
-    this.dropHandler.finalizeDrop(targetContainer);
+    this.motion.drop(dropPlaceholder, draggedElement, null, () => {
+      targetContainer.insertBefore(draggedElement, dropPlaceholder);
+      this.dropHandler.handleDropLogic(draggedElement, targetContainer);
+      this.dropHandler.finalizeDrop(targetContainer);
+    });
     if (DEBUG) logInfo(E_TYPE, 'Keyboard drop completed');
   }
 

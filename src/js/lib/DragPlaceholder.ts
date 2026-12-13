@@ -6,6 +6,7 @@
  */
 import type { DragState } from './DragDropManager';
 import { placeAt, placeOf, samePlace, type Place, type PlaceContext } from './DropPlaces';
+import type { DragMotion } from './DragMotion';
 import { DEBUG, logInfo } from './logging';
 
 const E_TYPE = 'DragPlaceholder';
@@ -21,10 +22,12 @@ export class DragPlaceholder {
   /**
    * @param container - The root container element (#tabs-container).
    * @param dragState - The drag state owned by DragDropManager.
+   * @param motion - Glides the rows when the placeholder moves.
    */
   constructor(
     private container: HTMLDivElement,
     private dragState: DragState,
+    private motion: DragMotion,
   ) {}
 
   /**
@@ -88,7 +91,12 @@ export class DragPlaceholder {
   public showAt(place: Place): void {
     const marker = this.ensureMarker();
     if (marker.isConnected && samePlace(placeOf(marker), place)) return;
-    place.parent.insertBefore(marker, place.before);
+    this.motion.moving(() => {
+      // Taken out first: a node that is moved while it is in the page may not restart its CSS animation, and the fade-in
+      // must play on every move.
+      marker.remove();
+      place.parent.insertBefore(marker, place.before);
+    });
     if (DEBUG) logInfo(E_TYPE, 'Placeholder shown at:', place.before?.dataset['tabId'] ?? 'the end');
   }
 

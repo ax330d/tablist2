@@ -8,6 +8,7 @@ import type { KeyInput, Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { rowIds, rowSelector } from './helpers/tabs';
+import { waitForGlides } from './helpers/drag';
 import { waitForValue, waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -78,6 +79,7 @@ test('a group that folds while the placeholder is in it: the placeholder leaves 
   await startDrag(a);
   await press('ArrowDown'); // after A is before the group: one step on is inside it, before B
   expect(await whereIs()).toBe(t(b));
+  await waitForGlides(page); // a gliding header is not where the click would land
   await page.click(`[data-group-id="${group}"] .tab-group-header`);
   await waitUntil(
     page,

@@ -157,7 +157,8 @@ describe('a pointer at the very top of the viewport of a scrolled page', () => {
     const start = await startMouseDrag(page, ids[5]!);
     await pointAt(page, start.x, 90);
     expect(await placeNow(page)).toMatchObject({ prev: t(2) });
-    await pointAt(page, start.x, 0);
+    // Held in the top edge, Chrome autoscrolls the page after a short hold: no wait for the glides, read at once.
+    await pointAt(page, start.x, 0, false);
     expect(await placeNow(page)).toMatchObject({ prev: t(1) });
     await page.mouse.up();
     await waitUntil(page, () => !document.querySelector('.dragging'));

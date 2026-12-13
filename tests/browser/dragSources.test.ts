@@ -6,7 +6,7 @@
  */
 import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
-import { startMouseDrag } from './helpers/drag';
+import { startMouseDrag, waitForGlides } from './helpers/drag';
 import { seedTabs, seedWindow } from './helpers/seed';
 import { driverWindow, rowSelector, tabState, windowTabIds } from './helpers/tabs';
 import { waitForElement, waitUntil } from './helpers/wait';
@@ -106,6 +106,7 @@ test('finding 6: a favicon dragged out of the list during a keyboard drag keeps 
   await page.keyboard.press('d');
   await waitForElement(page, '.dragging');
   await waitForElement(page, '.drop-placeholder');
+  await waitForGlides(page); // the rows glide when the box appears; the press must land on the favicon
   await page.evaluate(() => {
     const w = window as unknown as { dragEvents: string[] };
     w.dragEvents = [];

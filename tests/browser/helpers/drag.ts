@@ -18,6 +18,7 @@ import { POLLING_MS, TIMEOUT_MS, waitUntil } from './wait';
 export async function startMouseDrag(page: Page, tabId: number): Promise<{ x: number; y: number }> {
   await page.bringToFront(); // a page that is not in front gets no animation frames
   await waitForTransitions(page); // a row that is still moving (a group folding) is not where it was measured
+  await waitForGlides(page);
   await page.hover(rowSelector(tabId));
   const box = await (await page.$(`${rowSelector(tabId)} .drag-handle`))?.boundingBox();
   if (!box) throw new Error('the drag handle has no box');
@@ -28,6 +29,7 @@ export async function startMouseDrag(page: Page, tabId: number): Promise<{ x: nu
   await page.mouse.move(x, y + 20, { steps: 20 });
   await waitUntil(page, (selector) => !!document.querySelector(selector), `${rowSelector(tabId)}.dragging`);
   await waitForPlaceholder(page, x, y + 20);
+  await waitForGlides(page); // the box appeared and the rows glide: what the test measures next must be at rest
   return { x, y };
 }
 
@@ -42,6 +44,7 @@ export async function startGroupDrag(
 ): Promise<{ x: number; y: number; header: { x: number; y: number; width: number; height: number } }> {
   await page.bringToFront();
   await waitForTransitions(page);
+  await waitForGlides(page);
   const header = await (await page.$(`[data-group-id="${groupId}"] .tab-group-header`))?.boundingBox();
   if (!header) throw new Error('the group header has no box');
   const x = Math.round(header.x + 20);
@@ -51,6 +54,7 @@ export async function startGroupDrag(
   await page.mouse.move(x, y - 20, { steps: 20 });
   await waitUntil(page, () => !!document.querySelector('.dragging-group'));
   await waitForPlaceholder(page, x, y - 20);
+  await waitForGlides(page);
   return { x, y, header };
 }
 
@@ -249,15 +253,18 @@ export async function watchLiveDrag(page: Page): Promise<void> {
 /**
  * Moves the pointer to the viewport height `y` (whole px) with the button down and holds it there: a last move to `y`
  * comes after one past it, so the `dragover` that carries the position is at `y`, and the wait is for that event and then
- * for two animation frames after it (the barrier of the "nothing happened" assertions: the page has had its frame).
+ * for two animation frames after it (the barrier of the "nothing happened" assertions: the page has had its frame) and
+ * for the glides the move started to end (`settle: false` skips that last wait: a pointer held in the top or bottom edge of
+ * the window makes Chrome scroll the page after a short hold, so a test that stays there must read at once).
  */
-export async function pointAt(page: Page, x: number, y: number): Promise<void> {
+export async function pointAt(page: Page, x: number, y: number, settle = true): Promise<void> {
   await page.mouse.move(x, y, { steps: 10 });
   await page.mouse.move(x + 1, y);
   await page.mouse.move(x, y);
   await waitUntil(page, (y) => (window as unknown as { __live: LiveProbe }).__live.overY === y, y);
   const seen = await page.evaluate(() => (window as unknown as { __live: LiveProbe }).__live.frames);
   await waitUntil(page, (seen) => (window as unknown as { __live: LiveProbe }).__live.frames >= seen + 2, seen);
+  if (settle) await waitForGlides(page); // rows the box pushed glide for 170 ms: what the test reads next is at rest
 }
 
 /** The names of the rows around the drop placeholder (`t<id>`, `g<id>`, `-` for none) and where it sits, or null without one. */
@@ -275,4 +282,57 @@ export function placeNow(page: Page): Promise<{ prev: string; next: string; in: 
       in: p.parentElement?.classList.contains('tab-group-content') ? ('group' as const) : ('list' as const),
     };
   });
+}
+
+/** One `Element.animate` call of the page that has the id `glide` (see `holdGlides`). */
+export interface GlideCall {
+  duration: number;
+  easing: string;
+  /** `data-tab-id`, or `g<group id>` for a group, or the class name of the element. */
+  target: string;
+}
+
+/**
+ * Makes every animation of the drag (id `glide`) start paused, as `hold.ts` holds a call: a test can then read where a
+ * row is drawn at the start of its glide or slide, and the animation is still there to look at when the test looks. Every
+ * `glide` call is recorded in `window.__glides`; `glideCalls` reads and empties it.
+ */
+export async function holdGlides(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __glides: GlideCall[] };
+    w.__glides = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (this: HTMLElement, ...args: Parameters<Element['animate']>) {
+      const a = animate.apply(this, args);
+      if (a.id === 'glide') {
+        const timing = a.effect!.getTiming();
+        const d = this.dataset;
+        w.__glides.push({
+          duration: Number(timing.duration),
+          easing: String(timing.easing),
+          target: d['tabId'] ? d['tabId'] : d['groupId'] ? `g${d['groupId']}` : this.className,
+        });
+        a.pause();
+      }
+      return a;
+    };
+  });
+}
+
+/** The `glide` animations started since the last call (see `holdGlides`). */
+export function glideCalls(page: Page): Promise<GlideCall[]> {
+  return page.evaluate(() => {
+    const w = window as unknown as { __glides: GlideCall[] };
+    return w.__glides.splice(0);
+  });
+}
+
+/**
+ * Waits until no animation of the drag (id `glide`) is running (one held paused by `holdGlides` does not count). A test
+ * that presses or drags on a row after the box moved must wait for the rows to settle, since a gliding row is drawn off
+ * its place for 170 ms. A glide ends by itself, so the wait is on the page's own animation list (and bounded by
+ * `waitUntil`), never on an animation's `finished` promise.
+ */
+export function waitForGlides(page: Page): Promise<void> {
+  return waitUntil(page, () => !document.getAnimations().some((a) => a.id === 'glide' && a.playState === 'running'));
 }

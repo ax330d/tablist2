@@ -115,8 +115,8 @@ const dropSeen = (page: Page) =>
 describe('the slide of the dropped row starts where the drag image was drawn', () => {
   // The browser draws a tab's drag image with its point (width - 130, height / 2) at the pointer (`setDragImage` in
   // DragDropManager), so its top is `clientY - height / 2` at the `drop`.
-  // Red on 8d7c864: no slide exists (no `glide` animation on the dropped row). Green at M6 step 5.
-  test.failing.each([
+  // Red on 8d7c864: no slide exists (no `glide` animation on the dropped row). Green since M6 step 5.
+  test.each([
     ['down', 'after', 4],
     ['up', 'before', 1],
   ] as const)('a tab dragged %s', async (_dir, side, targetIndex) => {
@@ -136,8 +136,8 @@ describe('the slide of the dropped row starts where the drag image was drawn', (
     expect(Math.abs(seen.top - (seen.y - h / 2))).toBeLessThanOrEqual(1);
   });
 
-  // Red on 8d7c864: no glide exists to hold. Green at M6 step 5.
-  test.failing('a tab dropped while rows are still gliding (the glides held at their start)', async () => {
+  // Red on 8d7c864: no glide exists to hold. Green since M6 step 5.
+  test('a tab dropped while rows are still gliding (the glides held at their start)', async () => {
     const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F', 'G']);
     await ready(ids[6]!);
     // Holds every animation of ours at its start, as `hold.ts` holds a call: the release then comes mid-glide for sure.
@@ -165,8 +165,8 @@ describe('the slide of the dropped row starts where the drag image was drawn', (
     expect(Math.abs(seen.top - (seen.y - h / 2))).toBeLessThanOrEqual(1);
   });
 
-  // Red on 8d7c864: no slide exists. Green at M6 step 5.
-  test.failing('a group dragged by its header: the header starts where the press held it', async () => {
+  // Red on 8d7c864: no slide exists. Green since M6 step 5.
+  test('a group dragged by its header: the header starts where the press held it', async () => {
     const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
     const g = await seedGroup(s, [ids[4]!, ids[5]!], 'Two');
     await ready(ids[5]!);

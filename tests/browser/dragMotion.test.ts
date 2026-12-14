@@ -216,3 +216,63 @@ describe('a new drag during the slide of a drop', () => {
     await page.mouse.up();
   });
 });
+
+// https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_colors/Forced_colors_mode: the system replaces the page's colours
+// with a few system colours and removes `box-shadow`, so a marker made only of a shadow or a tint disappears; a border
+// stays, in the colour `CanvasText`. The emulation of the media feature
+// (https://developer.chrome.com/docs/devtools/rendering/emulate-css#emulate_css_media_features) does the same in Chrome
+// for Testing 159 (observed: the borders below, black and #888 in the stylesheet, compute to CanvasText).
+describe('forced-colors: active', () => {
+  /** The top border of an element and the box it draws, and the two system colours the page sits on (`Canvas`, `CanvasText`). */
+  const look = (selector: string) =>
+    page.evaluate((sel) => {
+      const el = document.querySelector(sel)!;
+      const cs = getComputedStyle(el);
+      const box = el.getBoundingClientRect();
+      const system = (name: string): string => {
+        const probe = document.createElement('span');
+        probe.style.color = name;
+        document.body.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      };
+      return {
+        width: box.width,
+        height: box.height,
+        borderStyle: cs.borderTopStyle,
+        borderWidth: cs.borderTopWidth,
+        borderColor: cs.borderTopColor,
+        canvas: system('Canvas'),
+        canvasText: system('CanvasText'),
+      };
+    }, selector);
+
+  test('during a mouse drag the drop placeholder keeps its dashed edge and the dragged row its border, in the system colour', async () => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D']);
+    await ready(ids[3]!);
+    await page.emulateMediaFeatures([{ name: 'forced-colors', value: 'active' }]);
+    expect(await page.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
+    const [, b, , d] = ids as [number, number, number, number];
+    const { x } = await startMouseDrag(page, d);
+    await pointAt(page, x, Math.round((await top(rowSelector(b))) + 8));
+    const placeholder = await look('.drop-placeholder');
+    const dragged = await look(`${rowSelector(d)}.dragging`);
+    const rest = await look(rowSelector(b));
+    await page.mouse.up();
+    expect(placeholder.canvasText).not.toBe(placeholder.canvas); // the edge can be told from the page
+    expect(placeholder.width).toBeGreaterThan(0);
+    expect(placeholder.height).toBeGreaterThan(0);
+    expect([placeholder.borderStyle, placeholder.borderWidth, placeholder.borderColor]).toEqual([
+      'dashed',
+      '2px',
+      placeholder.canvasText,
+    ]);
+    expect([dragged.borderStyle, dragged.borderWidth, dragged.borderColor]).toEqual([
+      'solid',
+      '1px',
+      dragged.canvasText,
+    ]);
+    expect(rest.borderStyle).toBe('none'); // what marks the dragged row is the border: no other row has one
+  });
+});

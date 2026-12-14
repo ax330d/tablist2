@@ -1,7 +1,7 @@
 /**
  * The benchmark (`npm run bench`): real Chrome with hundreds of seeded tabs, timing a TabList page opening, a reload
- * burst, a create and close burst, a mouse drag, a favicon change and an idle page, for one or more builds of the
- * extension. Run by hand, never by `npm run check` or CI. Settings are checked before Chrome starts (settings.ts).
+ * burst, a create and close burst, four mouse drags (`drag`, `dragHeld`, `dragClose`, `dragBigGroup`), a favicon change
+ * and an idle page, for one or more builds of the extension. Run by hand, never by `npm run check` or CI. Settings are checked before Chrome starts (settings.ts).
  *
  * Environment:
  * - `BENCH_BUILDS`: builds to compare, `label=folder;label=folder` (unpacked extensions); the first is the reference.

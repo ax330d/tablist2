@@ -1,6 +1,7 @@
 /**
- * The measured cases: opening a TabList page, a reload burst, a create and close burst, a mouse drag, a favicon change
- * on web addresses, and an idle page. Each `run` does the case once on an already seeded window and returns numbers.
+ * The measured cases: opening a TabList page, a reload burst, a create and close burst, a mouse drag (over the seeded
+ * window; held in the bottom edge while the page autoscrolls; with tabs closing above the pointer; across a group of
+ * 300 tabs), a favicon change on web addresses, and an idle page. Each `run` does the case once on an already seeded window and returns numbers.
  * A stretch ends when the page shows the state it was meant to reach (see probe.ts), the state is checked again against
  * Chrome after the stretch, and the run throws when it is not the expected one, so a build that does less work fails the
  * case instead of scoring better. Tab events are made from the test process (drive.ts); the driver page is not used inside
@@ -8,8 +9,10 @@
  * Does not choose builds, count runs or print (see bench.bench.ts and report.ts).
  */
 import type { Page } from 'puppeteer';
-import { pageUrl } from '../../browser/helpers/seed';
+import { waitForGlides } from '../../browser/helpers/drag';
+import { pageUrl, seedGroup } from '../../browser/helpers/seed';
 import type { Session } from '../../browser/helpers/session';
+import { waitUntil } from '../../browser/helpers/wait';
 import { startBusy, startProfile, type Busy } from './cdp';
 import type { TabDriver } from './drive';
 import { iconColor, type FaviconServer } from '../../browser/helpers/faviconServer';
@@ -31,6 +34,15 @@ import {
   type ProbeData,
   type Tracking,
 } from './probe';
+import {
+  assertPlaceUnderPointer,
+  expectedAfterDrop,
+  expectWindow,
+  readPlace,
+  restoreWindow,
+  windowTabs,
+  type WindowTab,
+} from './dragChecks';
 import type { Seeded } from './seedMany';
 
 /** What a case gets. */
@@ -91,6 +103,18 @@ async function openMeasured(
   });
   if (!busy) throw new Error('openMeasured: the page was not prepared');
   return { page, busy, profile };
+}
+
+/** Waits until the list shows the tabs as Chrome has them now (after tabs were moved from outside the page); `finish` then checks it. */
+async function waitForList(ctx: CaseContext, page: Page): Promise<void> {
+  await waitUntil(
+    page,
+    (ids) => {
+      const rows = Array.from(document.querySelectorAll('#tabs-container .data-container'));
+      return rows.length === ids.length && rows.every((r, i) => r.getAttribute('data-tab-id') === String(ids[i]));
+    },
+    await tabIdsInOrder(ctx.s),
+  );
 }
 
 /**
@@ -185,6 +209,8 @@ async function stretch(
     tracking?: Tracking;
     deadlineMs?: number;
     profileName: string;
+    /** Runs right after the busy meter was read, before the drain: what must stop the page changing (a held drag's scroll). */
+    afterRead?: () => Promise<void>;
   },
 ): Promise<{ busy: Busy; probe: ProbeData; entries: Entries }> {
   const { page, busy } = measured;
@@ -196,6 +222,7 @@ async function stretch(
   if (options.goal) await finishInPage(page);
   else await endStretchInPage(page);
   const used = await busy.read();
+  await options.afterRead?.();
   if (profile && ctx.profileTo) await profile.stop(`${ctx.profileTo}-${options.profileName}`);
   await waitInPage(page, { kind: 'quiet', ms: 500 });
   const probe = await readProbe(page);
@@ -399,9 +426,9 @@ const DRAG_SOURCE = 2;
  * and gets within three rows of where the pointer went (`reachRows`, the pointer's travel divided by the height of a row);
  * inward it comes back to within two rows of the source. Throws otherwise.
  */
-function verifyPlaceholderPath(probe: ProbeData, sourceIndex: number, reachRows: number): number {
+function verifyPlaceholderPath(what: string, probe: ProbeData, sourceIndex: number, reachRows: number): number {
   const path = probe.placeholder;
-  if (path.length === 0) throw new Error('drag: the drop placeholder never appeared');
+  if (path.length === 0) throw new Error(`${what}: the drop placeholder never appeared`);
   const peak = path.reduce((best, p, i) => (p.y > (path[best] as (typeof path)[number]).y ? i : best), 0);
   const outward = path.slice(0, peak + 1);
   const inward = path.slice(peak);
@@ -409,13 +436,14 @@ function verifyPlaceholderPath(probe: ProbeData, sourceIndex: number, reachRows:
   const falls = inward.every((p, i) => i === 0 || p.index <= (inward[i - 1] as (typeof path)[number]).index + 1);
   const farthest = Math.max(...outward.map((p) => p.index));
   const end = (inward.at(-1) as (typeof path)[number]).index;
-  if (!rises || !falls) throw new Error('drag: the placeholder did not move in the direction of the pointer');
+  if (!rises || !falls) throw new Error(`${what}: the placeholder did not move in the direction of the pointer`);
   if (farthest < sourceIndex + Math.max(2, reachRows - 3))
     throw new Error(
-      `drag: the placeholder got ${farthest - sourceIndex} rows below the source, the pointer went ${reachRows} rows`,
+      `${what}: the placeholder got ${farthest - sourceIndex} rows below the source, the pointer went ${reachRows} rows`,
     );
-  if (!outward.some((p) => p.inGroup)) throw new Error('drag: the placeholder never entered a group');
-  if (end > sourceIndex + 2) throw new Error(`drag: the placeholder ended ${end - sourceIndex} rows below the source`);
+  if (!outward.some((p) => p.inGroup)) throw new Error(`${what}: the placeholder never entered a group`);
+  if (end > sourceIndex + 2)
+    throw new Error(`${what}: the placeholder ended ${end - sourceIndex} rows below the source`);
   return new Set(path.map((p) => `${p.index}/${p.inGroup}`)).size;
 }
 
@@ -428,114 +456,465 @@ function tabStates(s: Session): Promise<string[]> {
   );
 }
 
+/** Throws when a drag event did not reach the end of the page (something stopped it), which makes the run invalid. */
+function assertDragEventsReached(what: string, drags: ProbeData['drags']): void {
+  const incomplete = drags.filter((d) => !d.complete);
+  if (incomplete.length === 0) return;
+  const types = [...new Set(incomplete.map((d) => d.type))].join(', ');
+  throw new Error(
+    `${what}: ${incomplete.length} of ${drags.length} drag events did not reach the end of the page (${types}); the run is invalid`,
+  );
+}
+
 /**
- * A real mouse drag of one row by its handle: down 700 px through ungrouped rows and a group, and back. Drops at the start.
- * A run is invalid (it throws) when any drag event of the stretch did not reach the end of the page, when a kind of event
+ * A real mouse drag of one row by its handle on the page `measured`: down 700 px through ungrouped rows and a group, and
+ * back. Drops at the start. A run is invalid (it throws) when any drag event of the stretch did not reach the end of the page, when a kind of event
  * the drag must produce never came, when the placeholder's path is wrong, or when the tabs are not where they were.
  */
+async function mouseDrag(ctx: CaseContext, what: string, measured: Measured): Promise<Metrics> {
+  const { page } = measured;
+  await waitInPage(page, { kind: 'quiet', ms: 500 });
+  const sourceId = ctx.seeded.tabIds[DRAG_SOURCE] as number;
+  const row = `.data-container[data-tab-id="${sourceId}"]`;
+  await page.hover(row);
+  const box = await (await page.$(`${row} .drag-handle`))?.boundingBox();
+  if (!box) throw new Error(`${what}: the drag handle has no box`);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const viewport = await page.evaluate(() => window.innerHeight);
+  const steps = Math.floor((Math.min(720, viewport - 40 - y) - 20) / STEP_PX);
+  // Planned pointer heights: 20 px to start the drag (see tests/browser/dragDrop.test.ts, `startDrag`), down, back.
+  const heights = [
+    ...Array.from({ length: steps }, (_, i) => y + 20 + (i + 1) * STEP_PX),
+    ...Array.from({ length: steps + 3 }, (_, i) => y + 20 + (steps - 1 - i) * STEP_PX),
+  ];
+  await page.mouse.move(x, y);
+  const order = await tabIdsInOrder(ctx.s);
+  const tabsBefore = await tabStates(ctx.s);
+  // The height of one row: from the top of the source row to the top of the row after it.
+  const pitch = await page.evaluate((sel) => {
+    const source = document.querySelector(sel) as HTMLElement;
+    const next = source.nextElementSibling as HTMLElement | null;
+    return next
+      ? next.getBoundingClientRect().top - source.getBoundingClientRect().top
+      : source.getBoundingClientRect().height;
+  }, row);
+  let sentOverMs = 0;
+  const result = await stretch(ctx, measured, {
+    goal: null,
+    tracking: 'drag',
+    profileName: 'drag',
+    act: async () => {
+      await page.mouse.down();
+      await page.mouse.move(x, y + 20, { steps: 20 });
+      await waitInPage(page, { kind: 'dragging', id: sourceId });
+      // A fixed schedule: move i is sent at start + i * STEP_MS whatever the page is doing, so a slow handler cannot
+      // lower the rate of the input. The sends are collected and awaited at the end.
+      const start = performance.now();
+      const sends: Promise<void>[] = [];
+      for (const [i, height] of heights.entries()) {
+        const wait = start + i * STEP_MS - performance.now();
+        if (wait > 0) await pause(wait);
+        sends.push(page.mouse.move(x, height));
+      }
+      sentOverMs = performance.now() - start;
+      await Promise.all(sends);
+    },
+  });
+  await page.mouse.up();
+  await waitInPage(page, { kind: 'quiet', ms: 300 });
+  const drags = result.probe.drags;
+  assertDragEventsReached(what, drags);
+  const missing = REQUIRED_TYPES.filter((type) => !drags.some((d) => d.type === type));
+  if (missing.length > 0) throw new Error(`${what}: no ${missing.join(', ')} event came; the run is invalid`);
+  const positions = verifyPlaceholderPath(
+    what,
+    result.probe,
+    order.indexOf(sourceId),
+    Math.floor((steps * STEP_PX) / pitch),
+  );
+  const tabsAfter = await tabStates(ctx.s);
+  if (tabsAfter.join() !== tabsBefore.join()) {
+    const moved = tabsAfter.filter((t, i) => t !== tabsBefore[i]);
+    throw new Error(
+      `${what}: the drop left ${moved.length} tabs in another position or group, e.g. ${moved[0]} (was ${tabsBefore[tabsAfter.indexOf(moved[0] as string)]})`,
+    );
+  }
+  await finish(ctx, page, what);
+
+  const byType = (type: string) => drags.filter((d) => d.type === type);
+  const moves = drags.filter((d) => MOVE_TYPES.includes(d.type)).map((d) => d.ms);
+  const total = moves.reduce((sum, m) => sum + m, 0);
+  const firstAt = drags[0]?.at ?? 0;
+  const perType: Metrics = {};
+  for (const type of MOVE_TYPES) {
+    perType[`drag.${type}.count`] = byType(type).length;
+    perType[`drag.${type}.totalMs`] = byType(type).reduce((sum, d) => sum + d.ms, 0);
+  }
+  return {
+    'drag.requestedMoves': heights.length,
+    'drag.sentOverMs': sentOverMs,
+    'drag.deliveredMs': (drags.at(-1)?.at ?? firstAt) - firstAt,
+    ...perType,
+    'drag.positions': positions,
+    'drag.handlerTotalMs': total,
+    'drag.handlerMsPerEvent': total / moves.length,
+    'drag.handlerP95Ms': [...moves].sort((a, b) => a - b)[Math.floor(moves.length * 0.95)] as number,
+    'drag.handlerMaxMs': Math.max(...moves),
+    'dragstart.ms': byType('dragstart')[0]?.ms ?? 0,
+    ...busyNumbers(result.busy),
+    ...tails(result.entries),
+  };
+}
+
+/** A mouse drag over the seeded window. */
 const drag: BenchCase = {
   name: 'drag',
   primary: 'drag.handlerMsPerEvent',
   async run(ctx) {
+    return mouseDrag(ctx, 'drag', await openMeasured(ctx));
+  },
+};
+
+/** Two animation frames and the glides the last change started: the page is at rest, as a person would see it. */
+async function atRest(page: Page): Promise<void> {
+  await page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+  await waitForGlides(page);
+}
+
+/**
+ * Presses the source row's drag handle and starts the drag (20 px, like `mouseDrag`), on a page that is quiet.
+ * @returns The pointer's x and height now.
+ */
+async function beginDrag(measured: Measured, sourceId: number, what: string): Promise<{ x: number; y: number }> {
+  const { page } = measured;
+  await waitInPage(page, { kind: 'quiet', ms: 500 });
+  const row = `.data-container[data-tab-id="${sourceId}"]`;
+  await page.hover(row);
+  const box = await (await page.$(`${row} .drag-handle`))?.boundingBox();
+  if (!box) throw new Error(`${what}: the drag handle has no box`);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 20, { steps: 20 });
+  await waitInPage(page, { kind: 'dragging', id: sourceId });
+  return { x, y: y + 20 };
+}
+
+/**
+ * Moves the pointer to height `y` and leaves it there, button down. A last move to `y` comes after one past it, so the
+ * `dragover` that carries the position is at `y` (the probe records it); `settle` also waits for that event and for the
+ * page to be at rest, which a pointer in the edge of the window cannot do (Chrome scrolls the page from there).
+ */
+async function holdPointerAt(page: Page, x: number, y: number, settle: boolean): Promise<void> {
+  await page.mouse.move(x, y, { steps: 20 });
+  await page.mouse.move(x + 1, y);
+  await page.mouse.move(x, y);
+  if (!settle) return;
+  await waitUntil(
+    page,
+    (y) =>
+      (window as unknown as { __bench: { data: ProbeData } }).__bench.data.drags.some(
+        (d) => d.type === 'dragover' && d.y === y,
+      ),
+    y,
+  );
+  await atRest(page);
+}
+
+/**
+ * The end of a drag whose pointer rests at `pointerY`: the placeholder is where the layout puts it for that pointer,
+ * then the button goes up and Chrome has the tabs exactly where a drop at that place puts them (and nowhere else), then
+ * the dragged tab goes back. Throws otherwise.
+ * @returns How far the placeholder was from the pointer, in px.
+ */
+async function dropAndRestore(
+  ctx: CaseContext,
+  page: Page,
+  what: string,
+  sourceId: number,
+  pointerY: number,
+  before: WindowTab[],
+): Promise<number> {
+  await atRest(page);
+  const place = await readPlace(page, sourceId, pointerY);
+  assertPlaceUnderPointer(what, place);
+  const expected = expectedAfterDrop(before, sourceId, place);
+  await page.mouse.up();
+  await expectWindow(ctx.s, `${what}, after the drop`, expected);
+  await waitForList(ctx, page);
+  await restoreWindow(ctx.s, what, before, sourceId);
+  await waitForList(ctx, page);
+  await finish(ctx, page, what);
+  return place.awayPx;
+}
+
+/** How long the pointer is held in the bottom edge, and how far from the window's edge it is. */
+const HOLD_MS = 2000;
+const EDGE_PX = 8;
+/** The fewest px the page must have scrolled over the hold, or Chrome did not autoscroll and the run is invalid. */
+const MIN_SCROLL_PX = 500;
+
+/**
+ * A drag with the pointer held still in the bottom edge of the window: Chrome scrolls the page by itself, with no
+ * pointer move and no `dragover` for it, and the page has to keep the drop placeholder with the pointer (the frame
+ * loop and the scroll listener do that work). Measured over a fixed hold of `HOLD_MS`: the page's busy time, its long
+ * tasks and frames, and how far it scrolled. Then the scroll is stopped (`overflow: hidden` on the root: the scrolled
+ * position stays) and the run is invalid unless the page did scroll, the placeholder is the place under the pointer by
+ * the layout, and a drop there leaves the tabs as the placeholder says. The dragged tab is put back afterwards.
+ */
+const dragHeld: BenchCase = {
+  name: 'dragHeld',
+  primary: 'busy.taskMs',
+  async run(ctx) {
+    const what = 'dragHeld';
+    const baseline = await windowTabs(ctx.s);
     const measured = await openMeasured(ctx);
     const { page } = measured;
-    await waitInPage(page, { kind: 'quiet', ms: 500 });
     const sourceId = ctx.seeded.tabIds[DRAG_SOURCE] as number;
-    const row = `.data-container[data-tab-id="${sourceId}"]`;
-    await page.hover(row);
-    const box = await (await page.$(`${row} .drag-handle`))?.boundingBox();
-    if (!box) throw new Error('drag: the drag handle has no box');
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    const viewport = await page.evaluate(() => window.innerHeight);
-    const steps = Math.floor((Math.min(720, viewport - 40 - y) - 20) / STEP_PX);
-    // Planned pointer heights: 20 px to start the drag (see tests/browser/dragDrop.test.ts, `startDrag`), down, back.
-    const heights = [
-      ...Array.from({ length: steps }, (_, i) => y + 20 + (i + 1) * STEP_PX),
-      ...Array.from({ length: steps + 3 }, (_, i) => y + 20 + (steps - 1 - i) * STEP_PX),
-    ];
-    await page.mouse.move(x, y);
-    const order = await tabIdsInOrder(ctx.s);
-    const tabsBefore = await tabStates(ctx.s);
-    // The height of one row: from the top of the source row to the top of the row after it.
-    const pitch = await page.evaluate((sel) => {
-      const source = document.querySelector(sel) as HTMLElement;
-      const next = source.nextElementSibling as HTMLElement | null;
-      return next
-        ? next.getBoundingClientRect().top - source.getBoundingClientRect().top
-        : source.getBoundingClientRect().height;
-    }, row);
-    let sentOverMs = 0;
+    const { x } = await beginDrag(measured, sourceId, what);
+    const before = await windowTabs(ctx.s); // with the page's own tab, which `finish` closes
+    const edgeY = (await page.evaluate(() => window.innerHeight)) - EDGE_PX;
+    await holdPointerAt(page, x, edgeY, false);
+    let from = 0;
+    let to = 0;
     const result = await stretch(ctx, measured, {
       goal: null,
-      tracking: 'drag',
-      profileName: 'drag',
+      profileName: 'dragHeld',
       act: async () => {
-        await page.mouse.down();
-        await page.mouse.move(x, y + 20, { steps: 20 });
-        await waitInPage(page, { kind: 'dragging', id: sourceId });
-        // A fixed schedule: move i is sent at start + i * STEP_MS whatever the page is doing, so a slow handler cannot
-        // lower the rate of the input. The sends are collected and awaited at the end.
-        const start = performance.now();
-        const sends: Promise<void>[] = [];
-        for (const [i, height] of heights.entries()) {
-          const wait = start + i * STEP_MS - performance.now();
-          if (wait > 0) await pause(wait);
-          sends.push(page.mouse.move(x, height));
-        }
-        sentOverMs = performance.now() - start;
-        await Promise.all(sends);
+        from = await page.evaluate(() => window.scrollY);
+        await pause(HOLD_MS);
+        to = await page.evaluate(() => window.scrollY);
+      },
+      // The scroll must stop before the drain: while the page scrolls the placeholder keeps moving and it is never quiet.
+      afterRead: async () => {
+        await page.evaluate(() => void (document.documentElement.style.overflow = 'hidden'));
+        await waitUntil(
+          page,
+          () =>
+            new Promise<boolean>((done) => {
+              const at = window.scrollY;
+              setTimeout(() => done(window.scrollY === at), 200);
+            }),
+        );
       },
     });
-    await page.mouse.up();
-    await waitInPage(page, { kind: 'quiet', ms: 300 });
-    const drags = result.probe.drags;
-    const incomplete = drags.filter((d) => !d.complete);
-    if (incomplete.length > 0) {
-      const types = [...new Set(incomplete.map((d) => d.type))].join(', ');
+    const scrolled = to - from;
+    if (scrolled < MIN_SCROLL_PX)
       throw new Error(
-        `drag: ${incomplete.length} of ${drags.length} drag events did not reach the end of the page (${types}); the run is invalid`,
+        `${what}: the page scrolled ${scrolled} px in ${HOLD_MS} ms; Chrome did not autoscroll, the run is invalid`,
       );
-    }
-    const missing = REQUIRED_TYPES.filter((type) => !drags.some((d) => d.type === type));
-    if (missing.length > 0) throw new Error(`drag: no ${missing.join(', ')} event came; the run is invalid`);
-    const positions = verifyPlaceholderPath(
-      result.probe,
-      order.indexOf(sourceId),
-      Math.floor((steps * STEP_PX) / pitch),
-    );
-    const tabsAfter = await tabStates(ctx.s);
-    if (tabsAfter.join() !== tabsBefore.join()) {
-      const moved = tabsAfter.filter((t, i) => t !== tabsBefore[i]);
-      throw new Error(
-        `drag: the drop left ${moved.length} tabs in another position or group, e.g. ${moved[0]} (was ${tabsBefore[tabsAfter.indexOf(moved[0] as string)]})`,
-      );
-    }
-    await finish(ctx, page, 'drag');
-
-    const byType = (type: string) => drags.filter((d) => d.type === type);
-    const moves = drags.filter((d) => MOVE_TYPES.includes(d.type)).map((d) => d.ms);
-    const total = moves.reduce((sum, m) => sum + m, 0);
-    const firstAt = drags[0]?.at ?? 0;
-    const perType: Metrics = {};
-    for (const type of MOVE_TYPES) {
-      perType[`drag.${type}.count`] = byType(type).length;
-      perType[`drag.${type}.totalMs`] = byType(type).reduce((sum, d) => sum + d.ms, 0);
-    }
+    const away = await dropAndRestore(ctx, page, what, sourceId, edgeY, before);
+    await expectWindow(ctx.s, `${what}, after the page closed`, baseline);
     return {
-      'drag.requestedMoves': heights.length,
-      'drag.sentOverMs': sentOverMs,
-      'drag.deliveredMs': (drags.at(-1)?.at ?? firstAt) - firstAt,
-      ...perType,
-      'drag.positions': positions,
-      'drag.handlerTotalMs': total,
-      'drag.handlerMsPerEvent': total / moves.length,
-      'drag.handlerP95Ms': [...moves].sort((a, b) => a - b)[Math.floor(moves.length * 0.95)] as number,
-      'drag.handlerMaxMs': Math.max(...moves),
-      'dragstart.ms': byType('dragstart')[0]?.ms ?? 0,
+      'held.scrolledPx': scrolled,
+      'held.busyMsPer1000Px': result.busy.taskMs / (scrolled / 1000),
+      'held.placeAwayPx': away,
+      'held.dragEvents': result.probe.drags.length,
       ...busyNumbers(result.busy),
       ...tails(result.entries),
     };
+  },
+};
+
+/** Tabs closed above a held pointer. */
+const CLOSED = 4;
+/** How far below the dragged row's first position the pointer is held, and how far from the window's bottom it stays at most (out of the autoscroll edge). */
+const HELD_BELOW_PX = 40;
+const HELD_ABOVE_BOTTOM_PX = 100;
+
+/**
+ * A drag with the pointer held still over the list while tabs above it close (made for the case, in front of the dragged
+ * tab, and closed from the test process like the create and close case): the rows move under the pointer and the page has
+ * to move the placeholder to the place that is under it now. Measured from the closing until
+ * the page has shown the rows gone and is quiet: the page's busy time, long tasks and frames. The run is invalid unless
+ * the closed rows are gone, the window is the seeded window again, the placeholder is the place under the pointer by
+ * the layout, and a drop there leaves the tabs as the placeholder says. The dragged tab is put back afterwards.
+ */
+const dragClose: BenchCase = {
+  name: 'dragClose',
+  primary: 'busy.taskMs',
+  async run(ctx) {
+    const what = 'dragClose';
+    const baseline = await windowTabs(ctx.s);
+    const sourceId = ctx.seeded.tabIds[DRAG_SOURCE] as number;
+    const sourceAt = (baseline.find((t) => t.id === sourceId) as WindowTab).index;
+    const run = burstCounter++;
+    const urls = await Promise.all(
+      Array.from({ length: CLOSED }, (_, i) =>
+        pageUrl(ctx.s, `drag close ${run} ${i}`, `<link rel="icon" href="${FAVICONS[i % FAVICONS.length]}">`),
+      ),
+    );
+    const targetIds = await ctx.drive.create(urls);
+    // The tabs have Chrome ids once their pages are complete; they are moved in front of the dragged tab.
+    await waitUntil(
+      ctx.s.driver,
+      async (urls: string[]) => {
+        const tabs = await chrome.tabs.query({ currentWindow: true });
+        return urls.every((u) => tabs.some((t) => t.url === u && t.status === 'complete'));
+      },
+      urls,
+    );
+    const ids = await ctx.s.run(
+      async (urls, index) => {
+        const tabs = await chrome.tabs.query({ currentWindow: true });
+        const found = urls.map((u) => tabs.find((t) => t.url === u)?.id as number);
+        await chrome.tabs.move(found, { index });
+        return found;
+      },
+      urls,
+      sourceAt,
+    );
+    const placed = await windowTabs(ctx.s);
+    const movedAt = (placed.find((t) => t.id === sourceId) as WindowTab).index;
+    if (
+      movedAt !== sourceAt + CLOSED ||
+      placed.filter((t) => ids.includes(t.id) && t.index < movedAt).length !== CLOSED
+    )
+      throw new Error(`${what}: the tabs to close are not in front of the dragged tab`);
+
+    const measured = await openMeasured(ctx);
+    const { page } = measured;
+    const withPage = await windowTabs(ctx.s);
+    const { x, y } = await beginDrag(measured, sourceId, what);
+    const pointerY = Math.min(
+      y + HELD_BELOW_PX,
+      (await page.evaluate(() => window.innerHeight)) - HELD_ABOVE_BOTTOM_PX,
+    );
+    await holdPointerAt(page, x, pointerY, true);
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    const result = await stretch(ctx, measured, {
+      goal: null,
+      profileName: 'dragClose',
+      act: async () => {
+        await armInPage(page, { kind: 'close', ids });
+        await ctx.drive.close(targetIds);
+        await finishInPage(page);
+        await waitInPage(page, { kind: 'quiet', ms: 400 });
+      },
+    });
+    const scrollAfter = await page.evaluate(() => window.scrollY);
+    if (scrollAfter !== scrollBefore)
+      throw new Error(
+        `${what}: the page scrolled from ${scrollBefore} to ${scrollAfter}; the pointer was not at rest, the run is invalid`,
+      );
+    const rest = withPage.filter((t) => !ids.includes(t.id)).map((t, index) => ({ ...t, index }));
+    await expectWindow(ctx.s, `${what}, after the tabs closed`, rest);
+    const away = await dropAndRestore(ctx, page, what, sourceId, pointerY, rest);
+    await expectWindow(ctx.s, `${what}, after the page closed`, baseline);
+    return {
+      'close.placeAwayPx': away,
+      'close.events': result.entries.events.length,
+      'close.dragEvents': result.probe.drags.length,
+      ...busyNumbers(result.busy),
+      ...tails(result.entries),
+    };
+  },
+};
+
+/** Tabs in the one open group of `dragBigGroup`. */
+const BIG_GROUP = 300;
+
+/**
+ * Makes one open group of `BIG_GROUP` new tabs just above the first group of the seeded window, runs `body`, and takes
+ * the group apart by closing its tabs; the window must then be exactly what it was (order, positions, groups), or the
+ * run fails: the cases that follow see the window they always saw.
+ */
+async function withBigGroup<T>(ctx: CaseContext, what: string, body: (group: number) => Promise<T>): Promise<T> {
+  const baseline = await windowTabs(ctx.s);
+  const firstGrouped = baseline.find((t) => t.groupId !== -1) as WindowTab;
+  const run = burstCounter++;
+  const urls = await Promise.all(
+    Array.from({ length: BIG_GROUP }, (_, i) =>
+      pageUrl(ctx.s, `big group ${run} ${i}`, `<link rel="icon" href="${FAVICONS[i % FAVICONS.length]}">`),
+    ),
+  );
+  // All at the same position: each new tab goes in front of the earlier ones, so the block stays together.
+  const ids = await ctx.s.run(
+    (urls, index) =>
+      Promise.all(urls.map(async (url) => (await chrome.tabs.create({ url, active: false, index })).id as number)),
+    urls,
+    firstGrouped.index,
+  );
+  let result: T;
+  try {
+    await waitUntil(
+      ctx.s.driver,
+      async (ids: number[]) => {
+        const tabs = await Promise.all(ids.map((id) => chrome.tabs.get(id)));
+        return tabs.every((t) => t.status === 'complete');
+      },
+      ids,
+    );
+    await ctx.s.run(async (ids) => {
+      await Promise.all(ids.map((id) => chrome.tabs.discard(id)));
+    }, ids);
+    const group = await seedGroup(ctx.s, ids, 'Big group', 'blue', false);
+    const members = (await windowTabs(ctx.s)).filter((t) => t.groupId === group);
+    const first = members[0]?.index ?? -1;
+    if (members.length !== BIG_GROUP || members.at(-1)?.index !== first + BIG_GROUP - 1 || first !== firstGrouped.index)
+      throw new Error(`${what}: the big group is not ${BIG_GROUP} tabs together above the first group`);
+    result = await body(group);
+  } catch (err) {
+    // The run already failed: close the tabs, keep the first error, and say if closing failed too.
+    await removeTabs(ctx, ids).catch((closing: unknown) =>
+      console.error(`${what}: closing the big group failed`, closing),
+    );
+    throw err;
+  }
+  await removeTabs(ctx, ids);
+  await expectWindow(ctx.s, `${what}, after the big group was taken apart`, baseline);
+  return result;
+}
+
+/** Tabs closed by one `chrome.tabs.remove` call: one call for hundreds of tabs ran past the 20 s protocol timeout under load. */
+const REMOVE_BATCH = 25;
+
+/**
+ * Closes tabs, `REMOVE_BATCH` at a time, one protocol call for each, so that no call waits for Chrome long enough to hit
+ * the protocol timeout; a caller that needs the window as it was polls for it (`expectWindow`, with a deadline).
+ * https://developer.chrome.com/docs/extensions/reference/api/tabs#method-remove
+ */
+async function removeTabs(ctx: CaseContext, ids: number[]): Promise<void> {
+  for (let from = 0; from < ids.length; from += REMOVE_BATCH) {
+    await ctx.s.run(
+      async (batch) => {
+        await chrome.tabs.remove(batch);
+      },
+      ids.slice(from, from + REMOVE_BATCH),
+    );
+  }
+}
+
+/**
+ * The drag of `drag` (down 700 px and back, dropped at the start), over a window that also has one open group of 300
+ * tabs in front of the seeded groups: the pointer crosses its header and runs through its rows, so every per-pointer
+ * cost that grows with the length of an open group shows. The run is invalid on the checks of `drag`, and when the
+ * group is not 300 rows in the list; the window is checked to be the seeded window again after the group is gone.
+ */
+const dragBigGroup: BenchCase = {
+  name: 'dragBigGroup',
+  primary: 'busy.taskMs',
+  async run(ctx) {
+    const what = 'dragBigGroup';
+    return withBigGroup(ctx, what, async (group) => {
+      const measured = await openMeasured(ctx);
+      await waitInPage(measured.page, { kind: 'quiet', ms: 500 }); // the box of a new group grows into place (a CSS transition)
+      // Open: the group's box is as tall as its rows (a folded group's box has the height of its header).
+      const shown = await measured.page.$eval(`.tab-group-container[data-group-id="${group}"]`, (box) => ({
+        rows: box.querySelectorAll('.data-container[data-tab-id]').length,
+        rowHeight: box.querySelector('.data-container[data-tab-id]')?.getBoundingClientRect().height ?? 0,
+        height: box.getBoundingClientRect().height,
+      }));
+      if (shown.rows !== BIG_GROUP || !(shown.rowHeight > 0) || shown.height < BIG_GROUP * shown.rowHeight)
+        throw new Error(
+          `${what}: the list shows ${shown.rows} rows in a box ${Math.round(shown.height)} px tall (rows ${Math.round(shown.rowHeight)} px) for the big group: it is not ${BIG_GROUP} rows, open`,
+        );
+      return mouseDrag(ctx, what, measured);
+    });
   },
 };
 
@@ -875,4 +1254,14 @@ async function navigatedSites(
 }
 
 /** All cases in the order they run. The favicon case is last: it adds web tabs to the window. */
-export const ALL_CASES: BenchCase[] = [open, idle, reload, createClose, drag, favicon];
+export const ALL_CASES: BenchCase[] = [
+  open,
+  idle,
+  reload,
+  createClose,
+  drag,
+  dragHeld,
+  dragClose,
+  dragBigGroup,
+  favicon,
+];

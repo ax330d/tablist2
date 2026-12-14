@@ -1,4 +1,5 @@
 import {
+  dropVerdict,
   layoutTop,
   listPlaces,
   placeAt,
@@ -379,5 +380,86 @@ describe('samePlace', () => {
     expect(samePlace({ parent: container, before: $('a') }, { parent: container, before: $('a') })).toBe(true);
     expect(samePlace({ parent: container, before: $('a') }, { parent: container, before: $('b') })).toBe(false);
     expect(samePlace({ parent: container, before: null }, null)).toBe(false);
+  });
+});
+
+describe('dropVerdict: what a drop at the box does (decisions 11 and 13)', () => {
+  /** The box put right before `before` (or at the end) of `parent`, and the verdict for the dragged `source`. */
+  function verdict(source: string, parent: HTMLElement, before: string | null, over: Partial<PlaceContext> = {}) {
+    const m = marker();
+    parent.insertBefore(m, before ? $(before) : null);
+    return dropVerdict(ctx({ marker: m, source: $(source), ...over }));
+  }
+  // a, b, group G (c, d), e
+  beforeEach(plainList);
+
+  test('no box in the list: refused', () => {
+    expect(dropVerdict(ctx({ marker: null, source: $('a') }))).toBe('refused');
+    expect(dropVerdict(ctx({ marker: marker(), source: $('a') }))).toBe('refused'); // a box that is not in the list
+  });
+
+  test.each([
+    ['right before the dragged row', 'a', 'a'],
+    ['right after the dragged row (before the next row)', 'a', 'b'],
+  ])('%s: stays', (_name, source, before) => {
+    expect(verdict(source, container, before)).toBe('stays');
+  });
+
+  test('the own place is the same gap when a hidden row lies between the dragged row and the next shown one', () => {
+    $('b').classList.add('hidden');
+    container.insertBefore(row('h', 'hidden'), $('G')); // a, b(hidden), h(hidden), G
+    expect(verdict('a', container, 'G')).toBe('stays');
+  });
+
+  test.each([
+    ['another place in the list', 'a', 'G'],
+    ['the end of the list', 'a', null],
+  ])('%s: moves', (_name, source, before) => {
+    expect(verdict(source, container, before)).toBe('moves');
+  });
+
+  test('a place in another parent is not the own gap', () => {
+    expect(verdict('b', content('G'), 'c')).toBe('moves');
+    expect(verdict('e', content('G'), null)).toBe('moves'); // the end of the group, though `e` is last in the list
+  });
+
+  test('inside a group that is folded: refused', () => {
+    $('G').classList.add('collapsed');
+    expect(verdict('a', content('G'), 'c')).toBe('refused');
+  });
+
+  test('a group drag with the box inside a group: refused', () => {
+    container.append(group('H', ['x', 'y']));
+    expect(verdict('H', content('G'), 'c', { isGroupDrag: true })).toBe('refused');
+  });
+
+  test('a tab before a pinned tab: refused; a pinned tab in a group: refused', () => {
+    container.insertBefore(row('p', 'pinned'), $('a'));
+    expect(verdict('e', container, 'p')).toBe('refused');
+    expect(verdict('e', container, 'a')).toBe('moves'); // the first place after the pinned tab
+    expect(verdict('p', content('G'), 'c')).toBe('refused');
+  });
+
+  test('a tab that became pinned beside a kept box: the verdict follows the page as it is now', () => {
+    const m = marker();
+    container.insertBefore(m, $('a')); // before the first row, as a place that was allowed
+    expect(dropVerdict(ctx({ marker: m, source: $('e') }))).toBe('moves');
+    $('a').dataset['pinned'] = 'true';
+    expect(dropVerdict(ctx({ marker: m, source: $('e') }))).toBe('refused');
+  });
+});
+
+describe('a pinned dragged row that is not in the pinned prefix yet (Chrome has not moved it)', () => {
+  // [loose a, pinned b (the source), open group G (c)]: Chrome is about to move b to the front.
+  beforeEach(() => container.append(row('a'), row('b', 'pinned'), group('G', ['c'])));
+
+  test('listPlaces offers only the places before the first row and before the source itself', () => {
+    expect(listPlaces(ctx({ source: $('b') })).map(name)).toEqual(['list>a', 'list>b']);
+  });
+
+  test('a place inside the group is refused', () => {
+    const m = marker();
+    content('G').insertBefore(m, $('c'));
+    expect(dropVerdict(ctx({ marker: m, source: $('b') }))).toBe('refused');
   });
 });

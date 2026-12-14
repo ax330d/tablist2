@@ -46,13 +46,18 @@ const frame = () => jest.advanceTimersByTimeAsync(17);
 type Started = Awaited<ReturnType<typeof startDrag>>;
 
 /** Rows 1 to 4, a drag of row 1 started on its handle. */
-async function startDrag(tabs = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }]) {
+async function startDrag(
+  tabs: Array<Partial<chrome.tabs.Tab> & { id: number }> = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }],
+  opts: { dragId?: number; groups?: number[]; afterRender?: (c: HTMLElement) => void } = {},
+) {
   const page = buildPage({ tabs });
+  for (const id of opts.groups ?? []) page.fake.addGroup({ id, title: `G${id}` });
   await renderList(page);
   await settle();
+  opts.afterRender?.(page.container);
   const line = (id: number) => page.container.querySelector<HTMLElement>(`.data-container[data-tab-id="${id}"]`)!;
   const fire = dragFirer();
-  const handle = line(1).querySelector('.drag-handle')!;
+  const handle = line(opts.dragId ?? 1).querySelector('.drag-handle')!;
   fire(handle, 'dragstart');
   running.push(() => fire(handle, 'dragend'));
   /** A `dragover` of a pointer at viewport height `y`. */
@@ -519,6 +524,70 @@ describe('the drop lands where the placeholder is shown', () => {
     await settle();
     expect(c.page.fake.tabs.move).not.toHaveBeenCalled();
     expect(c.line(1).classList.contains('dragging')).toBe(false);
+  });
+});
+
+describe('a drop is made only at a place that is still offered, and the own place moves nothing (decisions 11 and 13)', () => {
+  const nothingSent = (c: Started) => {
+    expect(c.page.fake.tabs.move).not.toHaveBeenCalled();
+    expect(c.page.fake.tabs.group).not.toHaveBeenCalled();
+    expect(c.page.fake.tabs.ungroup).not.toHaveBeenCalled();
+  };
+  const order = (c: Started) =>
+    [...c.page.container.querySelectorAll('.data-container')].map((e) => e.getAttribute('data-tab-id'));
+  const drop = (c: Started, y: number) =>
+    c.fire(c.page.container, 'drop', { clientX: 200, clientY: y, screenX: 300, screenY: y + 40 });
+
+  it('the group of the box folded before the next frame: nothing is sent and the box is gone', async () => {
+    // rows 1 (0-30) and 2 (30-60), header (60-90), rows 3 (90-120) and 4 (120-150) in group 7
+    const c = await startDrag([{ id: 1 }, { id: 2 }, { id: 3, groupId: 7 }, { id: 4, groupId: 7 }], { groups: [7] });
+    c.over(125); // upper half of row 4: before it, inside the group
+    await frame();
+    expect(c.marker()?.parentElement?.classList.contains('tab-group-content')).toBe(true);
+    c.page.container.querySelector('.tab-group-container')!.classList.add('collapsed'); // no frame has run since
+    drop(c, 125);
+    await settle();
+    nothingSent(c);
+    expect(c.marker()).toBeNull();
+    expect(order(c)).toEqual(['1', '2', '3', '4']);
+  });
+
+  it('a tab beside the box was pinned before the next frame: nothing is sent', async () => {
+    const c = await startDrag(undefined, { dragId: 4 });
+    c.over(5); // before row 1
+    await frame();
+    expect(c.marker()?.nextElementSibling).toBe(c.line(1));
+    c.line(1).dataset['pinned'] = 'true';
+    drop(c, 5);
+    await settle();
+    nothingSent(c);
+    expect(order(c)).toEqual(['1', '2', '3', '4']);
+    c.fire(c.handle, 'dragend'); // Chrome sends it after a drop that was not accepted too
+    expect(c.line(4).classList.contains('dragging')).toBe(false);
+  });
+
+  it('a drop on the own place (lower half of the dragged row) sends nothing, with a hidden row after it', async () => {
+    const c = await startDrag(undefined, {
+      afterRender: (list) => list.querySelector('[data-tab-id="2"]')!.classList.add('hidden'),
+    });
+    c.over(20); // row 1 is 0-30, the hidden row 2 has no box: the lower half of row 1 is before row 3
+    await frame();
+    expect(c.marker()?.nextElementSibling).toBe(c.line(3));
+    drop(c, 20);
+    await settle();
+    nothingSent(c);
+    expect(order(c)).toEqual(['1', '2', '3', '4']);
+    expect(c.marker()).toBeNull();
+  });
+
+  it('a refused drop is not an error', async () => {
+    const c = await startDrag(undefined, { dragId: 4 });
+    c.over(5);
+    await frame();
+    c.line(1).dataset['pinned'] = 'true';
+    drop(c, 5);
+    await settle();
+    expect(logError).not.toHaveBeenCalled();
   });
 });
 

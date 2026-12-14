@@ -360,14 +360,20 @@ export class DragDropManager {
     const placeholder = this.dragPlaceholder.placeholder;
     if (!placeholder || !this.dragPlaceholder.isShown()) return;
 
+    const verdict = this.dragPlaceholder.verdict();
+    if (verdict === 'refused') {
+      // The page changed under the box since the last frame (its group folded, a tab beside it was pinned): nothing is sent
+      // to Chrome. The drag ends with `dragend`.
+      this.dragPlaceholder.removePlaceholder();
+      logInfo(E_TYPE, 'The drop place is not offered any more; the drag is cancelled');
+      return;
+    }
     const targetContainer = placeholder.parentNode as HTMLElement;
     const dropped = this.dragState.draggedElement;
     const ghost = this.grab ? { x: e.clientX - this.grab.x, y: e.clientY - this.grab.y } : null;
-    this.motion.drop(placeholder, dropped, ghost, () => {
-      targetContainer.insertBefore(dropped, placeholder);
-      this.dropHandler.handleDropLogic(dropped, targetContainer);
-      this.dropHandler.finalizeDrop(targetContainer);
-    });
+    this.motion.drop(placeholder, dropped, ghost, () =>
+      this.dropHandler.apply(verdict, dropped, placeholder, targetContainer),
+    );
     if (DEBUG) logInfo(E_TYPE, 'Dropped element into container via mouse:', targetContainer);
   }
 

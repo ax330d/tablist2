@@ -222,7 +222,7 @@ describe('mouse move', () => {
     const handle = page.line(1).querySelector('.drag-handle')!;
     fire(handle, 'dragstart');
     expect(page.line(1).classList.contains('dragging')).toBe(true);
-    fire(page.container, 'dragenter');
+    fire(page.container, 'dragenter', { clientY: 50 }); // not at the row's own place: a drop there moves nothing
     await frame();
     fire(page.container, 'drop');
     fire(handle, 'dragend');
@@ -329,7 +329,7 @@ describe('a mouse drag whose source leaves the list (M4 release review, finding 
     const fire = dragFirer();
     const handle = page.line(1).querySelector('.drag-handle')!;
     fire(handle, 'dragstart');
-    fire(page.container, 'dragenter');
+    fire(page.container, 'dragenter', { clientY: 50 }); // not at the row's own place: a drop there moves nothing
     await frame();
     expect(page.container.querySelector('.drop-placeholder')).not.toBeNull();
     return { fire, handle };

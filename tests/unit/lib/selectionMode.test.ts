@@ -210,6 +210,7 @@ describe('one key press, one owner (findings 9 and the Escape collision)', () =>
     const line = lineOf(page.container, 1);
     press(line, 'keydown', 'd');
     expect(line.classList.contains('dragging')).toBe(true);
+    press(line, 'keydown', 'ArrowDown'); // the first place is the row's own: a drop there moves nothing
 
     enter(line);
     await flushPromises();

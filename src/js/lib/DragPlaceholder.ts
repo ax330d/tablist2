@@ -5,7 +5,15 @@
  * DragDropManager and DropHandler).
  */
 import type { DragState } from './DragDropManager';
-import { placeAt, placeOf, samePlace, type Place, type PlaceContext } from './DropPlaces';
+import {
+  dropVerdict,
+  placeAt,
+  placeOf,
+  samePlace,
+  type DropVerdict,
+  type Place,
+  type PlaceContext,
+} from './DropPlaces';
 import type { DragMotion } from './DragMotion';
 import { DEBUG, logInfo } from './logging';
 
@@ -82,6 +90,11 @@ export class DragPlaceholder {
       isGroupDrag: this.dragState.isGroupDrag,
       source: this.dragState.draggedElement,
     };
+  }
+
+  /** What a drop at the placeholder does now: nothing is offered there, nothing moves, or the row moves (see `dropVerdict`). */
+  public verdict(): DropVerdict {
+    return dropVerdict(this.context());
   }
 
   /**

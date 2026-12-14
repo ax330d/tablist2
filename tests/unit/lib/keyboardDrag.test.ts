@@ -433,3 +433,85 @@ describe('the keyboard steps through the places of the page as it is at each key
     expect(seen).toEqual(['t3', 't1', 't2', 't3']);
   });
 });
+
+describe('a drop is made only at a place that is still offered, and the own place moves nothing (decisions 11 and 13)', () => {
+  const order = (page: { container: HTMLElement }) =>
+    [...page.container.querySelectorAll('.data-container')].map((e) => e.getAttribute('data-tab-id'));
+  const nothingSent = (page: Awaited<ReturnType<typeof setup>>) => {
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    expect(page.fake.tabs.group).not.toHaveBeenCalled();
+    expect(page.fake.tabs.ungroup).not.toHaveBeenCalled();
+  };
+
+  it('Enter after the group of the box folded: the drag is cancelled and nothing is sent', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    for (let i = 0; i < 3; i++) press(page.line(1), 'ArrowDown'); // before 4, inside the group
+    page.container.querySelector('.tab-group-container')!.classList.add('collapsed');
+    press(page.line(1), 'Enter');
+    await flushPromises();
+    nothingSent(page);
+    expect(order(page)).toEqual(['1', '2', '3', '4', '5']);
+    expect(dragging(page)).toHaveLength(0);
+    expect(placeholder(page)).toBeNull();
+    expect(page.line(1).style.opacity).toBe('1');
+  });
+
+  it('Enter after a tab beside the box was pinned: the drag is cancelled and nothing is sent', async () => {
+    const page = await setup();
+    press(page.line(3), 'd');
+    for (let i = 0; i < 3; i++) press(page.line(3), 'ArrowUp'); // before 1
+    expect(whereIs(page)).toBe('t1');
+    page.line(1).dataset['pinned'] = 'true';
+    press(page.line(3), 'Enter');
+    await flushPromises();
+    nothingSent(page);
+    expect(order(page)).toEqual(['1', '2', '3', '4', '5']);
+    expect(dragging(page)).toHaveLength(0);
+  });
+
+  it('a pinned dragged tab with the box inside a group: Enter sends nothing', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    for (let i = 0; i < 3; i++) press(page.line(1), 'ArrowDown');
+    page.line(1).dataset['pinned'] = 'true';
+    press(page.line(1), 'Enter');
+    await flushPromises();
+    nothingSent(page);
+  });
+
+  it('the first place after d moves nothing, with a hidden row between the dragged row and the next shown one', async () => {
+    const page = await setup();
+    page.line(2).classList.add('hidden');
+    press(page.line(1), 'd');
+    press(page.line(1), 'Enter');
+    await flushPromises();
+    nothingSent(page);
+    expect(order(page)).toEqual(['1', '2', '3', '4', '5']);
+    expect(dragging(page)).toHaveLength(0);
+    expect(placeholder(page)).toBeNull();
+  });
+
+  it.each([
+    ['right after the row', 0],
+    ['right before the row', 1],
+  ])('the box %s: Enter moves nothing and the drag ends', async (_where, ups) => {
+    const page = await setup();
+    press(page.line(2), 'd');
+    for (let i = 0; i < ups; i++) press(page.line(2), 'ArrowUp');
+    press(page.line(2), 'Enter');
+    await flushPromises();
+    nothingSent(page);
+    expect(dragging(page)).toHaveLength(0);
+    expect(placeholder(page)).toBeNull();
+  });
+
+  it('a refused drop is not an error', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    for (let i = 0; i < 3; i++) press(page.line(1), 'ArrowDown');
+    page.container.querySelector('.tab-group-container')!.classList.add('collapsed');
+    press(page.line(1), 'Enter');
+    expect(logErrors()).toBe(0);
+  });
+});

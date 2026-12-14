@@ -215,12 +215,23 @@ function pinnedBoundary(ctx: PlaceContext): { any: boolean; firstLoose: HTMLElem
  */
 function isLegal(ctx: PlaceContext, place: Place, firstLoose: HTMLElement | null): boolean {
   const inGroup = place.parent !== ctx.container;
-  const sourcePinned = !ctx.isGroupDrag && isPinned(ctx.source);
-  if (sourcePinned)
+  if (sourceIsPinned(ctx))
     return (
       !inGroup && (place.before === null ? firstLoose === null : isPinned(place.before) || place.before === firstLoose)
     );
   return inGroup || place.before === null || !isPinned(place.before);
+}
+
+const sourceIsPinned = (ctx: PlaceContext): boolean => !ctx.isGroupDrag && isPinned(ctx.source);
+
+/**
+ * Whether `place` is on the right side of the pinned boundary, read from the page now. The boundary is only looked for when
+ * a row is pinned, or the dragged row is: a pinned row that Chrome has not yet moved to the front (its `onMoved` comes a
+ * moment after the pin) is not in the pinned prefix, and is still a pinned row with only the places before the first row.
+ */
+function isLegalNow(ctx: PlaceContext, place: Place): boolean {
+  const { any, firstLoose } = pinnedBoundary(ctx);
+  return (!any && !sourceIsPinned(ctx)) || isLegal(ctx, place, firstLoose);
 }
 
 /**
@@ -229,9 +240,8 @@ function isLegal(ctx: PlaceContext, place: Place, firstLoose: HTMLElement | null
  * @param place - A place from `placeAt`'s search.
  */
 function legalize(ctx: PlaceContext, place: Place): Place {
-  const { any, firstLoose } = pinnedBoundary(ctx);
-  if (!any || isLegal(ctx, place, firstLoose)) return place;
-  return { parent: ctx.container, before: firstLoose };
+  if (isLegalNow(ctx, place)) return place;
+  return { parent: ctx.container, before: pinnedBoundary(ctx).firstLoose };
 }
 
 /**
@@ -264,9 +274,9 @@ export function placeAt(ctx: PlaceContext, y: number): Place | null {
 export function listPlaces(ctx: PlaceContext): Place[] {
   const { container, marker } = ctx;
   const places: Place[] = [];
-  const { any, firstLoose } = pinnedBoundary(ctx);
+  const boundary = pinnedBoundary(ctx);
   const add = (place: Place): void => {
-    if (!any || isLegal(ctx, place, firstLoose)) places.push(place);
+    if ((!boundary.any && !sourceIsPinned(ctx)) || isLegal(ctx, place, boundary.firstLoose)) places.push(place);
   };
   for (let row = firstRow(container, marker); row; row = nextRow(row, marker)) {
     add(before(row));
@@ -277,4 +287,36 @@ export function listPlaces(ctx: PlaceContext): Place[] {
   }
   add({ parent: container, before: null });
   return places;
+}
+
+/** What a drop at the box does: nothing is offered there any more (`refused`), it leaves the row where it is (`stays`), or moves it. */
+export type DropVerdict = 'refused' | 'stays' | 'moves';
+
+/**
+ * What a release or `Enter` does with the box where it stands now (M6 decisions 11 and 13). The box keeps its place until
+ * the pointer or a key moves it, so the page can have changed under it: the group it is in folded, a tab beside it was
+ * pinned, the row it was next to went. A box at a place that is not offered now is `refused`: the drag is cancelled and
+ * nothing is sent to Chrome, the box is not moved to the nearest place. A box at the dragged row's own gap, right before
+ * the row or right before the next shown row (hidden rows lie between them without changing the gap), is `stays`: the
+ * row is not moved, so a hidden row next to it is not passed. Reads the page now; keeps nothing.
+ * @param ctx - What the places depend on; `marker` is the box and `source` the dragged row or group.
+ */
+export function dropVerdict(ctx: PlaceContext): DropVerdict {
+  const { marker, container, source } = ctx;
+  if (!marker || !container.contains(marker) || !source?.isConnected) return 'refused';
+  const place = placeOf(marker);
+  if (!place || !isOffered(ctx, place)) return 'refused';
+  const ownGap =
+    place.parent === source.parentElement && (place.before === source || place.before === nextRow(source, marker));
+  return ownGap ? 'stays' : 'moves';
+}
+
+/** Whether the page offers `place` now: in the list, or in an open group (never for a group drag), on the legal side of the pinned boundary. */
+function isOffered(ctx: PlaceContext, place: Place): boolean {
+  if (place.parent !== ctx.container) {
+    const group = place.parent.parentElement;
+    const inOpenGroup = place.parent.classList.contains('tab-group-content') && group !== null && isOpenGroup(group);
+    if (ctx.isGroupDrag || !inOpenGroup) return false;
+  }
+  return isLegalNow(ctx, place);
 }

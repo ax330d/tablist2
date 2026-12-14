@@ -6,6 +6,7 @@
 import { GroupManager } from './GroupManager';
 import type { DragState } from './DragDropManager';
 import type { DragPlaceholder } from './DragPlaceholder';
+import type { DropVerdict } from './DropPlaces';
 import { logError, DEBUG, logInfo } from './logging';
 
 const E_TYPE = 'DropHandler';
@@ -67,6 +68,27 @@ export class DropHandler {
     if (!move || (only && move !== only)) return;
     if (move.timer) clearTimeout(move.timer);
     this.expectedMoves.delete(tabId);
+  }
+
+  /**
+   * Makes a drop that was not refused: the row goes in front of the box and Chrome is told, unless the box is at the row's
+   * own place (`stays`), where nothing moves in the page or in Chrome. Runs inside the drop's slide (`DragMotion.drop`).
+   * @param verdict - From `DragPlaceholder.verdict`, never `refused`.
+   * @param dropped - The dragged row or group.
+   * @param marker - The drop placeholder.
+   * @param targetContainer - The box's parent: the list or the content of a group.
+   */
+  public apply(
+    verdict: Exclude<DropVerdict, 'refused'>,
+    dropped: HTMLElement,
+    marker: Element,
+    targetContainer: HTMLElement,
+  ): void {
+    if (verdict === 'moves') {
+      targetContainer.insertBefore(dropped, marker);
+      this.handleDropLogic(dropped, targetContainer);
+    }
+    this.finalizeDrop(targetContainer);
   }
 
   /**

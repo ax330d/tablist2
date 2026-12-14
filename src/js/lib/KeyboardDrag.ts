@@ -177,11 +177,17 @@ export class KeyboardDrag {
       logError(E_TYPE, 'The drop placeholder is not in the list; the keyboard drag is cancelled');
       return;
     }
-    this.motion.drop(dropPlaceholder, draggedElement, null, () => {
-      targetContainer.insertBefore(draggedElement, dropPlaceholder);
-      this.dropHandler.handleDropLogic(draggedElement, targetContainer);
-      this.dropHandler.finalizeDrop(targetContainer);
-    });
+    const verdict = this.dragPlaceholder.verdict();
+    if (verdict === 'refused') {
+      // The page changed under the box (its group folded, a tab beside it was pinned): nothing is sent to Chrome.
+      this.dragPlaceholder.removePlaceholder();
+      this.resetDragState(draggedElement);
+      logInfo(E_TYPE, 'The drop place is not offered any more; the keyboard drag is cancelled');
+      return;
+    }
+    this.motion.drop(dropPlaceholder, draggedElement, null, () =>
+      this.dropHandler.apply(verdict, draggedElement, dropPlaceholder, targetContainer),
+    );
     if (DEBUG) logInfo(E_TYPE, 'Keyboard drop completed');
   }
 

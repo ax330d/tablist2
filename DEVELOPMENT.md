@@ -297,7 +297,7 @@ When reporting bugs, include:
 - Tag releases in git: `git tag v2.0.1`
 
 ### Build Process
-1. Run production build: `npm run build` (it deletes and recreates `dist/`)
+1. Run production build: `npm run build` (it deletes and recreates `dist/`; `--no-cache` stops Parcel reading its cache, so a stale cache cannot leak old code into a release: [Parcel CLI](https://parceljs.org/features/cli/))
 2. Test the `dist` folder thoroughly (load it unpacked)
 3. Package for Chrome Web Store submission
 4. Update release notes with new features and fixes

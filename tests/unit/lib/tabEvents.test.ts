@@ -178,17 +178,14 @@ describe('tabs.onMoved', () => {
     expect(page.debounceRender).not.toHaveBeenCalled();
   });
 
-  it('skips the move this page started itself (tab ids in move, then the 500 ms window)', async () => {
+  it('skips the move this page started itself (the echo ledger of the drop handler)', async () => {
     const page = await setup();
-    page.dragDropManager.dragState.tabIdsInMove = [1, 2];
-    await page.fire(page.fake.emit.tabMoved.emit(1, moved));
-    expect(page.dragDropManager.dragState.tabIdsInMove).toEqual([2]);
-    expect(page.debounceRender).not.toHaveBeenCalled();
-
-    page.dragDropManager.dragState.tabIdsInMove = [];
-    jest.spyOn(page.dragDropManager, 'consumeExpectedMove').mockImplementation((id) => id === 3);
+    const consume = jest.spyOn(page.dragDropManager, 'consumeExpectedMove').mockImplementation((id) => id === 3);
     await page.fire(page.fake.emit.tabMoved.emit(3, moved));
+    expect(consume).toHaveBeenCalledWith(3, moved.toIndex);
     expect(page.debounceRender).not.toHaveBeenCalled();
+    await page.fire(page.fake.emit.tabMoved.emit(1, moved));
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
   });
 
   it('is fine for a tab that is already gone', async () => {

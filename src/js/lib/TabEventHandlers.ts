@@ -248,23 +248,10 @@ export class TabEventHandlers {
     const win = await chrome.windows.getCurrent();
     if (moveInfo.windowId !== win.id) return;
 
-    if (DEBUG)
-      logInfo(E_TYPE, 'chrome.tabs.onMoved', {
-        tabIdsInMove: this.dragDropManager.dragState.tabIdsInMove,
-        tabId,
-        moveInfo,
-      });
+    if (DEBUG) logInfo(E_TYPE, 'chrome.tabs.onMoved', { tabId, moveInfo });
 
-    const dragState = this.dragDropManager.dragState;
-    if (dragState.tabIdsInMove.length) {
-      const idx = dragState.tabIdsInMove.indexOf(tabId);
-      if (idx !== -1) {
-        dragState.tabIdsInMove.splice(idx, 1);
-        return;
-      }
-    }
-
-    // The echo of this page's own move of exactly this tab to exactly this index; a move of any other tab is a foreign change.
+    // The echo of this page's own move of this tab (a dropped tab, or a tab of a dropped group) to an index that move reaches;
+    // a move of any other tab, or to any other index, is a foreign change.
     if (this.dragDropManager.consumeExpectedMove(tabId, moveInfo.toIndex)) return;
 
     this.debounceRenderTabs();

@@ -130,18 +130,23 @@ describe('WindowMover', () => {
 });
 
 describe('DropHandler: dropping a tab or group', () => {
+  /** Chrome's strip is tab 1, tab 2 (in group 5), tab 3 at indexes 0 to 2; the list shows the same, and a test moves rows. */
   function setup() {
-    const fake = installFakeChrome([{ id: 1 }, { id: 2 }]);
+    const fake = installFakeChrome([
+      { id: 1, index: 0 },
+      { id: 2, index: 1, groupId: 5 },
+      { id: 3, index: 2 },
+    ]);
     fake.addGroup({ id: 5 });
     const container = loadPageDom();
     container.innerHTML =
       '<div class="data-container" data-tab-id="1"></div>' +
       '<div class="tab-group-container" data-group-id="5"><div class="tab-group-content">' +
-      '<div class="data-container" data-tab-id="2"></div></div></div>';
+      '<div class="data-container" data-tab-id="2"></div></div></div>' +
+      '<div class="data-container" data-tab-id="3"></div>';
     const dragState = {
       draggedElement: null,
       isGroupDrag: false,
-      tabIdsInMove: [] as number[],
       lastHoveredGroup: null,
     };
     const handler = new DropHandler(
@@ -151,98 +156,195 @@ describe('DropHandler: dropping a tab or group', () => {
       { removePlaceholder: jest.fn() } as never,
       jest.fn(),
     );
+    const reconcile = jest.fn();
+    handler.setReconcile(reconcile);
     const tabLine = (id: number) => container.querySelector(`[data-tab-id="${id}"]`) as HTMLElement;
-    return { fake, handler, dragState, container, tabLine };
+    const content = container.querySelector('.tab-group-content') as HTMLElement;
+    const groupLine = container.querySelector('.tab-group-container') as HTMLElement;
+    return { fake, handler, dragState, container, tabLine, content, groupLine, reconcile };
   }
 
-  it('moves the dropped tab and expects its onMoved echo, for that tab only, for 500 ms', async () => {
+  it('moves the dropped tab to the index of the tab it was dropped after, and expects its echo, for that tab only, for 500 ms', async () => {
     jest.useFakeTimers();
     const { fake, handler, container, tabLine } = setup();
+    container.append(tabLine(1)); // after tab 3
     handler.handleDropLogic(tabLine(1), container);
     await flushPromises();
-    expect(fake.tabs.move).toHaveBeenCalledWith(1, { index: 0 });
-    expect(handler.consumeExpectedMove(2, 0)).toBe(false);
+    expect(fake.tabs.move).toHaveBeenCalledWith(1, { index: 2 });
+    expect(handler.consumeExpectedMove(2, 2)).toBe(false);
     await jest.advanceTimersByTimeAsync(500);
-    expect(handler.consumeExpectedMove(1, 0)).toBe(false);
+    expect(handler.consumeExpectedMove(1, 2)).toBe(false);
   });
 
-  it('still groups a tab dropped into a group at the index it already had (no move to expect)', async () => {
+  it('counts a row that Chrome no longer has for nothing: the index is that of the tab it was dropped after', async () => {
+    const { fake, handler, container, tabLine, reconcile } = setup();
+    fake.state.tabs.delete(3); // closed; its row is still in the list
+    fake.state.tabs.get(1)!.index = 0;
+    container.insertBefore(tabLine(1), tabLine(3)); // between the group and the closed tab 3: after tab 2
+    handler.handleDropLogic(tabLine(1), container);
+    await flushPromises();
+    expect(fake.tabs.move).toHaveBeenCalledWith(1, { index: 1 });
+    expect(reconcile).not.toHaveBeenCalled();
+  });
+
+  it('still groups a tab dropped into a group at the index it already had (nothing to move or to expect)', async () => {
     jest.useFakeTimers();
-    const { fake, handler, container, tabLine } = setup();
-    tabLine(1).dataset['tabIndex'] = '0';
-    const content = container.querySelector('.tab-group-content') as HTMLElement;
+    const { fake, handler, content, tabLine, reconcile } = setup();
     content.insertBefore(tabLine(1), tabLine(2)); // still the first line of the list
     handler.handleDropLogic(tabLine(1), content);
     await flushPromises();
-    expect(handler.consumeExpectedMove(1, 0)).toBe(false); // nothing was armed (the 500 ms have not passed)
+    expect(fake.tabs.move).not.toHaveBeenCalled();
+    expect(handler.consumeExpectedMove(1, 0)).toBe(false);
     expect(fake.tabs.group).toHaveBeenCalledWith({ tabIds: [1], groupId: 5 });
+    expect(reconcile).not.toHaveBeenCalled();
   });
 
   it('groups a tab dropped into a group content', async () => {
     jest.useFakeTimers();
-    const { fake, handler, container, tabLine } = setup();
-    const content = container.querySelector('.tab-group-content') as HTMLElement;
+    const { fake, handler, content, tabLine } = setup();
     content.appendChild(tabLine(1));
     handler.handleDropLogic(tabLine(1), content);
     await jest.advanceTimersByTimeAsync(600);
     expect(fake.tabs.group).toHaveBeenCalledWith({ tabIds: [1], groupId: 5 });
   });
 
-  it('expects no echo and asks for a re-render when the move fails (N2)', async () => {
-    jest.useFakeTimers();
+  it('ungroups a tab dropped out of its group', async () => {
     const { fake, handler, container, tabLine } = setup();
-    const reconcile = jest.fn();
-    handler.setReconcile(reconcile);
-    (fake.tabs.move as jest.Mock).mockRejectedValueOnce(new Error('Tabs cannot be edited right now.'));
+    container.append(tabLine(2)); // after tab 3
+    handler.handleDropLogic(tabLine(2), container);
+    await flushPromises();
+    expect(fake.tabs.move).toHaveBeenCalledWith(2, { index: 2 });
+    expect(fake.tabs.ungroup).toHaveBeenCalledWith(2);
+  });
+
+  it('reads the tab again before a group call and leaves a tab alone that was put in another group meanwhile (finding 13)', async () => {
+    const { fake, handler, container, tabLine, reconcile } = setup();
+    fake.addGroup({ id: 6 });
+    (fake.tabs.move as jest.Mock).mockImplementationOnce(async (id: number, props: { index: number }) => {
+      const moved = JSON.parse(JSON.stringify(fake.state.tabs.get(id)));
+      fake.state.tabs.get(id)!.groupId = 6; // somebody else, while the answer is on its way
+      fake.state.tabs.get(id)!.index = props.index;
+      return { ...moved, index: props.index };
+    });
+    container.append(tabLine(2));
+    handler.handleDropLogic(tabLine(2), container);
+    await flushPromises();
+    expect(fake.tabs.ungroup).not.toHaveBeenCalled();
+    expect(reconcile).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not read the tab again when its group does not change', async () => {
+    const { fake, handler, container, tabLine } = setup();
+    container.append(tabLine(1));
     handler.handleDropLogic(tabLine(1), container);
     await flushPromises();
-    expect(handler.consumeExpectedMove(1, 0)).toBe(false);
+    expect(fake.tabs.get).toHaveBeenCalledTimes(2); // the source and the tab before it (the end of the list has no next), no third
+  });
+
+  it('expects no echo and asks for a re-render when the move fails (N2)', async () => {
+    jest.useFakeTimers();
+    const { fake, handler, container, tabLine, reconcile } = setup();
+    (fake.tabs.move as jest.Mock).mockRejectedValueOnce(new Error('Tabs cannot be edited right now.'));
+    container.append(tabLine(1));
+    handler.handleDropLogic(tabLine(1), container);
+    await flushPromises();
+    expect(handler.consumeExpectedMove(1, 2)).toBe(false);
     expect(reconcile).toHaveBeenCalledTimes(1);
     expect(logError).toHaveBeenCalledWith('DropHandler', expect.any(String), expect.any(Error));
   });
 
   it('asks for a re-render when Chrome put the tab at another index than the list shows, not when it did not', async () => {
     jest.useFakeTimers();
-    const { fake, handler, container, tabLine } = setup();
-    const reconcile = jest.fn();
-    handler.setReconcile(reconcile);
+    const { fake, handler, container, tabLine, reconcile } = setup();
+    container.append(tabLine(1));
     handler.handleDropLogic(tabLine(1), container); // the fake moves it where asked
     await flushPromises();
     expect(reconcile).not.toHaveBeenCalled();
     // A tab dropped before a pinned one: Chrome keeps it after the pinned tabs (release review of 2.0.4), here at 2.
     (fake.tabs.move as jest.Mock).mockResolvedValueOnce({ id: 1, index: 2, groupId: -1 });
+    container.prepend(tabLine(1));
     handler.handleDropLogic(tabLine(1), container);
     await flushPromises();
     expect(reconcile).toHaveBeenCalledTimes(1);
   });
 
-  it('expects no echo and asks for a re-render when the tab is already gone', async () => {
+  it('sends nothing and asks for a re-render when the tab is already gone', async () => {
     jest.useFakeTimers();
-    const { fake, handler, container, tabLine } = setup();
-    const reconcile = jest.fn();
-    handler.setReconcile(reconcile);
+    const { fake, handler, container, tabLine, reconcile } = setup();
     fake.vanish(1);
+    container.append(tabLine(1));
     handler.handleDropLogic(tabLine(1), container);
     await flushPromises();
-    expect(handler.consumeExpectedMove(1, 0)).toBe(false);
+    expect(fake.tabs.move).not.toHaveBeenCalled();
+    expect(handler.consumeExpectedMove(1, 2)).toBe(false);
     expect(reconcile).toHaveBeenCalledTimes(1);
-    expect(logError).toHaveBeenCalled();
+    expect(logError).toHaveBeenCalledWith('DropTarget', expect.any(String), expect.any(Error));
   });
 
-  it('moves a dropped group; a failed move clears the tabs it was waiting for', async () => {
-    const { fake, handler, dragState, container } = setup();
-    dragState.isGroupDrag = true;
-    const group = container.querySelector('.tab-group-container') as HTMLElement;
-    handler.handleDropLogic(group, container);
+  it('sends nothing and asks for a re-render when the tab is in another window', async () => {
+    const { fake, handler, container, tabLine, reconcile } = setup();
+    fake.state.tabs.get(1)!.windowId = 2;
+    container.append(tabLine(1));
+    handler.handleDropLogic(tabLine(1), container);
     await flushPromises();
-    expect(fake.tabGroups.move).toHaveBeenCalledWith(5, { index: 1 });
-    expect(dragState.tabIdsInMove).toEqual([2]);
+    expect(fake.tabs.move).not.toHaveBeenCalled();
+    expect(reconcile).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves a dropped group and expects the group and each of its tabs back once; a failed move forgets them', async () => {
+    const { fake, handler, dragState, container, groupLine, tabLine, reconcile } = setup();
+    dragState.isGroupDrag = true;
+    container.append(groupLine); // after tab 3
+    handler.handleDropLogic(groupLine, container);
+    await flushPromises();
+    expect(fake.tabGroups.move).toHaveBeenCalledWith(5, { index: 2 });
+    expect(handler.consumeExpectedMove(2, 2)).toBe(true);
+    expect(handler.consumeExpectedMove(2, 2)).toBe(false);
+    expect(handler.consumeExpectedGroupMove(5)).toBe(true);
+    expect(handler.consumeExpectedGroupMove(5)).toBe(false);
 
     (fake.tabGroups.move as jest.Mock).mockRejectedValueOnce(new Error('No group with id: 5.'));
-    handler.handleDropLogic(group, container);
+    container.prepend(groupLine);
+    handler.handleDropLogic(groupLine, container);
     await flushPromises();
-    expect(dragState.tabIdsInMove).toEqual([]);
-    expect(logError).toHaveBeenCalledWith('DropHandler', expect.any(String), expect.any(Error));
+    expect(handler.consumeExpectedMove(2, 0)).toBe(false);
+    expect(handler.consumeExpectedGroupMove(5)).toBe(false);
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    expect(logError).toHaveBeenCalledWith('DropHandler', expect.stringContaining('5'), expect.any(Error));
+    expect(tabLine(2)).not.toBeNull();
+  });
+
+  it('a group dropped where it already is in Chrome sends nothing and expects nothing (finding 7)', async () => {
+    jest.useFakeTimers();
+    const { fake, handler, dragState, container, groupLine } = setup();
+    dragState.isGroupDrag = true;
+    handler.handleDropLogic(groupLine, container);
+    await flushPromises();
+    expect(fake.tabGroups.move).not.toHaveBeenCalled();
+    expect(handler.consumeExpectedMove(2, 1)).toBe(false);
+    expect(handler.consumeExpectedGroupMove(5)).toBe(false);
+  });
+
+  it('a group with a tab that is not in it any more is not moved', async () => {
+    const { fake, handler, dragState, container, groupLine, reconcile } = setup();
+    dragState.isGroupDrag = true;
+    fake.state.tabs.get(2)!.groupId = -1;
+    container.append(groupLine);
+    handler.handleDropLogic(groupLine, container);
+    await flushPromises();
+    expect(fake.tabGroups.move).not.toHaveBeenCalled();
+    expect(reconcile).toHaveBeenCalledTimes(1);
+  });
+
+  it('a dragged row without an id sends nothing', async () => {
+    const { fake, handler, container, tabLine, reconcile } = setup();
+    const line = tabLine(1);
+    delete line.dataset['tabId'];
+    container.append(line);
+    handler.handleDropLogic(line, container);
+    await flushPromises();
+    expect(fake.windows.getCurrent).not.toHaveBeenCalled();
+    expect(reconcile).not.toHaveBeenCalled();
   });
 });
 

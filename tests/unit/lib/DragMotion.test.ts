@@ -24,7 +24,7 @@ beforeEach(() => {
   (Element.prototype as unknown as { animate: unknown }).animate = animate;
   document.body.innerHTML = '<div id="tabs-container"></div>';
   container = document.getElementById('tabs-container')!;
-  state = { draggedElement: null, isGroupDrag: false, tabIdsInMove: [] };
+  state = { draggedElement: null, isGroupDrag: false };
   window.matchMedia = jest.fn(() => ({ matches: false })) as unknown as typeof window.matchMedia;
 });
 afterEach(() => {

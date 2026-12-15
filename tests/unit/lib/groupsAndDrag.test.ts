@@ -37,7 +37,10 @@ async function settle() {
 async function setup(options = {}) {
   const page = buildPage({
     options,
-    tabs: [{ id: 1 }, { id: 2 }, { id: 3, groupId: 5 }, { id: 4, groupId: 5 }, { id: 5 }],
+    tabs: [{ id: 1 }, { id: 2 }, { id: 3, groupId: 5 }, { id: 4, groupId: 5 }, { id: 5 }].map((tab, i) => ({
+      ...tab,
+      index: i, // as Chrome numbers a strip: the drop's index is Chrome's, not the row's position
+    })),
   });
   page.fake.addGroup({ id: 5, title: 'Reading' });
   const dialogManager = new DialogManager(page.container);
@@ -192,16 +195,18 @@ describe('keyboard move', () => {
     expect(page.fake.tabs.move).not.toHaveBeenCalled();
   });
 
-  it('logs and stays usable when the tab is already gone at the drop', async () => {
+  it('logs, sends nothing and stays usable when the tab is already gone at the drop', async () => {
     const page = await setup();
     page.fake.vanish(1);
     keyboardMove(page, page.line(1), 1);
     await settle();
-    expect(logError).toHaveBeenCalledWith('DropHandler', expect.any(String), expect.any(Error));
+    expect(logError).toHaveBeenCalledWith('DropTarget', expect.any(String), expect.any(Error));
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
     expect(page.dragDropManager.consumeExpectedMove(1, 0)).toBe(false);
-    keyboardMove(page, page.line(2), 1);
+    expect(page.debounceRender).toHaveBeenCalledTimes(1); // the list is read again
+    keyboardMove(page, page.line(5), -3); // three places up: a real move, away from the gone tab
     await settle();
-    expect(page.fake.tabs.move).toHaveBeenCalledTimes(2);
+    expect(page.fake.tabs.move).toHaveBeenCalledTimes(1);
   });
 
   it('logs when the group is already gone at the drop', async () => {
@@ -210,7 +215,7 @@ describe('keyboard move', () => {
     keyboardMove(page, page.group(), 1);
     await settle();
     expect(logError).toHaveBeenCalledWith('DropHandler', expect.stringContaining('5'), expect.any(Error));
-    expect(page.dragDropManager.dragState.tabIdsInMove).toEqual([]);
+    expect(page.dragDropManager.consumeExpectedGroupMove(5)).toBe(false);
   });
 });
 

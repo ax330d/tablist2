@@ -143,3 +143,76 @@ describe('a drop that Chrome rejected', () => {
     expect(page.debounceRender).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('the echoes of a group drop (finding 7)', () => {
+  /** Strip: tab 1, group 5 = tabs 2 and 3, tab 4. The list shows the same. */
+  async function groupSetup() {
+    const page = buildPage({
+      tabs: [{ id: 1 }, { id: 2, groupId: 5 }, { id: 3, groupId: 5 }, { id: 4 }].map((tab, i) => ({
+        ...tab,
+        index: i,
+      })),
+    });
+    page.fake.addGroup({ id: 5 });
+    await renderList(page);
+    const dropHandler = (
+      page.dragDropManager as unknown as {
+        dropHandler: { handleDropLogic(el: HTMLElement, target: HTMLElement): void };
+      }
+    ).dropHandler;
+    page.dragDropManager.dragState.isGroupDrag = true;
+    const groupLine = page.container.querySelector<HTMLElement>('.tab-group-container')!;
+    const dropGroup = async (place: 'end' | 'here') => {
+      if (place === 'end') page.container.appendChild(groupLine);
+      dropHandler.handleDropLogic(groupLine, page.container);
+      await flushPromises();
+    };
+    const emitMoved = async (id: number, toIndex: number) => {
+      await Promise.all(page.fake.emit.tabMoved.emit(id, { windowId: WINDOW_ID, fromIndex: 0, toIndex }));
+      await flushPromises();
+    };
+    return { ...page, dropGroup, emitMoved };
+  }
+
+  it('each tab of a moved group has its echo skipped, once, at an index the group reaches', async () => {
+    const page = await groupSetup();
+    await page.dropGroup('end'); // the group goes to indexes 2 and 3
+    expect(page.fake.tabGroups.move).toHaveBeenCalledWith(5, { index: 2 });
+    await page.emitMoved(3, 3);
+    await page.emitMoved(2, 2);
+    expect(page.debounceRender).not.toHaveBeenCalled();
+    await page.emitMoved(2, 2); // a second event of the same tab is somebody else's
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('a tab of the group moved to an index the group does not reach is a foreign move', async () => {
+    const page = await groupSetup();
+    await page.dropGroup('end');
+    await page.emitMoved(2, 0);
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('a group dropped where Chrome has it expects nothing: the next real reorder of its tabs renders', async () => {
+    const page = await groupSetup();
+    await page.dropGroup('here');
+    expect(page.fake.tabGroups.move).not.toHaveBeenCalled();
+    await page.emitMoved(3, 1); // somebody swaps the two tabs, within 500 ms
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('the echoes of a group drop end 500 ms after Chrome answered', async () => {
+    const page = await groupSetup();
+    await page.dropGroup('end');
+    await jest.advanceTimersByTimeAsync(500);
+    await page.emitMoved(2, 2);
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('the group has its own echo, used up once, and the tabs are not mistaken for it', async () => {
+    const page = await groupSetup();
+    await page.dropGroup('end');
+    expect(page.dragDropManager.consumeExpectedGroupMove(5)).toBe(true);
+    expect(page.dragDropManager.consumeExpectedGroupMove(5)).toBe(false);
+    expect(page.dragDropManager.consumeExpectedGroupMove(2)).toBe(false);
+  });
+});

@@ -13,6 +13,7 @@ import {
   pointAt,
   startGroupDrag,
   startMouseDrag,
+  waitForTransitions,
   waitUntilGroupSettled,
   watchLiveDrag,
 } from './helpers/drag';
@@ -143,7 +144,7 @@ test('a group folds during the drag: the place leaves the folded group and the t
   await s.run(async (g) => void (await chrome.storage.session.set({ groupStates: { [g]: true } })), g);
   // the fold is a CSS transition of the group's `max-height`: rows move until it ends, with no change of the DOM
   await waitUntil(page, () => !!document.querySelector('.tab-group-container.collapsed'));
-  await waitUntil(page, () => document.getAnimations().every((a) => !(a instanceof CSSTransition)));
+  await waitForTransitions(page);
   // the pointer does not move and sends no event: the page looks at the list again because it changed
   const frames = await page.evaluate(() => (window as unknown as { __live: { frames: number } }).__live.frames);
   await waitUntil(

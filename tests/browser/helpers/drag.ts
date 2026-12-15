@@ -79,28 +79,36 @@ async function waitForPlaceholder(page: Page, x: number, y: number): Promise<voi
 }
 
 /**
- * Waits until no CSS transition runs on the page. A group that folds or unfolds moves every row below it for 300 ms (its
- * `max-height` transition), and a test that measures a row, or presses where it was measured, must not do so meanwhile.
- * A transition ends by itself; the wait asks the page's animation list and is bounded by `waitUntil`.
+ * Waits until no CSS transition runs among the rows: inside `#tabs-container`. A group that folds or unfolds moves every
+ * row below it for 300 ms (its `max-height` transition), and a test that measures a row, or presses where it was
+ * measured, must not do so meanwhile. A transition ends by itself; the wait asks the page's animation list and is
+ * bounded by `waitUntil`.
+ * The list is not the whole document's: the theme buttons fade in when the page loads, and when the tab in front is
+ * changed at that moment (the slow mode's cover tab) Chrome can leave those two compositor transitions (`opacity`,
+ * `transform`) pending for good, with `startTime` null and `currentTime` 0, while `requestAnimationFrame` and the
+ * timeline keep running (observed in Chrome for Testing 159 on macOS, about 3 pages in 100 in slow mode; no
+ * documentation states it). They move no row. A timeout names the transitions of the list that still ran.
+ * https://developer.mozilla.org/en-US/docs/Web/API/Element/getAnimations
  */
-async function waitForTransitions(page: Page): Promise<void> {
+export async function waitForTransitions(page: Page): Promise<void> {
   try {
-    await waitUntil(
-      page,
-      () => !document.getAnimations().some((a) => a instanceof CSSTransition && a.playState === 'running'),
-    );
+    await waitUntil(page, () => {
+      const list = document.querySelector('#tabs-container');
+      if (!list) return false;
+      return !list
+        .getAnimations({ subtree: true })
+        .some((a) => a instanceof CSSTransition && a.playState === 'running');
+    });
   } catch (err) {
-    // Seen once in slow mode and never reproduced: the timeout then names what still ran, for the next time.
     const running = await page
       .evaluate(() => {
-        const names = document
-          .getAnimations()
+        const names = (document.querySelector('#tabs-container')?.getAnimations({ subtree: true }) ?? [])
           .filter((a): a is CSSTransition => a instanceof CSSTransition && a.playState === 'running')
           .map((a) => {
             const target = (a.effect as KeyframeEffect | null)?.target;
-            return `${a.transitionProperty} on ${target?.className || target?.tagName || '?'} at ${String(a.currentTime)} ms`;
+            return `${a.transitionProperty} on ${target?.className || target?.tagName || '?'} at ${String(a.currentTime)} ms (pending ${String(a.pending)})`;
           });
-        return `${names.join('; ')} (page ${document.visibilityState})`;
+        return `${names.join('; ') || 'none (no #tabs-container?)'} (page ${document.visibilityState})`;
       })
       .catch((reason: unknown) => `not readable: ${String(reason)}`);
     throw new Error(`${err instanceof Error ? err.message : String(err)}; still running: ${running}`);

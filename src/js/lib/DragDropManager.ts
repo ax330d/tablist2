@@ -18,7 +18,6 @@ import { KeyboardDrag } from './KeyboardDrag';
 export interface DragState {
   draggedElement: HTMLElement | null;
   isGroupDrag: boolean;
-  tabIdsInMove: number[];
   lastHoveredGroup?: HTMLElement | null; // Track last group hovered over
 }
 
@@ -80,7 +79,6 @@ export class DragDropManager {
   public dragState: DragState = {
     draggedElement: null,
     isGroupDrag: false,
-    tabIdsInMove: [],
     lastHoveredGroup: null,
   };
 
@@ -112,6 +110,11 @@ export class DragDropManager {
   /** Whether an `onMoved` is the echo of this page's own move of that tab to that index, and uses it up (see DropHandler). */
   public consumeExpectedMove(tabId: number, toIndex: number): boolean {
     return this.dropHandler.consumeExpectedMove(tabId, toIndex);
+  }
+
+  /** Whether a `tabGroups.onMoved` is the echo of this page's own move of that group, and uses it up (see DropHandler). */
+  public consumeExpectedGroupMove(groupId: number): boolean {
+    return this.dropHandler.consumeExpectedGroupMove(groupId);
   }
 
   /** Sets what happens when a drop failed in Chrome (see DropHandler). */
@@ -409,7 +412,6 @@ export class DragDropManager {
    * @param element - The element being dragged.
    */
   private initializeDragState(element: HTMLElement): void {
-    this.dragState.tabIdsInMove = [];
     this.dragState.lastHoveredGroup = null;
     if (DEBUG)
       logInfo(E_TYPE, 'Drag state initialized for element:', element.dataset['groupId'] || element.dataset['tabId']);

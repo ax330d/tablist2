@@ -10,6 +10,7 @@ import { installFakeLayout } from '../../helpers/fakeLayout';
 import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { logError } from '../../../src/js/lib/logging';
+import { DragMotion } from '../../../src/js/lib/DragMotion';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helpers/faviconsMock').faviconsMock());
@@ -492,6 +493,60 @@ describe('the end-of-list band (decision 9)', () => {
     c.fire(c.page.container, 'drop', { clientX: 200, clientY: 135, screenX: 300, screenY: 175 });
     await settle();
     expect([...c.page.container.children].map((e) => e.getAttribute('data-tab-id'))).toEqual(['2', '3', '4', '1']);
+  });
+});
+
+describe('the end-of-list band with only group headers shown (finding 14)', () => {
+  /** Three groups of one tab each; every tab is hidden (Hide TabList), so no row has a box; the middle group is dragged. */
+  async function headersOnly(groupCount = 3) {
+    const ids = Array.from({ length: groupCount }, (_, i) => i + 1);
+    const c = await startDrag(
+      ids.map((id) => ({ id, groupId: id + 8 })),
+      { groups: ids.map((id) => id + 8) },
+    );
+    c.fire(c.handle, 'dragend');
+    c.page.container.querySelectorAll('.data-container').forEach((r) => r.classList.add('hidden'));
+    const header = c.page.container.querySelectorAll<HTMLElement>('.tab-group-header')[Math.floor(groupCount / 2)]!;
+    c.fire(header, 'dragstart');
+    return c;
+  }
+  const lastGroupBefore = (c: Started) =>
+    c.page.container.querySelector('.drop-placeholder')?.previousElementSibling?.getAttribute('data-group-id');
+
+  it('a pointer 2 px under the list is in the band: the group goes after the last one', async () => {
+    const c = await headersOnly();
+    c.over(92); // three headers of 30 px: the list ends at 90
+    await frame();
+    expect(lastGroupBefore(c)).toBe('11');
+  });
+
+  it('with one group the band is still a header tall', async () => {
+    const c = await headersOnly(1);
+    c.over(32); // one header: the list ends at 30
+    await frame();
+    expect(c.page.container.querySelector('.drop-placeholder')).not.toBeNull();
+  });
+
+  it('further out than a header under the list there is no place', async () => {
+    const c = await headersOnly();
+    c.over(130);
+    await frame();
+    expect(c.page.container.querySelector('.drop-placeholder')).toBeNull();
+  });
+});
+
+describe('a box taken out ends the glides (finding 15)', () => {
+  it('the pointer leaving the window takes the box out and finishes the glides, once', async () => {
+    const { page, over, fire, marker } = await startDrag();
+    over(100);
+    await frame();
+    expect(marker()).not.toBeNull();
+    const finish = jest.spyOn(DragMotion.prototype, 'finishAll');
+    fire(page.container, 'dragleave', { clientY: 400 });
+    expect(marker()).toBeNull();
+    expect(finish).toHaveBeenCalledTimes(1);
+    fire(page.container, 'dragleave', { clientY: 400 }); // no box now: nothing to finish, a drop slide in progress stays
+    expect(finish).toHaveBeenCalledTimes(1);
   });
 });
 

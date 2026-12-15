@@ -8,6 +8,7 @@
 import { DragMotion } from '../../../src/js/lib/DragMotion';
 import type { DragState } from '../../../src/js/lib/DragDropManager';
 import { installFakeLayout, glide } from '../../helpers/fakeLayout';
+import { setReducedMotion } from '../../helpers/fakeMatchMedia';
 
 interface Fake {
   id: string;
@@ -25,12 +26,10 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="tabs-container"></div>';
   container = document.getElementById('tabs-container')!;
   state = { draggedElement: null, isGroupDrag: false };
-  window.matchMedia = jest.fn(() => ({ matches: false })) as unknown as typeof window.matchMedia;
 });
 afterEach(() => {
   uninstall();
   delete (Element.prototype as unknown as { animate?: unknown }).animate;
-  delete (window as unknown as { matchMedia?: unknown }).matchMedia;
   jest.restoreAllMocks();
 });
 
@@ -50,9 +49,7 @@ const keyframes = (call: number): string[] =>
   (animate.mock.calls[call]![0] as Array<{ transform: string }>).map((k) => k.transform);
 const options = (call: number): { duration: number; easing: string; id: string } => animate.mock.calls[call]![1];
 const targets = (): HTMLElement[] => animate.mock.contexts as HTMLElement[];
-const reduced = (): void => {
-  window.matchMedia = jest.fn(() => ({ matches: true })) as unknown as typeof window.matchMedia;
-};
+const reduced = (): void => setReducedMotion(true);
 
 describe('the glide when the placeholder moves', () => {
   it('rows pushed down by the placeholder start where they were drawn and glide to the layout place', () => {
@@ -238,5 +235,53 @@ describe('the end of a running animation at the start of a drag', () => {
     new DragMotion(container, state).finishAll();
     expect(mine.cancel).toHaveBeenCalledTimes(1);
     expect(other.cancel).not.toHaveBeenCalled();
+  });
+});
+
+describe('rows that are hidden are not where the search looks (finding 9)', () => {
+  const original = Object.getOwnPropertyDescriptor(window, 'scrollY')!;
+  const scrollTo = (y: number): void => {
+    Object.defineProperty(window, 'scrollY', { value: y, configurable: true });
+  };
+  afterEach(() => Object.defineProperty(window, 'scrollY', original));
+
+  it('a hidden row at the midpoint of 300 rows does not pull the search above the viewport: only rows near it glide', () => {
+    const list = rows(300);
+    list[150]!.classList.add('hidden'); // the first midpoint of the search; its rect is all zero, as Chrome gives it
+    scrollTo(8000); // the viewport shows rows 266 to 295; the search must not start at the hidden midpoint, row 150
+    const reads = jest.spyOn(Element.prototype, 'getBoundingClientRect');
+    new DragMotion(container, state).moving(() => container.insertBefore(marker(), list[0]!));
+    // about 40 rows are within the viewport and 200 px each side; the 150 rows above them are not looked at or animated
+    expect(animate.mock.calls.length).toBeLessThan(60);
+    expect(animate.mock.calls.length).toBeGreaterThan(10);
+    expect(targets().every((t) => Number(t.dataset['tabId']) > 250)).toBe(true);
+    expect(reads.mock.calls.length).toBeLessThan(300); // not the 150 rows between the pulled start and the viewport
+  });
+});
+
+describe('prefers-reduced-motion turned on while a glide runs (finding 12)', () => {
+  const running = (): { id: string; cancel: jest.Mock } => {
+    const glideAnimation = { id: 'glide', cancel: jest.fn() };
+    Element.prototype.getAnimations = jest.fn(() => [
+      glideAnimation,
+    ]) as unknown as typeof Element.prototype.getAnimations;
+    return glideAnimation;
+  };
+
+  it('ends the running glides at once, rows at their layout place', () => {
+    rows(2);
+    new DragMotion(container, state);
+    const glideAnimation = running();
+    setReducedMotion(true);
+    expect(glideAnimation.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('a change back to motion on ends nothing', () => {
+    rows(2);
+    setReducedMotion(true);
+    new DragMotion(container, state);
+    const glideAnimation = running();
+    setReducedMotion(false);
+    expect(glideAnimation.cancel).not.toHaveBeenCalled();
   });
 });

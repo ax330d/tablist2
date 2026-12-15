@@ -8,6 +8,7 @@
 import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { logError } from '../../../src/js/lib/logging';
+import { DragMotion } from '../../../src/js/lib/DragMotion';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helpers/faviconsMock').faviconsMock());
@@ -539,5 +540,80 @@ describe('the drag state is empty when a keyboard drag has ended (finding 22)', 
     page.container.querySelector('.drop-placeholder')!.remove(); // something took the box away
     press(page.line(1), 'Enter');
     expect(page.dragDropManager.dragState.draggedElement).toBeNull();
+  });
+});
+
+describe('the fallback place after a fold is found once (finding 10)', () => {
+  it('the source is row 500 of 1,000 and the 500 rows after it are hidden, the box in a group that folds: one arrow reads the siblings a few thousand times, not 250,000', async () => {
+    const tabs = Array.from({ length: 1000 }, (_, i) => ({ id: i + 1 }));
+    const page = buildPage({ tabs: [...tabs, { id: 1001, groupId: 7 }, { id: 1002, groupId: 7 }] });
+    page.fake.addGroup({ id: 7, title: 'Reading' });
+    await renderList(page);
+    await flushPromises();
+    await jest.advanceTimersByTimeAsync(600);
+    const line = (id: number) => page.container.querySelector<HTMLElement>(`.data-container[data-tab-id="${id}"]`)!;
+    press(line(500), 'd');
+    for (let id = 501; id <= 1000; id++) line(id).classList.add('hidden');
+    // The box is in the group, which then folds: the place the box stands at is not offered any more, so the step starts
+    // from the place after the dragged row, which lies behind 500 hidden rows. It is the 500th place in the list: the old
+    // code looked it up once per place, each time walking the hidden rows.
+    const group = page.container.querySelector<HTMLElement>('.tab-group-container')!;
+    group.querySelector('.tab-group-content')!.append(placeholder(page)!);
+    group.classList.add('collapsed');
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'nextElementSibling')!;
+    let reads = 0;
+    Object.defineProperty(Element.prototype, 'nextElementSibling', {
+      configurable: true,
+      get(this: Element) {
+        reads++;
+        return original.get!.call(this);
+      },
+    });
+    try {
+      press(line(500), 'ArrowDown');
+    } finally {
+      Object.defineProperty(Element.prototype, 'nextElementSibling', original);
+    }
+    expect(reads).toBeLessThan(5000);
+    expect(placeholder(page)).not.toBeNull();
+  });
+});
+
+describe('the focus after a keyboard drop (finding 11)', () => {
+  it('a tab drop leaves the focus on the row', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    press(page.line(1), 'ArrowDown');
+    press(page.line(1), 'Enter');
+    await flushPromises();
+    await jest.advanceTimersByTimeAsync(600);
+    expect(document.activeElement).toBe(page.line(1));
+  });
+
+  it.each([
+    ['Enter', 'a drop'],
+    ['Escape', 'a cancel'],
+  ])('a group %s leaves the focus on its header, and `d` starts the next drag at once', async (key) => {
+    const page = await setup();
+    press(page.header(), 'd');
+    if (key === 'Enter') press(page.header(), 'ArrowUp');
+    press(page.header(), key);
+    await flushPromises();
+    await jest.advanceTimersByTimeAsync(600);
+    expect(document.activeElement).toBe(page.header());
+    press(document.activeElement!, 'd');
+    expect(dragging(page)).toHaveLength(1);
+  });
+});
+
+describe('a cancel ends the glides of the rows the box pushed (finding 15)', () => {
+  it('Escape takes the box out and finishes the glides after it', async () => {
+    const page = await setup();
+    const finish = jest.spyOn(DragMotion.prototype, 'finishAll');
+    press(page.line(1), 'd');
+    finish.mockClear(); // the start of a drag finishes the earlier ones
+    press(page.line(1), 'Escape');
+    expect(placeholder(page)).toBeNull();
+    expect(finish).toHaveBeenCalledTimes(1);
   });
 });

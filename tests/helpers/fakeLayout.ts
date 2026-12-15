@@ -2,7 +2,9 @@
  * A stacked layout for jsdom, which has none: every element gets a `getBoundingClientRect` computed from the DOM at the
  * moment of the call, so a test can add, hide or remove rows between two reads. Rows are 30 px (or `data-h`), a group is
  * its header (30 px) above its content (nothing when `.collapsed`), the placeholder (`.drop-placeholder`) is 59 px, `.hidden`
- * is 0. An element's inline `transform` is drawn on top (the rect moves by its translation) and does not move the layout.
+ * is 0 high and has the rect 0, 0, 0, 0 wherever it stands in the list, as Chrome gives an element with no box
+ * (a `display: none` row): https://drafts.csswg.org/cssom-view/#dom-element-getboundingclientrect. An element's inline
+ * `transform` is drawn on top (the rect moves by its translation) and does not move the layout.
  */
 const ROW = 30;
 const MARKER = 59;
@@ -45,6 +47,9 @@ export function installFakeLayout(): () => void {
   const originalAnimations = Element.prototype.getAnimations;
   Element.prototype.getAnimations = () => [];
   Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
+    if (this.classList.contains('hidden')) {
+      return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0, x: 0, y: 0, toJSON: () => ({}) };
+    }
     const top = layoutTopOf(this) + translation(this) - window.scrollY;
     const h = height(this);
     return { top, bottom: top + h, height: h, left: 0, right: 100, width: 100, x: 0, y: top, toJSON: () => ({}) };

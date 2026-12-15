@@ -43,7 +43,8 @@ export class DragPlaceholder {
    * or below the end-of-list band. The band is one row tall and right under the box (decision 9): it is the end of the
    * list, so the drop after a final open group, whose own margin is 15 px, is not a matter of aim. The height is that of
    * a row as drawn now: the first tab row that has a box (a hidden row has none) and is not the dragged one (that one is
-   * dimmed and has a border while it drags). No row with a box: no band.
+   * dimmed and has a border while it drags). No row with a box (Hide TabList with every member of every group hidden):
+   * the first group header that has one; no header either: no band.
    * @param clientY - The pointer's height in the viewport.
    */
   public isOutside(clientY: number): boolean {
@@ -63,7 +64,12 @@ export class DragPlaceholder {
       if (row !== dragged) return height;
       fallback = height;
     }
-    return fallback;
+    if (fallback > 0) return fallback;
+    for (const header of this.container.querySelectorAll<HTMLElement>('.tab-group-header')) {
+      const height = header.getBoundingClientRect().height;
+      if (height > 0) return height;
+    }
+    return 0;
   }
 
   /**
@@ -130,11 +136,15 @@ export class DragPlaceholder {
   }
 
   /**
-   * Removes the placeholder from the DOM if it exists.
+   * Removes the placeholder from the DOM if it is there, and ends the glides that its moves started: the rows are drawn at
+   * their layout place at once, not off it for the rest of the 170 ms. Called when no drop follows (Escape, the pointer leaving
+   * the list, the end of a drag) and when a drop takes the box out first. Only when a box was removed: the call at `dragend`
+   * after a drop finds none and so cannot end the drop's own slide, which starts after the box is out (`DragMotion.drop`).
    */
   public removePlaceholder(): void {
     if (this.placeholder && this.placeholder.parentNode) {
       this.placeholder.remove();
+      this.motion.finishAll();
       if (DEBUG) logInfo(E_TYPE, 'Removed existing placeholder');
     }
   }

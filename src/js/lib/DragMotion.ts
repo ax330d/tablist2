@@ -12,7 +12,7 @@
  * `prefers-reduced-motion`: https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-motion
  */
 import type { DragState } from './DragDropManager';
-import { layoutTop } from './DropPlaces';
+import { firstBelow, layoutTop, shownFrom } from './DropPlaces';
 
 /** The id of every animation of the drag, so that they can be found and cancelled. */
 const GLIDE_ID = 'glide';
@@ -50,6 +50,12 @@ export class DragMotion {
   ) {
     this.reducedMotion =
       typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    // Reduced motion turned on during a glide ends it. This listener is never removed: it is on the page's own query list,
+    // which lives as long as the page, and so does this object (one per page, like the listeners on the container).
+    // https://developer.mozilla.org/en-US/docs/Web/API/MediaQueryList/change_event
+    this.reducedMotion?.addEventListener('change', (e) => {
+      if (e.matches) this.finishAll();
+    });
   }
 
   /** Whether the browser has Web Animations (`animate` and `getAnimations`; Chrome 84 and later). */
@@ -154,20 +160,13 @@ export class DragMotion {
   }
 
   /**
-   * The children of a stacked list whose layout boxes touch the document range `from` to `to`: a binary search for the
-   * first one that ends below `from` (the boxes are in order), then a scan until one starts below `to`.
+   * The shown children of a stacked list whose layout boxes touch the document range `from` to `to`: DropPlaces' binary
+   * search for the first one that ends below `from` (the boxes are in order; a hidden row has no box and is skipped, not
+   * read), then a scan over the shown ones until one starts below `to`.
    */
   private static near(kids: HTMLCollection, from: number, to: number): HTMLElement[] {
-    let lo = 0;
-    let hi = kids.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      const kid = kids[mid] as HTMLElement;
-      if (layoutTop(kid) + kid.getBoundingClientRect().height > from) hi = mid;
-      else lo = mid + 1;
-    }
     const found: HTMLElement[] = [];
-    for (let i = lo; i < kids.length; i++) {
+    for (let i = firstBelow(kids, from); i < kids.length; i = shownFrom(kids, i + 1)) {
       const kid = kids[i] as HTMLElement;
       if (layoutTop(kid) > to) break;
       found.push(kid);

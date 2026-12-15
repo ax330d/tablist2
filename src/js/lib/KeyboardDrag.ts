@@ -178,7 +178,10 @@ export class KeyboardDrag {
     const marker = ctx.marker;
     const here = marker ? placeOf(marker) : placeAfter(source, null);
     let index = places.findIndex((place) => samePlace(place, here));
-    if (index === -1) index = places.findIndex((place) => samePlace(place, placeAfter(source, marker)));
+    if (index === -1) {
+      const start = placeAfter(source, marker); // once: it walks the hidden rows after the source
+      index = places.findIndex((place) => samePlace(place, start));
+    }
     const target =
       index === -1 ? (direction > 0 ? 0 : places.length - 1) : (index + direction + places.length) % places.length;
     this.dragPlaceholder.showAt(places[target]!);
@@ -222,7 +225,7 @@ export class KeyboardDrag {
     const dropPlaceholder = this.dragPlaceholder.placeholder;
     if (!draggedElement || !dropPlaceholder) return;
 
-    dropPlaceholder.remove();
+    this.dragPlaceholder.removePlaceholder();
     this.resetDragState(draggedElement);
     if (DEBUG) logInfo(E_TYPE, 'Keyboard drag canceled');
   }
@@ -236,7 +239,11 @@ export class KeyboardDrag {
     this.dragState.draggedElement = null;
     element.classList.remove(this.dragState.isGroupDrag ? 'dragging-group' : 'dragging');
     element.style.opacity = '1';
-    if (element.isConnected) element.focus();
+    // A group's container has no `tabindex`: the focus goes to its header, which had it when the drag started.
+    const focusTarget = element.classList.contains('tab-group-container')
+      ? element.querySelector<HTMLElement>('.tab-group-header')
+      : element;
+    if (element.isConnected) focusTarget?.focus();
     if (DEBUG) logInfo(E_TYPE, 'Drag state reset after keyboard operation');
   }
 }

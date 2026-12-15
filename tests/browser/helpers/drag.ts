@@ -373,3 +373,13 @@ export async function gateFrames(page: Page): Promise<void> {
 export function holdFrames(page: Page): Promise<void> {
   return page.evaluate(() => void ((window as unknown as FrameGate).__frameHeld = true));
 }
+
+/**
+ * Makes room under the list: the real footer is about one row tall, so the band under the list covers all of it and there
+ * is no page below the band to point at. A footer 400 px tall gives it, and the page is scrolled to the end so that the
+ * band and the room under it are on screen (slow mode grows the page after a scroll: call this after the page settled).
+ */
+export async function makeRoomBelow(page: Page): Promise<void> {
+  await page.addStyleTag({ content: '#footer { height: 400px; }' });
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+}

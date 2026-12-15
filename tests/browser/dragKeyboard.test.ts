@@ -8,7 +8,7 @@ import type { KeyInput, Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { rowIds, rowSelector } from './helpers/tabs';
-import { waitForGlides } from './helpers/drag';
+import { glideCalls, holdGlides, waitForGlides } from './helpers/drag';
 import { waitForValue, waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -137,4 +137,56 @@ test('a row hidden between two presses is no place', async () => {
   expect(await whereIs()).toBe(t(a)); // before the first row, not before the hidden B
   expect(c).toBeGreaterThan(0);
   await press('Escape');
+});
+
+// Finding 11 (M6 Drag review, round 4): the focus after a keyboard drop. A group's focus was lost (the container has no
+// tabindex), so `d` did nothing after it; the header has the focus now, and a tab's row keeps it.
+test('a group dropped with the keyboard: the focus is on its header and `d` starts the next drag at once', async () => {
+  const [, b, c] = ids as [number, number, number, number, number];
+  const group = await seedGroup(s, [b, c], 'G');
+  await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"] .data-container`), group);
+  const header = `[data-group-id="${group}"] .tab-group-header`;
+  await page.focus(header);
+  await press('d');
+  await waitUntil(page, () => !!document.querySelector('.drop-placeholder'));
+  await press('ArrowDown'); // from its own place, one place on
+  const before = await chromeOrder();
+  await press('Enter');
+  await waitForValue(() => chromeOrder().then((order) => order.join() !== before.join()), true);
+  await waitUntil(page, () => !document.querySelector('.dragging-group'));
+  expect(await page.evaluate(() => document.activeElement?.className)).toBe('tab-group-header');
+  await press('d');
+  await waitUntil(page, () => !!document.querySelector('.dragging-group'));
+  await press('Escape');
+});
+
+test('a tab dropped with the keyboard keeps the focus on its row', async () => {
+  const [a] = ids as [number, number, number, number, number];
+  await startDrag(a);
+  await press('ArrowDown');
+  await press('Enter');
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(String(a));
+});
+
+// Finding 15: Escape took the box out while the glide that `d` started was still running, so the row after it was drawn
+// 59 px off its place until the glide ended. The glides are held at their start, as in dragMotion.test.ts, so the state
+// after Escape is read at once; every glide must be gone and the rows at their layout place.
+test('Escape takes the box out and the rows it pushed are at their place at once', async () => {
+  const [a, b] = ids as [number, number, number, number, number];
+  await holdGlides(page);
+  await page.focus(rowSelector(a));
+  await press('d');
+  await waitUntil(page, () => !!document.querySelector('.drop-placeholder'));
+  expect((await glideCalls(page)).length).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.getAnimations().filter((x) => x.id === 'glide').length)).toBeGreaterThan(0);
+  await press('Escape');
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  expect(await page.evaluate(() => document.getAnimations().filter((x) => x.id === 'glide').length)).toBe(0);
+  const gap = (id: number) =>
+    page.evaluate((id) => {
+      const row = document.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
+      return Math.round(row.getBoundingClientRect().top - row.offsetTop + window.scrollY);
+    }, id);
+  expect(await gap(b)).toBe(await gap(a)); // both are drawn at their layout place: the same offset
 });

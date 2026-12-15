@@ -54,6 +54,7 @@ Lessons marked "(cds2)" come from another project of the owner's and apply here 
 - **A feature works when it works in a real browser, not when its unit tests pass.**
 - **"Nothing found" and "the query failed" are two different answers.** (cds2)
 - **A check that passes must say what it tested.** (cds2)
+- **Before a browser quirk found on the oldest supported version is called that version's alone, measure the versions after it.** The drag-start quirk found on Chrome 132 in M6 round 4 held on every version measured up to 155 (six of them); Arthur's "record it if it is one release" turned on that (2026-12-15).
 
 ## Tests
 
@@ -64,6 +65,7 @@ Lessons marked "(cds2)" come from another project of the owner's and apply here 
 - **No wall-clock waits in tests.** Use fake timers. (cds2)
 - **Test every order of concurrent events, not the one that happens to run.** (cds2) Here: a tab closed while its action runs; `onUpdated` arriving before `onCreated` is handled.
 - **A fake of an external system must behave like the real one,** in timing, formats and errors. (cds2) Chrome API fakes reject with the real error messages ("No tab with id: N").
+- **A browser test reaches its state through the product, not by writing what the product would write.** The first M6 round 4 tests for findings 9 and 14 put the class `hidden` on rows themselves; TabManager sets that class on every line update, so a late tab update could undo the state in the middle of the test. They now turn Hide TabList on and make the tabs TabList pages (coordinator's review, 2026-12-15).
 
 ## Code patterns that caused real bugs
 

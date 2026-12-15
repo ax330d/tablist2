@@ -68,7 +68,7 @@ function boxOf(e: Element): Box {
 }
 
 /** The first child at or after `i` that is shown (the placeholder counts: it has a box); `kids.length` when none. */
-function shownFrom(kids: HTMLCollection, i: number): number {
+export function shownFrom(kids: HTMLCollection, i: number): number {
   while (i < kids.length && !isShown(kids[i]!)) i++;
   return i;
 }
@@ -78,7 +78,7 @@ function shownBefore(kids: HTMLCollection, i: number): number {
 }
 
 /** The first shown child whose bottom is below `y`, by binary search (boxes are in document order); `kids.length` when none. */
-function firstBelow(kids: HTMLCollection, y: number): number {
+export function firstBelow(kids: HTMLCollection, y: number): number {
   let lo = 0;
   let hi = kids.length;
   while (lo < hi) {

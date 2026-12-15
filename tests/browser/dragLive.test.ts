@@ -9,6 +9,7 @@ import { seedGroup, seedTabs } from './helpers/seed';
 import { rowIds, rowSelector } from './helpers/tabs';
 import {
   edge,
+  makeRoomBelow,
   placeNow,
   pointAt,
   startGroupDrag,
@@ -37,12 +38,6 @@ const ready = async (last: number, height = 1400): Promise<void> => {
   await page.setViewport({ width: 1200, height });
   await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), last);
   await watchLiveDrag(page);
-};
-// The real footer is about one row tall, so the band under the list covers all of it and there is no page below the
-// band to point at. A taller footer gives the room to test "below the band".
-const makeRoomBelow = async (): Promise<void> => {
-  await page.addStyleTag({ content: '#footer { height: 400px; }' });
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); // the band and the room under it on screen
 };
 const moveAfter = (order: number[], moved: number, after: number): number[] => {
   const rest = order.filter((id) => id !== moved);
@@ -320,7 +315,7 @@ test.each([
 ] as const)('the pointer %s the list: no place is shown and the drop moves nothing', async (side, dy) => {
   const ids = await seedTabs(s, ['A', 'B', 'C']);
   await ready(ids[2]!);
-  await makeRoomBelow();
+  await makeRoomBelow(page);
   const { x } = await startMouseDrag(page, ids[0]!);
   const list = await edge(page, '#tabs-container');
   await pointAt(page, x, Math.round(list.top + 120)); // inside: a place is shown
@@ -464,7 +459,7 @@ async function longListEndingInGroup(): Promise<{ ids: number[]; group: number; 
 
 test('a long list ending in an open group: half a row below the list is the end of the list, and a drop there lands there', async () => {
   const { ids, group, x } = await longListEndingInGroup();
-  await makeRoomBelow(); // slow mode grows the page after the scroll: the band must stay on screen
+  await makeRoomBelow(page); // slow mode grows the page after the scroll: the band must stay on screen
   const list = await edge(page, '#tabs-container');
   const row = (await edge(page, rowSelector(ids[15]!))).height;
   await pointAt(page, x, Math.round(list.bottom + row / 2));
@@ -478,7 +473,7 @@ test('a long list ending in an open group: half a row below the list is the end 
 
 test('the band edges: its top is the list bottom, one row below it the placeholder is gone', async () => {
   const { ids, group, x } = await longListEndingInGroup();
-  await makeRoomBelow();
+  await makeRoomBelow(page);
   const list = await edge(page, '#tabs-container');
   const row = (await edge(page, rowSelector(ids[15]!))).height;
   await pointAt(page, x, Math.round(list.bottom + 3));
@@ -495,7 +490,7 @@ test('the band edges: its top is the list bottom, one row below it the placehold
 
 test('a long list ending in an open group: a release right after the pointer enters the band still drops at the end', async () => {
   const { ids, x } = await longListEndingInGroup();
-  await makeRoomBelow(); // slow mode grows the page after the scroll: the band must stay on screen
+  await makeRoomBelow(page); // slow mode grows the page after the scroll: the band must stay on screen
   const list = await edge(page, '#tabs-container');
   const row = (await edge(page, rowSelector(ids[15]!))).height;
   const before = await chromeOrder();
@@ -508,7 +503,7 @@ test('a long list ending in an open group: a release right after the pointer ent
 test('a short list: half a row below it is the end of the list; a row and a bit below it is outside', async () => {
   const ids = await seedTabs(s, ['A', 'B', 'C']);
   await ready(ids[2]!);
-  await makeRoomBelow();
+  await makeRoomBelow(page);
   const { x } = await startMouseDrag(page, ids[0]!);
   const list = await edge(page, '#tabs-container');
   const last = await edge(page, rowSelector(ids[2]!));

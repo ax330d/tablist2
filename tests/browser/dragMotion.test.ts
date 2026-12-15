@@ -276,3 +276,121 @@ describe('forced-colors: active', () => {
     expect(rest.borderStyle).toBe('none'); // what marks the dragged row is the border: no other row has one
   });
 });
+
+// Finding 9 (M6 Drag review, round 4): a hidden row has an all-zero box, which pulled the search for the rows near the viewport
+// to the left, so every row from the hidden one down to the viewport glided. The rows at the search's first midpoint are
+// hidden by the product: Hide TabList is on and those tabs are TabList pages (`chrome://newtab/`), so TabManager gives their
+// lines the class `hidden` (and keeps it on every update). The page is scrolled to the bottom and the box jumps from the top to the end.
+test('a hidden row in the middle of a long list: only the rows near the viewport glide', async () => {
+  await s.run(async () => void (await chrome.storage.sync.set({ hide_tablist: true })));
+  const ids = await seedTabs(
+    s,
+    Array.from({ length: 70 }, (_, i) => `T${i}`),
+  );
+  await ready(ids.at(-1)!);
+  await page.setViewport({ width: 1200, height: 600 });
+  // The first midpoint of a search over the list is the row in the middle of its children; the box is a child of the list
+  // too, so the middle is one place off: the row before it, it and the row after it. Counted from the DOM, the page's own
+  // tab (hidden by the same option) included.
+  const middle = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll<HTMLElement>('.data-container')];
+    return [-1, 0, 1]
+      .map((i) => rows[(rows.length >> 1) + i]!)
+      .filter((row) => !row.classList.contains('hidden'))
+      .map((row) => Number(row.dataset['tabId']));
+  });
+  await s.run(async (middle) => {
+    for (const id of middle) await chrome.tabs.update(id, { url: 'chrome://newtab/' });
+  }, middle);
+  await waitUntil(page, () => {
+    const rows = [...document.querySelectorAll<HTMLElement>('.data-container')];
+    return [-1, 0, 1].every((i) => rows[(rows.length >> 1) + i]!.classList.contains('hidden'));
+  });
+  expect(middle.length).toBeGreaterThan(0); // the test did change rows: it did not start with them hidden
+  await holdGlides(page);
+  await page.focus(rowSelector(ids[0]!));
+  await press('d'); // the box is at the top
+  await waitUntil(page, () => !!document.querySelector('.drop-placeholder'));
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); // the focus stays on the dragged row
+  await waitUntil(page, () => scrollY + innerHeight >= document.documentElement.scrollHeight - 1);
+  // ArrowUp goes up through the places at the top and then round to the end of the list: the box leaves the top, and every
+  // row below it, among them those in the viewport, is drawn 59 px higher.
+  await glideCalls(page); // the glides of the box appearing at the top
+  let calls: Awaited<ReturnType<typeof glideCalls>> = [];
+  for (let i = 0; i < 8 && calls.length === 0; i++) {
+    await press('ArrowUp');
+    calls = await glideCalls(page);
+  }
+  expect(calls.length).toBeGreaterThan(0);
+  // Where each row that glides is by the layout, in the viewport: none is more than the margin (200 px) above it, plus the
+  // 59 px that the box took, plus one row (a row that reaches into the margin by its bottom edge) and one more for the
+  // rounding of the layout. The rows that the hidden midpoint pulled in are thousands of px above.
+  const row = (await edge(page, rowSelector(ids[0]!))).height;
+  const farthest = await page.evaluate(
+    (targets) => {
+      const tops = targets.map((id) => {
+        const row = document.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
+        return row.offsetTop - window.scrollY;
+      });
+      return Math.min(...tops);
+    },
+    calls.map((c) => c.target),
+  );
+  expect(farthest).toBeGreaterThan(-(200 + 59 + 2 * row));
+  await press('Escape');
+});
+
+// Finding 12: prefers-reduced-motion turned on while a glide runs. The glide was left to finish; it ends at once now.
+test('reduced motion turned on during a glide ends it', async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
+  await ready(ids[4]!);
+  await holdGlides(page); // the glide stays at its start: it is "running" until something ends it
+  await page.focus(rowSelector(ids[0]!));
+  await press('d');
+  await waitUntil(page, () => document.getAnimations().some((a) => a.id === 'glide'));
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  await waitUntil(page, () => !document.getAnimations().some((a) => a.id === 'glide'));
+  await press('Escape');
+});
+
+// Finding 15, mouse: the pointer goes where the box is taken out (under the end-of-list band) while the glide of the last
+// move is running: the glides end with the box.
+test('the pointer leaving the list ends the glides the box started', async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
+  await ready(ids[5]!);
+  await page.setViewport({ width: 1200, height: 1600 }); // room under the list and its band
+  await holdGlides(page);
+  const { x } = await startMouseDrag(page, ids[5]!);
+  await pointAt(page, x, Math.round((await top(rowSelector(ids[1]!))) + 8));
+  expect((await glideCalls(page)).length).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.getAnimations().some((a) => a.id === 'glide'))).toBe(true);
+  // The real footer is about one row tall and the band covers it: a taller footer gives page to point at below the band.
+  await page.addStyleTag({ content: '#footer { height: 400px; }' });
+  const list = await edge(page, '#tabs-container');
+  await pointAt(page, x, Math.round(list.bottom + (await edge(page, rowSelector(ids[0]!))).height + 25)); // under the band: no place, the box is taken out
+  expect(await page.evaluate(() => !!document.querySelector('.drop-placeholder'))).toBe(false);
+  expect(await page.evaluate(() => document.getAnimations().some((a) => a.id === 'glide'))).toBe(false);
+  await page.mouse.up();
+});
+
+// Finding 15, the other way: the drop's own slide starts after the box is taken out and must not be ended by it.
+describe('the slide of a drop is not ended by the box going', () => {
+  test('a release while a glide runs: the dropped row still slides in, over 240 ms', async () => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F', 'G']);
+    await ready(ids[6]!);
+    await holdGlides(page);
+    const [, b, , , , f] = ids as [number, number, number, number, number, number, number];
+    const { x } = await startMouseDrag(page, f);
+    await pointAt(page, x, Math.round((await top(rowSelector(ids[4]!))) + 8));
+    await pointAt(page, x, Math.round((await top(rowSelector(b))) + 8));
+    expect(await page.evaluate(() => document.getAnimations().some((a) => a.id === 'glide'))).toBe(true);
+    await glideCalls(page);
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+    const calls = await glideCalls(page);
+    expect(calls.find((c) => c.target === String(f))).toMatchObject({ duration: 240 });
+    expect(
+      await page.evaluate((id) => document.querySelector(`[data-tab-id="${id}"]`)!.getAnimations().length, f),
+    ).toBe(1);
+  });
+});

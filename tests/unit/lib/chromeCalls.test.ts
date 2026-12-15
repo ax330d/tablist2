@@ -147,7 +147,6 @@ describe('DropHandler: dropping a tab or group', () => {
     const dragState = {
       draggedElement: null,
       isGroupDrag: false,
-      lastHoveredGroup: null,
     };
     const handler = new DropHandler(
       container,

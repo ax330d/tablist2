@@ -56,13 +56,10 @@ export class GroupEventHandlers {
     const win = await chrome.windows.getCurrent();
     if (group.windowId !== win.id) return;
 
-    if (DEBUG) logInfo(E_TYPE, 'chrome.tabGroups.onMoved', this.dragDropManager.dragState.isGroupDrag);
+    if (DEBUG) logInfo(E_TYPE, 'chrome.tabGroups.onMoved', group.id);
 
-    const dragState = this.dragDropManager.dragState;
-    if (dragState.isGroupDrag) {
-      dragState.isGroupDrag = false;
-      return;
-    }
+    // The echo of our own drop is skipped once; any other move (another window's script, another extension) renders.
+    if (this.dragDropManager.consumeExpectedGroupMove(group.id)) return;
 
     this.debounceRenderTabs();
   }

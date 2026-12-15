@@ -684,3 +684,142 @@ describe('the dimming of the dragged row', () => {
     expect(c.line(1).style.opacity).toBe('1');
   });
 });
+
+describe('one drag at a time (findings 8 and 22)', () => {
+  const key = (el: EventTarget, k: string) =>
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+
+  it.each([
+    ['a tab', 2, (c: HTMLElement) => c.querySelector('[data-tab-id="2"]')!],
+    ['a group', 2, (c: HTMLElement) => c.querySelector('.tab-group-header')!],
+  ])(
+    'a mouse drag started during a keyboard drag of %s takes over: the keyboard drag is cancelled, its row restored',
+    async (_k, _id, target) => {
+      const { page, marker, over } = await startDrag([{ id: 1 }, { id: 2, groupId: 9 }, { id: 3 }, { id: 4 }], {
+        groups: [9],
+        afterRender: (c) => {
+          const el = target(c);
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', bubbles: true, cancelable: true }));
+        },
+      });
+      const keyboardSource = page.container.querySelector<HTMLElement>(
+        _k === 'a tab' ? '[data-tab-id="2"]' : '.tab-group-container',
+      )!;
+      await jest.advanceTimersByTimeAsync(1); // the dimming timer of the keyboard drag
+      expect(keyboardSource.classList.contains('dragging') || keyboardSource.classList.contains('dragging-group')).toBe(
+        false,
+      );
+      expect(keyboardSource.style.opacity).toBe('1');
+      // The keyboard drag's box stays until the mouse drag places it (taking it out inside dragstart ends the drag in Chrome 132).
+      const box = marker();
+      expect(box).not.toBeNull();
+      const place = box!.nextElementSibling;
+      key(document.body, 'ArrowDown'); // the keyboard drag's commands are gone: the box does not move
+      expect(marker()).toBe(box);
+      expect(box!.nextElementSibling).toBe(place);
+      over(5); // the top of the list: a place the keyboard drag was not at
+      await frame();
+      expect(marker()).toBe(box); // the mouse drag moves the same box to the pointer
+      expect(box!.nextElementSibling).not.toBe(place);
+      expect(page.container.querySelectorAll('.drop-placeholder')).toHaveLength(1);
+      expect(page.container.querySelectorAll('.dragging, .dragging-group')).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ['a tab', (c: HTMLElement) => c.querySelector('[data-tab-id="3"]')!],
+    ['a group', (c: HTMLElement) => c.querySelector('.tab-group-header')!],
+  ])(
+    'a drop before the follower has placed the box moves nothing: the box of the keyboard drag (%s) is not a drop place',
+    async (_k, target) => {
+      const { page, fire, marker, handle, line } = await startDrag(
+        [{ id: 1 }, { id: 2, groupId: 9 }, { id: 3 }, { id: 4 }],
+        {
+          groups: [9],
+          afterRender: (c) =>
+            target(c).dispatchEvent(new KeyboardEvent('keydown', { key: 'd', bubbles: true, cancelable: true })),
+        },
+      );
+      const keyboardSource = page.container.querySelector<HTMLElement>(
+        _k === 'a tab' ? '[data-tab-id="3"]' : '.tab-group-container',
+      )!;
+      await jest.advanceTimersByTimeAsync(1);
+      const order = [...page.container.querySelectorAll('[data-tab-id]')].map((el) => el.getAttribute('data-tab-id'));
+      expect(marker()).not.toBeNull(); // the keyboard drag's box is still in the list: no frame has run
+      fire(page.container, 'drop', { clientX: 200, clientY: 100 }); // released before the first frame
+      await settle();
+      const { tabs, tabGroups } = page.fake;
+      for (const call of [tabs.move, tabs.group, tabs.ungroup, tabGroups.move]) expect(call).not.toHaveBeenCalled();
+      expect([...page.container.querySelectorAll('[data-tab-id]')].map((el) => el.getAttribute('data-tab-id'))).toEqual(
+        order,
+      );
+      expect(keyboardSource.classList.contains('dragging') || keyboardSource.classList.contains('dragging-group')).toBe(
+        false,
+      );
+      expect(keyboardSource.style.opacity).toBe('1');
+      fire(handle, 'dragend');
+      expect(marker()).toBeNull();
+      expect(page.container.querySelectorAll('.dragging, .dragging-group')).toHaveLength(0);
+      expect(line(1).style.opacity).toBe('1');
+    },
+  );
+
+  it("once a frame has placed the box, the drop is the mouse drag's", async () => {
+    const { page, fire, over, after } = await startDrag([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }], {
+      afterRender: (c) =>
+        c
+          .querySelector('[data-tab-id="3"]')!
+          .dispatchEvent(new KeyboardEvent('keydown', { key: 'd', bubbles: true, cancelable: true })),
+    });
+    over(100);
+    await frame();
+    expect(after()).toBe('3');
+    fire(page.container, 'drop', { clientX: 200, clientY: 100 });
+    await settle();
+    expect(page.fake.tabs.move).toHaveBeenCalledTimes(1);
+  });
+
+  it('a drop leaves no dragged element and the dragend after it logs nothing', async () => {
+    const { page, fire, over, line, handle } = await startDrag();
+    over(100);
+    await frame();
+    fire(page.container, 'drop', { clientX: 200, clientY: 100 });
+    await settle();
+    fire(handle, 'dragend');
+    await settle();
+    expect(logError).not.toHaveBeenCalled();
+    expect(page.dragDropManager.dragState.draggedElement).toBeNull();
+    expect(line(1).classList.contains('dragging')).toBe(false);
+    expect(line(1).style.opacity).toBe('1');
+  });
+
+  it.each([['Escape'], ['the page is hidden']])(
+    'an end by %s restores the row and leaves nothing behind',
+    async (how) => {
+      const { page, over, line } = await startDrag();
+      over(100);
+      await frame();
+      if (how === 'Escape') key(document, 'Escape');
+      else {
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }
+      expect(line(1).classList.contains('dragging')).toBe(false);
+      expect(line(1).style.opacity).toBe('1');
+      expect(page.dragDropManager.dragState.draggedElement).toBeNull();
+      expect(logError).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a group drag ends with the group row restored (both class names are cleared)', async () => {
+    const { page, fire } = await startDrag([{ id: 1 }, { id: 2, groupId: 9 }, { id: 3 }], { groups: [9] });
+    const header = page.container.querySelector('.tab-group-header')!;
+    fire(header, 'dragstart');
+    const group = page.container.querySelector<HTMLElement>('.tab-group-container')!;
+    expect(group.classList.contains('dragging-group')).toBe(true);
+    fire(header, 'dragend');
+    expect(group.classList.contains('dragging-group')).toBe(false);
+    expect(group.style.opacity).toBe('1');
+    expect(page.dragDropManager.dragState.draggedElement).toBeNull();
+  });
+});

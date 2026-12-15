@@ -11,7 +11,16 @@ import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { barrierByClosing, recordCalls, rowSelector } from './helpers/tabs';
-import { edge, placeNow, pointAt, startMouseDrag, waitForGlides, watchLiveDrag } from './helpers/drag';
+import {
+  edge,
+  gateFrames,
+  holdFrames,
+  placeNow,
+  pointAt,
+  startMouseDrag,
+  waitForGlides,
+  watchLiveDrag,
+} from './helpers/drag';
 import { waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -38,30 +47,6 @@ async function ready(): Promise<void> {
   ({ page } = await s.openPage());
   await page.setViewport({ width: 1200, height: 800 });
   await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), ids.at(-1)!);
-}
-
-interface FrameGate {
-  __frameHeld: boolean;
-  __frameQueue: Array<() => void>;
-}
-
-/**
- * Makes the page's animation frames holdable: every callback goes through a wrapper that, while `__frameHeld` is set when
- * the frame comes, queues the callback instead of running it. Installed before the drag starts, so that every frame the
- * drag asks for passes through it (a frame asked for before a replacement of `requestAnimationFrame` would still run).
- */
-async function gateFrames(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const w = window as unknown as Window & FrameGate;
-    const real = w.requestAnimationFrame.bind(w);
-    w.__frameHeld = false;
-    w.__frameQueue = [];
-    w.requestAnimationFrame = (callback) =>
-      real((time) => {
-        if (w.__frameHeld) w.__frameQueue.push(() => callback(time));
-        else callback(time);
-      });
-  });
 }
 
 /** `d` on a tab's row; returns when the drop box is shown. */
@@ -126,10 +111,8 @@ describe('a group folds under the drop box (finding 4)', () => {
     expect((await placeNow(page))?.in).toBe('group');
     // From here on no frame callback runs, also one that was asked for before: the page cannot have moved the box out of
     // the folded group yet, however many `dragover` events armed a frame.
-    await page.evaluate((g) => {
-      (window as unknown as FrameGate).__frameHeld = true;
-      document.querySelector(`[data-group-id="${g}"]`)!.classList.add('collapsed');
-    }, g);
+    await holdFrames(page);
+    await page.evaluate((g) => document.querySelector(`[data-group-id="${g}"]`)!.classList.add('collapsed'), g);
     const read = await recordCalls(page, MOVES);
     await page.mouse.up();
     await expectNothingSent(read, e, before);

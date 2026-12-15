@@ -515,3 +515,29 @@ describe('a drop is made only at a place that is still offered, and the own plac
     expect(logErrors()).toBe(0);
   });
 });
+
+describe('the drag state is empty when a keyboard drag has ended (finding 22)', () => {
+  it.each([
+    ['dropped', 'Enter'],
+    ['cancelled', 'Escape'],
+  ])('%s with %s: no dragged element is kept', async (_name, key) => {
+    const page = await setup();
+    page.line(1).focus();
+    press(page.line(1), 'd');
+    expect(page.dragDropManager.dragState.draggedElement).toBe(page.line(1));
+    press(page.line(1), 'ArrowDown');
+    press(page.line(1), key);
+    await jest.advanceTimersByTimeAsync(600);
+    expect(dragging(page)).toHaveLength(0);
+    expect(page.dragDropManager.dragState.draggedElement).toBeNull();
+  });
+
+  it('a refused drop clears it too', async () => {
+    const page = await setup();
+    page.line(1).focus();
+    press(page.line(1), 'd');
+    page.container.querySelector('.drop-placeholder')!.remove(); // something took the box away
+    press(page.line(1), 'Enter');
+    expect(page.dragDropManager.dragState.draggedElement).toBeNull();
+  });
+});

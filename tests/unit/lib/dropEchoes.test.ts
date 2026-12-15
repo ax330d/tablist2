@@ -215,4 +215,29 @@ describe('the echoes of a group drop (finding 7)', () => {
     expect(page.dragDropManager.consumeExpectedGroupMove(5)).toBe(false);
     expect(page.dragDropManager.consumeExpectedGroupMove(2)).toBe(false);
   });
+
+  it("the group's own onMoved is skipped once and the next one renders; a foreign one during the drag renders (finding 5)", async () => {
+    const page = await groupSetup();
+    const groupMoved = async () => {
+      await Promise.all(page.fake.emit.groupMoved.emit({ id: 5, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup));
+      await flushPromises();
+    };
+    await groupMoved(); // before any drop: somebody else's, while the group drag is on
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+    expect(page.dragDropManager.dragState.isGroupDrag).toBe(true);
+    await page.dropGroup('end');
+    await groupMoved();
+    expect(page.debounceRender).toHaveBeenCalledTimes(1); // the echo of the drop
+    await groupMoved();
+    expect(page.debounceRender).toHaveBeenCalledTimes(2);
+  });
+
+  it('the echo of a group move that came late is a foreign move (500 ms after Chrome answered)', async () => {
+    const page = await groupSetup();
+    await page.dropGroup('end');
+    await jest.advanceTimersByTimeAsync(500);
+    await Promise.all(page.fake.emit.groupMoved.emit({ id: 5, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup));
+    await flushPromises();
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
 });

@@ -9,6 +9,7 @@ import { installFakeLayout } from '../../helpers/fakeLayout';
 import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
 import { logError } from '../../../src/js/lib/logging';
+import { WINDOW_ID } from '../../helpers/fakeChrome';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helpers/faviconsMock').faviconsMock());
@@ -207,6 +208,30 @@ describe('keyboard move', () => {
     keyboardMove(page, page.line(5), -3); // three places up: a real move, away from the gone tab
     await settle();
     expect(page.fake.tabs.move).toHaveBeenCalledTimes(1);
+  });
+
+  it('a group dropped with the keyboard: its tabGroups.onMoved is the echo, skipped once; the next one renders', async () => {
+    const page = await setup();
+    keyboardMove(page, page.group(), 1);
+    await flushPromises(); // the echo comes within 500 ms of Chrome's answer (settle() would run 600 ms)
+    expect(page.fake.tabGroups.move).toHaveBeenCalledTimes(1);
+    const groupMoved = () =>
+      Promise.all(page.fake.emit.groupMoved.emit({ id: 5, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup));
+    await groupMoved();
+    await flushPromises();
+    expect(page.debounceRender).not.toHaveBeenCalled();
+    await groupMoved();
+    await flushPromises();
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('a group echo that comes 500 ms after Chrome answered is a foreign move', async () => {
+    const page = await setup();
+    keyboardMove(page, page.group(), 1);
+    await settle(); // settle runs 600 ms
+    await Promise.all(page.fake.emit.groupMoved.emit({ id: 5, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup));
+    await settle();
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
   });
 
   it('logs when the group is already gone at the drop', async () => {

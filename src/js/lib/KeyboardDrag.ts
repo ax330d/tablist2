@@ -37,6 +37,29 @@ export class KeyboardDrag {
     private initializeDrag: (element: HTMLElement, isGroupDrag: boolean) => void,
   ) {}
 
+  /**
+   * Cancels a running keyboard drag because a mouse drag takes over: the row is shown again, nothing is moved and the
+   * focus is left where it is. Must run before the mouse drag overwrites `dragState.draggedElement`.
+   *
+   * The drop box is left in the list: it is the one reusable element of `DragPlaceholder`, so the mouse drag moves it at its
+   * first `dragover` frame or removes it (pointer outside the list), and `endMouseDrag` removes it. Taking it out here, inside
+   * `dragstart`, shifts the rows and Chrome for Testing 132 then ends the drag at once (`dragend` right after `dragstart`;
+   * observed, not documented; 159 does not). The box then belongs to no drag until the mouse drag has placed it, so the
+   * caller must not take it for a drop place (`DragDropManager.boxIsStale`).
+   * @returns Whether a keyboard drag was running.
+   */
+  public abandon(): boolean {
+    if (!this.isKeyboardDragging) return false;
+    const source = this.dragState.draggedElement;
+    if (source) {
+      source.classList.remove('dragging', 'dragging-group');
+      source.style.opacity = '1';
+    }
+    this.dragState.draggedElement = null;
+    this.clearState();
+    return true;
+  }
+
   /** Forgets a keyboard drag (a mouse drag ended). */
   public clearState(): void {
     this.isKeyboardDragging = false;
@@ -210,6 +233,7 @@ export class KeyboardDrag {
    */
   public resetDragState(element: HTMLElement): void {
     this.clearState();
+    this.dragState.draggedElement = null;
     element.classList.remove(this.dragState.isGroupDrag ? 'dragging-group' : 'dragging');
     element.style.opacity = '1';
     if (element.isConnected) element.focus();

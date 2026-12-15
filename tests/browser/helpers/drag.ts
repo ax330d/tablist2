@@ -344,3 +344,32 @@ export function glideCalls(page: Page): Promise<GlideCall[]> {
 export function waitForGlides(page: Page): Promise<void> {
   return waitUntil(page, () => !document.getAnimations().some((a) => a.id === 'glide' && a.playState === 'running'));
 }
+
+interface FrameGate {
+  __frameHeld: boolean;
+  __frameQueue: Array<() => void>;
+}
+
+/**
+ * Makes the page's animation frames holdable: every callback goes through a wrapper that, while `__frameHeld` is set when
+ * the frame comes, queues the callback instead of running it. Installed before the drag starts, so that every frame the
+ * drag asks for passes through it (a frame asked for before a replacement of `requestAnimationFrame` would still run).
+ */
+export async function gateFrames(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as Window & FrameGate;
+    const real = w.requestAnimationFrame.bind(w);
+    w.__frameHeld = false;
+    w.__frameQueue = [];
+    w.requestAnimationFrame = (callback) =>
+      real((time) => {
+        if (w.__frameHeld) w.__frameQueue.push(() => callback(time));
+        else callback(time);
+      });
+  });
+}
+
+/** From now on no animation-frame callback runs (see `gateFrames`); the frames that come are queued. */
+export function holdFrames(page: Page): Promise<void> {
+  return page.evaluate(() => void ((window as unknown as FrameGate).__frameHeld = true));
+}

@@ -280,12 +280,22 @@ describe('tabGroups.onMoved', () => {
     expect(page.debounceRender).toHaveBeenCalledTimes(1);
   });
 
-  it("skips the echo of this page's own group drag, once", async () => {
+  it("skips the echo of this page's own group move (the ledger of the drop handler)", async () => {
+    const page = await setup();
+    const consume = jest.spyOn(page.dragDropManager, 'consumeExpectedGroupMove').mockReturnValueOnce(true);
+    await page.fire(page.fake.emit.groupMoved.emit(group()));
+    expect(consume).toHaveBeenCalledWith(5);
+    expect(page.debounceRender).not.toHaveBeenCalled();
+    await page.fire(page.fake.emit.groupMoved.emit(group())); // the entry is used up: the next one is somebody else's
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('a move from outside during a group drag renders and leaves the drag as it is (finding 5)', async () => {
     const page = await setup();
     page.dragDropManager.dragState.isGroupDrag = true;
     await page.fire(page.fake.emit.groupMoved.emit(group()));
-    expect(page.debounceRender).not.toHaveBeenCalled();
-    expect(page.dragDropManager.dragState.isGroupDrag).toBe(false);
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+    expect(page.dragDropManager.dragState.isGroupDrag).toBe(true);
   });
 
   it('ignores another window', async () => {

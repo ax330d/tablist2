@@ -6,7 +6,7 @@
  * drops to Chrome (see DropHandler).
  */
 import { GroupManager } from './GroupManager';
-import { logError, DEBUG, logInfo } from './logging';
+import { DEBUG, logInfo } from './logging';
 import { isModalOpen } from './shortcuts';
 
 import { DragMotion } from './DragMotion';
@@ -18,7 +18,6 @@ import { KeyboardDrag } from './KeyboardDrag';
 export interface DragState {
   draggedElement: HTMLElement | null;
   isGroupDrag: boolean;
-  lastHoveredGroup?: HTMLElement | null; // Track last group hovered over
 }
 
 const E_TYPE = 'DragDropManager';
@@ -64,6 +63,11 @@ export class DragDropManager {
    * finds the source gone (`isOwnDrag`).
    */
   private mouseSource: HTMLElement | null = null;
+  /**
+   * The drop box in the list is still the one of a keyboard drag that this mouse drag took over: no frame has placed it for
+   * the mouse drag yet. A drop while it is set moves nothing. Set at the takeover, cleared by the first `followPointer`.
+   */
+  private boxIsStale = false;
   /** Owner of everything the running mouse drag listens to or has scheduled; aborted on every end of the drag. */
   private dragEnd: AbortController | null = null;
   private readonly follower: DragFollower;
@@ -79,7 +83,6 @@ export class DragDropManager {
   public dragState: DragState = {
     draggedElement: null,
     isGroupDrag: false,
-    lastHoveredGroup: null,
   };
 
   /**
@@ -179,7 +182,6 @@ export class DragDropManager {
     setTimeout(() => {
       if (element.classList.contains(draggingClass)) element.style.opacity = '0.1';
     }, 0);
-    this.initializeDragState(element);
   }
 
   /**
@@ -190,6 +192,7 @@ export class DragDropManager {
     this.endLoop(); // a drag whose `dragend` never arrived (its element was re-rendered) must not leak into this one
     this.mouseDragActive = false;
     this.mouseSource = null;
+    this.boxIsStale = false;
     if (isModalOpen()) {
       e.preventDefault(); // second line of defence: no drag starts behind a popup or dialog
       return;
@@ -209,6 +212,9 @@ export class DragDropManager {
     if (!element) return;
 
     const isGroupDrag = !!groupHeader;
+    // One drag at a time: a mouse drag started during a keyboard drag takes over. The keyboard's box stays in the list until
+    // `followPointer` places it, and until then it is not a place the mouse drag chose (see `handleDrop`).
+    this.boxIsStale = this.keyboard.abandon();
     this.initializeDrag(element, isGroupDrag);
     this.mouseDragActive = true;
     this.mouseSource = element;
@@ -277,6 +283,7 @@ export class DragDropManager {
       return;
     }
     this.dragPlaceholder.showAtPointer(clientY);
+    this.boxIsStale = false; // the box was placed, or taken out, for this drag
   }
 
   /**
@@ -358,6 +365,9 @@ export class DragDropManager {
     // The loop stops now, before anything else moves: a frame between `drop` and `dragend` would put a placeholder back
     // that `dragend` then takes out, a jump after the drop. The drop lands where the placeholder is shown.
     this.endLoop();
+    // The box is the keyboard drag's that this drag took over, not yet moved by a frame: a release now chose no place.
+    // Nothing is sent; `dragend` ends the drag and takes the box out.
+    if (this.boxIsStale) return;
     // No placeholder in the page (it was taken out when the pointer left the list, or with the group it was in, or no
     // row is left to drop at): nothing to drop at. The drag ends with `dragend`, which shows the row again.
     const placeholder = this.dragPlaceholder.placeholder;
@@ -392,28 +402,17 @@ export class DragDropManager {
   private endMouseDrag(): void {
     this.endLoop();
     this.mouseDragActive = false;
+    this.boxIsStale = false;
+    const source = this.mouseSource;
     this.mouseSource = null;
-    const element = this.dragState.draggedElement;
-    if (element) {
-      element.classList.remove(this.dragState.isGroupDrag ? 'dragging-group' : 'dragging');
-      element.style.opacity = '1';
-    } else {
-      logError(E_TYPE, 'draggedElement was null in handleDragEnd');
+    if (source) {
+      source.classList.remove('dragging', 'dragging-group');
+      source.style.opacity = '1';
     }
 
     this.dragPlaceholder.removePlaceholder();
     this.keyboard.clearState();
     this.dragState.draggedElement = null;
     if (DEBUG) logInfo(E_TYPE, 'Mouse drag operation ended');
-  }
-
-  /**
-   * Initializes the drag state for a new drag operation.
-   * @param element - The element being dragged.
-   */
-  private initializeDragState(element: HTMLElement): void {
-    this.dragState.lastHoveredGroup = null;
-    if (DEBUG)
-      logInfo(E_TYPE, 'Drag state initialized for element:', element.dataset['groupId'] || element.dataset['tabId']);
   }
 }

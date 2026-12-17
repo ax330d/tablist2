@@ -321,6 +321,44 @@ describe('every end of the drag stops the loop at once', () => {
     await expectStopped(c, inserted);
   });
 
+  // A callback that was asked for and not cancelled would still run at the next frame, after the end: nothing here lets a
+  // frame pass before the end, so a frame that "does nothing" because the loop is stopped cannot stand in for a cancelled one.
+  it.each([
+    [
+      'drop',
+      (c: Started) => c.fire(c.page.container, 'drop', { clientX: 200, clientY: 100, screenX: 300, screenY: 140 }),
+    ],
+    ['dragend', (c: Started) => c.fire(c.handle, 'dragend')],
+    ['Escape', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+    [
+      'the page is hidden',
+      () => {
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      },
+    ],
+    [
+      'cancelIfOriginGone, as a render calls it',
+      (c: Started) => {
+        c.line(1).remove();
+        expect(c.page.dragDropManager.cancelIfOriginGone()).toBe(true);
+      },
+    ],
+  ])('%s: the frame that is waiting is cancelled before any frame runs', async (_end, end) => {
+    const c = await startDrag();
+    await frame(); // what the start asked for has run: the next `dragover` asks for a frame of its own
+    await frame();
+    const requested = jest.spyOn(window, 'requestAnimationFrame');
+    const cancelled = jest.spyOn(window, 'cancelAnimationFrame');
+    c.over(100);
+    expect(requested).toHaveBeenCalledTimes(1);
+    const id = requested.mock.results[0]!.value as number;
+    end(c);
+    expect(cancelled).toHaveBeenCalledWith(id); // at once: no time has passed since the request
+    await frame();
+    expect(c.marker()).toBeNull();
+  });
+
   it('a new drag after an end follows the pointer again, with one loop', async () => {
     const c = await startDrag();
     c.over(100);

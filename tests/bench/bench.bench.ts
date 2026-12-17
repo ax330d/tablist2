@@ -19,7 +19,7 @@
  * Ctrl-C or SIGTERM closes the running Chrome and removes its profile folder before the process ends.
  */
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { startSession } from '../browser/helpers/session';
@@ -36,6 +36,11 @@ const run = promisify(execFile);
 interface SessionOutcome {
   result: SessionResult;
   seeded: Seeded;
+}
+
+/** The names of the CPU profile files in `folder`. */
+async function profileFiles(folder: string): Promise<Set<string>> {
+  return new Set((await readdir(folder)).filter((name) => name.endsWith('.cpuprofile')));
 }
 
 /** Runs every case in a fresh Chrome with `build` loaded. `round` 0 takes the larger half of the runs, 1 the rest. */
@@ -73,7 +78,11 @@ async function measureSession(
         throw new Error(`${benchCase.name}: runs report different numbers`);
       runs[benchCase.name] = timed;
       if (settings.profile && round === 0) {
+        const written = await profileFiles(folder);
         await benchCase.run({ ...ctx, profileTo: join(folder, build.id) });
+        // A case that writes under another case's name replaces that case's profile and leaves nothing new (M6 review, finding 18).
+        if (![...(await profileFiles(folder))].some((name) => !written.has(name)))
+          throw new Error(`${benchCase.name}: its profile run wrote no new file; it replaced another case's profile`);
       }
       process.stdout.write(
         `  session ${index + 1} (${label}): ${benchCase.name} done (${((Date.now() - started) / 1000).toFixed(0)} s)\n`,

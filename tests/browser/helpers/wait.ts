@@ -30,19 +30,25 @@ const isNavigation = (err: unknown): boolean =>
   /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated/.test(String(err));
 
 /** Resolves when `fn(...args)`, run in the page (it may be async), returns something truthy. */
-export async function waitUntil<A extends unknown[]>(
+export function waitUntil<A extends unknown[]>(page: Page, fn: (...args: A) => unknown, ...args: A): Promise<void> {
+  return waitUntilWithin(page, TIMEOUT_MS, fn, ...args);
+}
+
+/** `waitUntil` with its own deadline: for a wait whose failure a test itself provokes, and must not wait `TIMEOUT_MS` for. */
+export async function waitUntilWithin<A extends unknown[]>(
   page: Page,
+  timeoutMs: number,
   fn: (...args: A) => unknown,
   ...args: A
 ): Promise<void> {
-  const deadline = Date.now() + TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     try {
       if (await page.evaluate(fn as (...a: unknown[]) => unknown, ...args)) return;
     } catch (err) {
       if (!isNavigation(err)) throw err;
     }
-    if (Date.now() > deadline) throw new Error(`Timed out after ${TIMEOUT_MS} ms waiting for: ${fn.toString()}`);
+    if (Date.now() > deadline) throw new Error(`Timed out after ${timeoutMs} ms waiting for: ${fn.toString()}`);
     await new Promise((resolve) => setTimeout(resolve, POLLING_MS));
   }
 }

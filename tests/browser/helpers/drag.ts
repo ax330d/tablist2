@@ -4,7 +4,7 @@
  */
 import type { Page } from 'puppeteer';
 import { rowSelector } from './tabs';
-import { POLLING_MS, TIMEOUT_MS, waitUntil } from './wait';
+import { POLLING_MS, TIMEOUT_MS, waitUntil, waitUntilWithin } from './wait';
 
 /**
  * Presses on the drag handle of a tab and starts the drag: moves 1 px at a time, 20 px in all, staying inside the
@@ -73,9 +73,47 @@ async function waitForPlaceholder(page: Page, x: number, y: number): Promise<voi
     await new Promise((resolve) => setTimeout(resolve, POLLING_MS)); // paces the nudges; waits for nothing
   }
   await page.mouse.move(x, y);
-  await page.evaluate(
-    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-  );
+  await waitForFrames(page, 2);
+}
+
+/** The page's frame counter (see `waitForFrames`). */
+type FrameCounter = Window & { __frameCount?: number };
+
+/** Installs the page's frame counter, once: it counts every animation frame the page runs from then on. */
+async function installFrameCounter(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as FrameCounter;
+    if (w.__frameCount !== undefined) return;
+    w.__frameCount = 0;
+    const count = (): void => {
+      w.__frameCount! += 1;
+      requestAnimationFrame(count);
+    };
+    requestAnimationFrame(count);
+  });
+}
+
+/**
+ * Waits until the page has run `n` more animation frames. The count is kept by the page (installed on the first call), the
+ * wait is asked from the test process and bounded (`waitUntilWithin`): a page that is not in front gets no animation
+ * frames, and a promise on `requestAnimationFrame` evaluated in the page would then wait for Puppeteer's 20 s protocol
+ * timeout instead (observed in Chrome for Testing 159 on macOS; Astra, M6 finding 21). A timeout names the page's
+ * visibility. Whether the condition is false at the start is by construction: it asks for `n` frames after the count read
+ * here.
+ * @param timeoutMs - Longer than `n` frames take on a slow machine; a test of the failure itself passes a shorter one.
+ */
+export async function waitForFrames(page: Page, n: number, timeoutMs = TIMEOUT_MS): Promise<void> {
+  await installFrameCounter(page);
+  const seen = await page.evaluate(() => (window as FrameCounter).__frameCount!);
+  try {
+    await waitUntilWithin(page, timeoutMs, (seen, n) => (window as FrameCounter).__frameCount! >= seen + n, seen, n);
+  } catch (err) {
+    if (!/^Timed out/.test(String(err instanceof Error ? err.message : err))) throw err;
+    const visibility = await page.evaluate(() => document.visibilityState).catch(() => 'unknown');
+    throw new Error(
+      `The page ran no ${n} animation frames within ${timeoutMs} ms (page ${visibility}; a page that is not in front gets none)`,
+    );
+  }
 }
 
 /**
@@ -124,7 +162,8 @@ export const edge = (page: Page, selector: string): Promise<{ top: number; botto
 
 /**
  * Waits until the group's box reaches below its last tab: right after it is drawn, the group is as tall as its tabs
- * and grows by its padding a moment later, and the drop positions of a drag are measured when the drag starts.
+ * and grows by its padding a moment later, and a test that measures the group's box (or points at its edges) must do so
+ * after that.
  */
 export async function waitUntilGroupSettled(page: Page, group: number, lastTab: number): Promise<void> {
   await waitUntil(
@@ -138,31 +177,20 @@ export async function waitUntilGroupSettled(page: Page, group: number, lastTab: 
 }
 
 /**
- * Starts recording the viewport height of every `drag` event in `window.__lastDragY` (on `document`, after the list's
- * own listener of the same event) and counting animation frames in `window.__frames`. Chrome sends the `drag` event of
+ * Starts the test's own record of the `drag` event (the source's event, which the page does not listen to): the viewport
+ * height of each one in `window.__lastDragY`, and the frame counter of `waitForFrames`. Chrome sends the `drag` event of
  * a move with the pointer's previous position and none while the pointer rests (observed in Chrome for Testing 158 on
  * macOS), which `moveTo` accounts for. The page chooses the drop place once per animation frame, so `moveTo` also
  * waits for two frames after the event; a page that is not in front gets no frames, so it is brought to the front.
  */
 export async function watchDragEvents(page: Page): Promise<void> {
   await page.bringToFront();
+  await installFrameCounter(page);
   await page.evaluate(() => {
-    const w = window as unknown as { __lastDragY: number; __frames: number };
+    const w = window as unknown as { __lastDragY: number };
     w.__lastDragY = -1;
-    w.__frames = 0;
     document.addEventListener('drag', (e) => (w.__lastDragY = e.clientY));
-    const count = (): void => {
-      w.__frames++;
-      requestAnimationFrame(count);
-    };
-    requestAnimationFrame(count);
   });
-}
-
-/** Waits until two animation frames have run since now (see `watchDragEvents`). */
-async function twoFrames(page: Page): Promise<void> {
-  const seen = await page.evaluate(() => (window as unknown as { __frames: number }).__frames);
-  await waitUntil(page, (seen) => (window as unknown as { __frames: number }).__frames >= seen + 2, seen);
 }
 
 /** Moves the pointer to `y` and waits until the page has seen a `drag` event at that height and had its frames after it. */
@@ -170,7 +198,7 @@ async function moveTo(page: Page, x: number, y: number, dir: number): Promise<vo
   await page.mouse.move(x, y);
   await page.mouse.move(x, y + dir); // the event of this move carries `y`
   await waitUntil(page, (y) => Math.abs((window as unknown as { __lastDragY: number }).__lastDragY - y) <= 1, y);
-  await twoFrames(page);
+  await waitForFrames(page, 2);
 }
 
 /**
@@ -194,7 +222,7 @@ export async function moveUntil(
   await page.mouse.move(x, to, { steps: 10 });
   await page.mouse.move(x, to + dir);
   await waitUntil(page, (y) => Math.abs((window as unknown as { __lastDragY: number }).__lastDragY - y) <= 1, to);
-  await twoFrames(page);
+  await waitForFrames(page, 2);
   for (let moved = 0; !(await arrived()); moved += 4) {
     if (moved >= maxPx) return false;
     await moveTo(page, x, to + dir * (moved + 4), dir);
@@ -232,30 +260,37 @@ export async function dragTo(page: Page, tabId: number, at: DropAt): Promise<voi
   await page.mouse.up();
 }
 
-/** The live-drag probe: the last `dragover` height and a count of animation frames, both kept by the page itself. */
+/** The live-drag probe: the last `dragover` height, kept by the page itself. */
 interface LiveProbe {
   overY: number;
-  frames: number;
 }
 
 /**
  * Installs the probe the fixed-point drag tests use: on `document` (so after the list's own listener) the height of every
- * `dragover`, and a counter of animation frames. Frames are what the page's evaluation waits for (`pointAt`), so the
- * counter is the ordering barrier: "two frames after the last `dragover`" means the page has had its frame for it.
+ * `dragover`, and the frame counter of `waitForFrames`. Frames are what `pointAt` waits for, so the counter is the
+ * ordering barrier: "two frames after the last `dragover`" means the page has had its frame for it.
  */
 export async function watchLiveDrag(page: Page): Promise<void> {
   // A page that is not in front gets no animation frames, and the waits of `pointAt` need them.
   await page.bringToFront();
+  await installFrameCounter(page);
   await page.evaluate(() => {
-    const live: LiveProbe = { overY: -1, frames: 0 };
+    const live: LiveProbe = { overY: -1 };
     (window as unknown as { __live: LiveProbe }).__live = live;
     document.addEventListener('dragover', (e) => (live.overY = e.clientY));
-    const count = (): void => {
-      live.frames++;
-      requestAnimationFrame(count);
-    };
-    requestAnimationFrame(count);
   });
+}
+
+/**
+ * Moves the pointer to the viewport height `y` (whole px) with the button down and waits for the `dragover` that carries
+ * it, and for nothing else: a test that holds the page's frames (`holdFrames`) can wait for no frame. A last move to `y`
+ * comes after one past it, so the event is at `y`.
+ */
+export async function movePointer(page: Page, x: number, y: number): Promise<void> {
+  await page.mouse.move(x, y, { steps: 10 });
+  await page.mouse.move(x + 1, y);
+  await page.mouse.move(x, y);
+  await waitUntil(page, (y) => (window as unknown as { __live: LiveProbe }).__live.overY === y, y);
 }
 
 /**
@@ -266,12 +301,8 @@ export async function watchLiveDrag(page: Page): Promise<void> {
  * the window makes Chrome scroll the page after a short hold, so a test that stays there must read at once).
  */
 export async function pointAt(page: Page, x: number, y: number, settle = true): Promise<void> {
-  await page.mouse.move(x, y, { steps: 10 });
-  await page.mouse.move(x + 1, y);
-  await page.mouse.move(x, y);
-  await waitUntil(page, (y) => (window as unknown as { __live: LiveProbe }).__live.overY === y, y);
-  const seen = await page.evaluate(() => (window as unknown as { __live: LiveProbe }).__live.frames);
-  await waitUntil(page, (seen) => (window as unknown as { __live: LiveProbe }).__live.frames >= seen + 2, seen);
+  await movePointer(page, x, y);
+  await waitForFrames(page, 2);
   if (settle) await waitForGlides(page); // rows the box pushed glide for 170 ms: what the test reads next is at rest
 }
 
@@ -292,7 +323,7 @@ export function placeNow(page: Page): Promise<{ prev: string; next: string; in: 
   });
 }
 
-/** One `Element.animate` call of the page that has the id `glide` (see `holdGlides`). */
+/** One `Element.animate` call of the page that has the id `glide` (see `recordGlides`). */
 export interface GlideCall {
   duration: number;
   easing: string;
@@ -301,12 +332,25 @@ export interface GlideCall {
 }
 
 /**
+ * Records every animation of the drag (id `glide`) that starts from now on in `window.__glides`, and lets it run; install
+ * it before the drag starts to cover the whole gesture. A test that asks "did anything ever glide there" reads `glideCalls`
+ * at the end, which a look at the page at rest cannot answer (a glide is over by then). `holdGlides` records and pauses.
+ */
+export function recordGlides(page: Page): Promise<void> {
+  return installGlideRecorder(page, false);
+}
+
+/**
  * Makes every animation of the drag (id `glide`) start paused, as `hold.ts` holds a call: a test can then read where a
  * row is drawn at the start of its glide or slide, and the animation is still there to look at when the test looks. Every
  * `glide` call is recorded in `window.__glides`; `glideCalls` reads and empties it.
  */
-export async function holdGlides(page: Page): Promise<void> {
-  await page.evaluate(() => {
+export function holdGlides(page: Page): Promise<void> {
+  return installGlideRecorder(page, true);
+}
+
+function installGlideRecorder(page: Page, pause: boolean): Promise<void> {
+  return page.evaluate((pause) => {
     const w = window as unknown as { __glides: GlideCall[] };
     w.__glides = [];
     const animate = Element.prototype.animate;
@@ -320,14 +364,14 @@ export async function holdGlides(page: Page): Promise<void> {
           easing: String(timing.easing),
           target: d['tabId'] ? d['tabId'] : d['groupId'] ? `g${d['groupId']}` : this.className,
         });
-        a.pause();
+        if (pause) a.pause();
       }
       return a;
     };
-  });
+  }, pause);
 }
 
-/** The `glide` animations started since the last call (see `holdGlides`). */
+/** The `glide` animations started since the last call (see `recordGlides` and `holdGlides`). */
 export function glideCalls(page: Page): Promise<GlideCall[]> {
   return page.evaluate(() => {
     const w = window as unknown as { __glides: GlideCall[] };

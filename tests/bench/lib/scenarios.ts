@@ -503,7 +503,7 @@ async function mouseDrag(ctx: CaseContext, what: string, measured: Measured): Pr
   const result = await stretch(ctx, measured, {
     goal: null,
     tracking: 'drag',
-    profileName: 'drag',
+    profileName: what, // `dragBigGroup` shares this driver: its own name, or its profile replaces the one of `drag`
     act: async () => {
       await page.mouse.down();
       await page.mouse.move(x, y + 20, { steps: 20 });
@@ -1126,7 +1126,7 @@ const favicon: BenchCase = {
       await stretch(ctx, measured, {
         goal: { kind: 'favicon', ids },
         tracking: 'favicon',
-        profileName: 'favicon',
+        profileName: 'faviconAgain', // its own name: under the first stretch's, its profile would replace that one
         act: () => ctx.drive.evaluate(tabs, change(versions[1] as number)),
       });
       await expectIcons(

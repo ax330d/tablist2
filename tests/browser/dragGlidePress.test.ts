@@ -8,8 +8,8 @@
  * a layout change, and glides left running through `dragstart` do not. minimum_chrome_version is 132, so a user of an
  * affected version who presses a row within 170 to 240 ms of a box move or a drop gets no drag. The glides are stretched
  * to 60 s so that they are running at the press, whatever the speed of the machine. When TABLIST_CHROME_MAJOR names a
- * version of 155 or lower, the three product cases are marked as expected failures: a separate step fixes the drag start
- * (Arthur, 2026-12-15); when they pass there, Jest reports it and the marks go. Without TABLIST_CHROME_MAJOR (CI, the
+ * version of 155 or lower, the three product cases are marked as expected failures: the bug is recorded, not fixed (M6
+ * decision 17, Arthur, 2026-12-16); if they pass there one day, Jest reports it and the marks go. Without TABLIST_CHROME_MAJOR (CI, the
  * default 159) they are normal tests. Nothing here changes the product.
  */
 import type { Page } from 'puppeteer';

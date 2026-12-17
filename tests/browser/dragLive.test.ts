@@ -9,11 +9,17 @@ import { seedGroup, seedTabs } from './helpers/seed';
 import { rowIds, rowSelector } from './helpers/tabs';
 import {
   edge,
+  gateFrames,
+  glideCalls,
+  holdFrames,
   makeRoomBelow,
+  movePointer,
   placeNow,
   pointAt,
+  recordGlides,
   startGroupDrag,
   startMouseDrag,
+  waitForFrames,
   waitForTransitions,
   waitUntilGroupSettled,
   watchLiveDrag,
@@ -141,12 +147,7 @@ test('a group folds during the drag: the place leaves the folded group and the t
   await waitUntil(page, () => !!document.querySelector('.tab-group-container.collapsed'));
   await waitForTransitions(page);
   // the pointer does not move and sends no event: the page looks at the list again because it changed
-  const frames = await page.evaluate(() => (window as unknown as { __live: { frames: number } }).__live.frames);
-  await waitUntil(
-    page,
-    (frames) => (window as unknown as { __live: { frames: number } }).__live.frames >= frames + 2,
-    frames,
-  );
+  await waitForFrames(page, 2);
   expect((await placeNow(page))?.in).toBe('list');
   await page.mouse.up();
   await waitUntil(page, () => !document.querySelector('.dragging'));
@@ -179,28 +180,56 @@ test.each([
   await waitForValue(chromeOrder, expected);
 });
 
-test('a group dragged by its header is placed among the top-level rows only, never inside another group', async () => {
-  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
-  const g1 = await seedGroup(s, [ids[1]!, ids[2]!], 'One');
-  const g2 = await seedGroup(s, [ids[4]!, ids[5]!], 'Two');
-  await ready(ids[5]!);
-  await waitUntilGroupSettled(page, g1, ids[2]!);
-  const { x } = await startGroupDrag(page, g2);
-  // the middle of the first group's second tab: for a tab a place inside the group, for a group one of the two sides
-  const c = await edge(page, rowSelector(ids[2]!));
-  await pointAt(page, x, Math.round(c.top + c.height / 2 - 10));
-  const place = await placeNow(page);
-  expect(place?.in).toBe('list');
-  await page.mouse.up();
-  await waitUntil(page, () => !document.querySelector('.dragging-group'));
-  // Chrome's order: the tab of group Two moved as one block
-  const order = await s.run(async () =>
-    (await chrome.tabs.query({ currentWindow: true })).map((t) => [t.id, t.groupId]),
+/** Every tab of the window in Chrome's order, with its group (-1: none). */
+type Strip = Array<[number, number]>;
+const chromeStrip = (): Promise<Strip> =>
+  s.run(async () =>
+    (await chrome.tabs.query({ currentWindow: true })).map((t): [number, number] => [t.id as number, t.groupId]),
   );
-  const groups = (order as Array<[number, number]>).filter(([id]) => ids.includes(id)).map(([, g]) => g);
-  expect(groups.join(',')).toMatch(new RegExp(`${g2},${g2}`)); // the two tabs of Two are still next to each other
-  expect((order as Array<[number, number]>).filter(([, g]) => g === g1).length).toBe(2);
-});
+/** Every row of the list in the list's order, with the group container it is in (-1: none). */
+const listStrip = (): Promise<Strip> =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('.data-container[data-tab-id]')].map((row): [number, number] => [
+      Number(row.dataset['tabId']),
+      Number(row.closest<HTMLElement>('.tab-group-container')?.dataset['groupId'] ?? -1),
+    ]),
+  );
+/** `strip` with the tabs of `group` moved, as one block, to just before the row the box stood before (`next`: `t<id>`, `g<id>` or `-`). */
+function groupMovedBefore(strip: Strip, group: number, next: string): Strip {
+  const rest = strip.filter(([, g]) => g !== group);
+  const at = next === '-' ? rest.length : rest.findIndex(([id, g]) => next === `t${id}` || next === `g${g}`);
+  expect(at).toBeGreaterThanOrEqual(0);
+  return [...rest.slice(0, at), ...strip.filter(([, g]) => g === group), ...rest.slice(at)];
+}
+
+// The expected strip is built from the box that is shown before the release, and both Chrome and the list must reach it,
+// tab by tab and group by group: members that are only still next to each other pass a Chrome call that never happened.
+test.each(['up', 'down'] as const)(
+  'a group dragged %s by its header is placed among the top-level rows only, never inside another group',
+  async (direction) => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
+    const g1 = await seedGroup(s, [ids[1]!, ids[2]!], 'One');
+    const g2 = await seedGroup(s, [ids[4]!, ids[5]!], 'Two');
+    await ready(ids[5]!);
+    await waitUntilGroupSettled(page, g1, ids[2]!);
+    await waitUntilGroupSettled(page, g2, ids[5]!);
+    const [dragged, over, overTab] = direction === 'up' ? [g2, g1, ids[2]!] : [g1, g2, ids[5]!];
+    const { x } = await startGroupDrag(page, dragged);
+    // the middle of the other group's last tab: for a tab a place inside the group, for a group one of its two sides
+    const c = await edge(page, rowSelector(overTab));
+    await pointAt(page, x, Math.round(c.top + c.height / 2 - 10));
+    const place = await placeNow(page);
+    expect(place?.in).toBe('list');
+    const before = await chromeStrip();
+    const expected = groupMovedBefore(before, dragged, place!.next);
+    expect(expected).not.toEqual(before); // the drop moves something: a drop that sent nothing could not pass
+    expect(expected.filter(([, g]) => g === over).length).toBe(2); // and the other group keeps its two tabs
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging-group'));
+    await waitForValue(chromeStrip, expected);
+    await waitForValue(listStrip, expected);
+  },
+);
 
 test('a folded group is one place: before or after it, never inside, and it stays folded', async () => {
   const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
@@ -366,6 +395,7 @@ test.each([
   const other = await seedGroup(s, [ids[4]!, ids[5]!], 'Other');
   await ready(ids[5]!);
   await waitUntilGroupSettled(page, g, ids[3]!);
+  await recordGlides(page); // from before the press: every glide of the gesture, not the one a look at the page at rest sees
   let x: number;
   if (groupDrag) {
     ({ x } = await startGroupDrag(page, other));
@@ -384,6 +414,10 @@ test.each([
     expect(state.transforms.every((t) => t === 'none')).toBe(true);
     expect(state.animated).toBe(0);
   }
+  // Read before the release: after it, a dropped group's own slide is a glide of its container, which is allowed.
+  const glides = await glideCalls(page);
+  expect(glides.length).toBeGreaterThan(0); // rows did glide: the recorder sees what a container would have done too
+  expect(glides.filter((call) => /^g\d+$/.test(call.target))).toEqual([]);
   await page.mouse.up();
   await waitUntil(page, () => !document.querySelector('.dragging, .dragging-group'));
 });
@@ -426,8 +460,11 @@ test('the dragged tab closes during the drag: the drag ends, no placeholder is l
 // Decision 9 (M6): a band one row tall right below the list is the end of the list. Without it only the 15 px bottom margin
 // of a final open group gave "after the group" at the top level (above it is the end of the group, below it the drop
 // was cancelled). The band is outside the list's box, so the page watches `dragover` on the document for it.
-/** 20 tabs, the last two in an open group at the end of the list, the page scrolled to the bottom. */
-async function longListEndingInGroup(): Promise<{ ids: number[]; group: number; x: number }> {
+/**
+ * 20 tabs, the last two in an open group at the end of the list, the page scrolled to the bottom, the drag of the 16th tab
+ * started. `gated` makes the page's frames holdable before the drag (`gateFrames`).
+ */
+async function longListEndingInGroup(gated = false): Promise<{ ids: number[]; group: number; x: number }> {
   const ids = await seedTabs(
     s,
     Array.from({ length: 20 }, (_, i) => `T${i}`),
@@ -452,6 +489,7 @@ async function longListEndingInGroup(): Promise<{ ids: number[]; group: number; 
     window.scrollTo(0, document.documentElement.scrollHeight);
     return scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
   });
+  if (gated) await gateFrames(page); // before the drag: a frame asked for earlier must be held too
   await watchLiveDrag(page);
   const { x } = await startMouseDrag(page, ids[15]!);
   return { ids, group, x };
@@ -488,7 +526,7 @@ test('the band edges: its top is the list bottom, one row below it the placehold
   expect(await chromeOrder()).toEqual(before);
 });
 
-test('a long list ending in an open group: a release right after the pointer enters the band still drops at the end', async () => {
+test('a long list ending in an open group: a release once the marker has reached the end of the list drops at the end', async () => {
   const { ids, x } = await longListEndingInGroup();
   await makeRoomBelow(page); // slow mode grows the page after the scroll: the band must stay on screen
   const list = await edge(page, '#tabs-container');
@@ -498,6 +536,45 @@ test('a long list ending in an open group: a release right after the pointer ent
   await page.mouse.up(); // at once: the `drop` goes to whatever is under the pointer
   await waitUntil(page, () => !document.querySelector('.dragging'));
   await waitForValue(chromeOrder, moveAfter(before, ids[15]!, ids[19]!));
+});
+
+// The page places the box once per frame, so a release can come after the pointer moved and before the page had its frame for
+// it. The drop lands where the box is shown (docs/design.md §5), not where the pointer is: with the page's frames held, the
+// pointer goes into the end band and is released at once, and the tab lands at the box that was shown.
+test('a long list ending in an open group: a release in the frame before the placement drops at the box that is shown', async () => {
+  const { ids, x } = await longListEndingInGroup(true);
+  await makeRoomBelow(page);
+  // Chrome scrolls the page while the pointer rests near the window's edge (see the autoscroll test), and the scroll moves
+  // the box before the frames are held. At the end of the page the target row is at the window's top: 200 px up from the
+  // end puts it and the band under the list well inside the window.
+  await waitUntil(page, () => {
+    const y = document.documentElement.scrollHeight - innerHeight - 200;
+    window.scrollTo(0, y);
+    return Math.abs(scrollY - y) <= 1;
+  });
+  const source = ids[15]!;
+  const target = await edge(page, rowSelector(ids[17]!));
+  expect(target.top).toBeGreaterThan(100);
+  await pointAt(page, x, Math.round(target.top + 5)); // the box is shown somewhere above the end
+  const shown = await placeNow(page);
+  expect(shown).toMatchObject({
+    in: 'list',
+    prev: expect.stringMatching(/^t\d+$/),
+    next: expect.stringMatching(/^t\d+$/),
+  });
+  const list = await edge(page, '#tabs-container');
+  const row = (await edge(page, rowSelector(source))).height;
+  const end = Math.round(list.bottom + row / 2);
+  expect(end).toBeLessThan((await page.evaluate(() => innerHeight)) - 100);
+  await holdFrames(page); // from here on the page places nothing: the pointer's next place is never asked for
+  const before = await chromeOrder();
+  await movePointer(page, x, end); // into the end band
+  expect(await placeNow(page)).toEqual(shown); // the box has not moved
+  await page.mouse.up();
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  const expected = moveAfter(before, source, Number(shown!.prev.slice(1)));
+  expect(expected).not.toEqual(moveAfter(before, source, ids[19]!)); // the end of the list would be another order
+  await waitForValue(chromeOrder, expected);
 });
 
 test('a short list: half a row below it is the end of the list; a row and a bit below it is outside', async () => {

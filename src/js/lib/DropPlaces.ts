@@ -50,7 +50,11 @@ function translateY(e: Element): number {
  * The top of a box in document coordinates, from the layout: the drawn box minus the translation that a glide has put on
  * the element (rows glide with a `transform`, which moves what is drawn and not where the row is). Only the element's own
  * translation is taken off: the glides of this page run on rows and group headers, never on a group that holds rows.
- * The resolved value of `transform` is `none` or a `matrix()`: https://developer.mozilla.org/en-US/docs/Web/CSS/transform
+ * The computed `transform` is `none` or serializes as one `matrix()`, or one `matrix3d()` when the transform is 3-D
+ * (https://www.w3.org/TR/css-transforms-2/#serialization-of-the-computed-value), its values separated by commas
+ * (`translateY` is the sixth value of `matrix()`, the fourteenth of `matrix3d()`:
+ * https://www.w3.org/TR/geometry-1/#dommatrixreadonly-stringification-behavior).
+ * https://developer.mozilla.org/en-US/docs/Web/CSS/transform
  * `getBoundingClientRect`: https://developer.mozilla.org/en-US/docs/Web/API/Element/getBoundingClientRect
  */
 export function layoutTop(e: Element): number {
@@ -268,7 +272,9 @@ export function placeAt(ctx: PlaceContext, y: number): Place | null {
  * Every place the dragged row can take, in the order of the list: before each row, inside each open group before each of
  * its rows and after the last one, and after the last row. A hidden row and the placeholder are not places. Places Chrome
  * would not take (across the pinned boundary) are left out. Same set as `placeAt` can return, so the keyboard drag and the
- * mouse drag offer the same places. O(rows): called when a key is pressed, not per frame.
+ * mouse drag offer the same places, with one exception: a list with no row shown (empty, or every row hidden) has the end
+ * of the list as its one place here, and `placeAt` returns null for it (there is no row to point at). O(rows): called when
+ * a key is pressed, not per frame.
  * @param ctx - What the places depend on.
  */
 export function listPlaces(ctx: PlaceContext): Place[] {

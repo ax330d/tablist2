@@ -1,12 +1,15 @@
 /**
  * The test helpers themselves (M4 release review, findings 13 and 20): "gone" is proved by a successful enumeration,
  * a failing driver read is an error and not "gone", `recordCalls` sees a call that a canary cannot, and `reset`
- * leaves one window with one tab even after a test created and moved windows and tabs.
+ * leaves one window with one tab even after a test created and moved windows and tabs, and `waitForFrames` ends at its own
+ * deadline for a page that gets no animation frames (M6 review, finding 21).
  */
 import { type Session, startSession } from './helpers/session';
 import { seedTabs, seedWindow } from './helpers/seed';
 import { holdNextCall, releaseHold, waitHeld } from './helpers/hold';
 import { barrierByClosing, recordCalls, rowSelector, tabState, waitForTab } from './helpers/tabs';
+import { waitForFrames } from './helpers/drag';
+import { waitUntil } from './helpers/wait';
 
 let s: Session;
 beforeAll(async () => {
@@ -60,6 +63,25 @@ test('recordCalls shows that a held action was dispatched, which a canary closin
   await releaseHold(page);
   await waitForTab(s, target!, 'pinned');
   expect(await calls()).toEqual([{ path: 'tabs.update', firstArg: target }]);
+});
+
+// Before the test that creates a second window: after a window was created and closed, Chrome for Testing 132 kept the
+// tab that was not in front 'visible' (observed in this file; no documentation states it), and nothing here hides a page then.
+test('waitForFrames on a page that is not shown rejects at its own deadline and says why; shown, the same wait passes', async () => {
+  const { page } = await s.openPage();
+  const { page: front } = await s.openPage();
+  await front.bringToFront(); // the first page is hidden, so it gets no animation frames
+  await waitUntil(page, () => document.visibilityState === 'hidden');
+  const started = Date.now();
+  await expect(waitForFrames(page, 2, 2000)).rejects.toThrow(
+    'The page ran no 2 animation frames within 2000 ms (page hidden; a page that is not in front gets none)',
+  );
+  // its own deadline, not the 20 s protocol timeout of a promise evaluated in the page
+  expect(Date.now() - started).toBeLessThan(10_000);
+  await page.bringToFront();
+  await waitUntil(page, () => document.visibilityState === 'visible');
+  await waitForFrames(page, 2);
+  await front.close();
 });
 
 test('reset leaves one window with one tab after windows were created and tabs moved', async () => {

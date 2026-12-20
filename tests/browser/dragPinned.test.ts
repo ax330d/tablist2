@@ -174,25 +174,39 @@ describe('the keyboard', () => {
 describe('a hidden row right behind the pinned tabs (round 6, R6)', () => {
   beforeEach(async () => {
     await s.run(async () => void (await chrome.storage.sync.set({ hide_tablist: true, keep_one_tablist: false })));
-    // C becomes a TabList page, which Hide TabList hides, and stands right behind the pinned tabs.
-    await s.run(async (c) => {
-      await chrome.tabs.update(c, { url: 'chrome://newtab/' });
-      await chrome.tabs.move(c, { index: 2 });
-    }, ids[C]!);
+    // C and D become TabList pages, which Hide TabList hides, and stand right behind the pinned tabs: two hidden rows in
+    // a row, so a drop that stopped at the nearest one (D) instead of the farthest (C) would show.
+    await s.run(
+      async (c, d) => {
+        await chrome.tabs.update(c, { url: 'chrome://newtab/' });
+        await chrome.tabs.update(d, { url: 'chrome://newtab/' });
+        await chrome.tabs.move(c, { index: 2 });
+        await chrome.tabs.move(d, { index: 3 });
+      },
+      ids[C]!,
+      ids[D]!,
+    );
     ({ page } = await s.openPage());
-    await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"].hidden`), ids[C]!);
+    await waitUntil(
+      page,
+      (c, d) =>
+        !!document.querySelector(`[data-tab-id="${c}"].hidden`) &&
+        !!document.querySelector(`[data-tab-id="${d}"].hidden`),
+      ids[C]!,
+      ids[D]!,
+    );
     start = await chromeOrder();
-    expect(start.slice(0, 3)).toEqual([ids[A], ids[B], ids[C]]);
+    expect(start.slice(0, 4)).toEqual([ids[A], ids[B], ids[C], ids[D]]);
     await waitForValue(() => rowIds(page), start);
   });
 
-  test('the keyboard: the place after the last pinned tab is behind the hidden row, and A lands before the hidden row', async () => {
+  test('the keyboard: the place after the last pinned tab is behind the hidden rows, and A lands before the first of them', async () => {
     const source = ids[A]!;
     await page.focus(rowSelector(source));
     await page.keyboard.press('d');
     await waitUntil(page, () => !!document.querySelector('.drop-placeholder'));
     await page.keyboard.press('ArrowDown');
-    expect(await placeholderPlace()).toEqual({ prev: ids[C], next: start[3] }); // the box is after the hidden row
+    expect(await placeholderPlace()).toEqual({ prev: ids[D], next: start[4] }); // the box is after the hidden rows
     await page.keyboard.press('Enter');
     await expectOrder(moveAfter(start, source, ids[B]!));
     expect(await s.run(async (id) => (await chrome.tabs.get(id)).pinned, source)).toBe(true);
@@ -201,9 +215,9 @@ describe('a hidden row right behind the pinned tabs (round 6, R6)', () => {
   test('the mouse: the same place, drawn with the pointer on the lower half of the last pinned tab', async () => {
     const source = ids[A]!;
     const y = (await edge(page, rowSelector(ids[B]!))).bottom - 6;
-    expect(await dragTowards(source, y, (place) => place?.next === start[3])).toEqual({
-      prev: ids[C],
-      next: start[3],
+    expect(await dragTowards(source, y, (place) => place?.next === start[4])).toEqual({
+      prev: ids[D],
+      next: start[4],
     });
     await page.mouse.up();
     await expectOrder(moveAfter(start, source, ids[B]!));

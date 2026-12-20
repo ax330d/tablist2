@@ -6,7 +6,7 @@
  * Shares the drag state, placeholder and drop handling with the mouse drag (see DragDropManager).
  * Does not handle mouse drags.
  */
-import { logError, DEBUG, logInfo } from './logging';
+import { DEBUG, logInfo } from './logging';
 import { listPlaces, placeAfter, placeOf, samePlace } from './DropPlaces';
 import { hasCommandModifier, isModalOpen, isTextFieldTarget, shortcutKey } from './shortcuts';
 import type { DragState } from './DragDropManager';
@@ -197,10 +197,11 @@ export class KeyboardDrag {
     const dropPlaceholder = this.dragPlaceholder.placeholder;
     const targetContainer = dropPlaceholder?.parentNode as HTMLElement | null | undefined;
     if (!dropPlaceholder || !targetContainer || !this.dragPlaceholder.isShown()) {
-      // Nothing to drop at (something else took the placeholder out): end the drag without moving anything.
+      // Nothing to drop at: the placeholder left the list with its group's box, or a redraw. Not an error: design §5 has the
+      // next key start again right after the dragged row, and a drop there moves nothing, so the drag ends here.
       this.dragPlaceholder.removePlaceholder();
       this.resetDragState(draggedElement);
-      logError(E_TYPE, 'The drop placeholder is not in the list; the keyboard drag is cancelled');
+      logInfo(E_TYPE, 'The drop placeholder is not in the list; the keyboard drag is cancelled');
       return;
     }
     const verdict = this.dragPlaceholder.verdict();

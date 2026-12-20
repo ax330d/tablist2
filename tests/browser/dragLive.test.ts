@@ -24,6 +24,7 @@ import {
   waitUntilGroupSettled,
   watchLiveDrag,
 } from './helpers/drag';
+import { startsWithin100ms, waitForGroupRemovalHandled, watchEventHandlers, watchGroupRemoval } from './helpers/events';
 import { waitForValue, waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -626,3 +627,84 @@ test.each([
     expect(await chromeOrder()).toEqual(before);
   },
 );
+
+// Round 7, F1: the only tab of a group dropped out of it with the mouse. Chrome removes the empty group and the page used to
+// redraw the whole list about 0.1 s later, which replaced the focused row. Now only the empty box goes (see
+// dragKeyboard.test.ts for the keyboard and the way "no redraw" is read).
+test('a mouse drop that empties its group: the same row keeps the focus, the list is not redrawn, and d starts a drag', async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
+  const c = ids[2]!;
+  const group = await seedGroup(s, [c], 'Only');
+  await ready(ids[4]!);
+  await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"] .data-container`), group);
+  await page.focus(rowSelector(c));
+  await page.evaluate((id) => {
+    for (const row of document.querySelectorAll('.data-container')) (row as any).kept = true;
+    (document.querySelector(`[data-tab-id="${id}"]`) as any).kept = 'source';
+  }, c);
+  await watchEventHandlers(page);
+  await watchGroupRemoval(page);
+  const { x } = await startMouseDrag(page, c);
+  const below = (await edge(page, `[data-group-id="${group}"]`)).bottom + 8;
+  await pointAt(page, x, Math.round(below));
+  await waitUntil(
+    page,
+    (g) =>
+      document.querySelector('.drop-placeholder')?.previousElementSibling?.getAttribute('data-group-id') === String(g),
+    group,
+  );
+  await page.mouse.up();
+  await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group);
+  await waitForGroupRemovalHandled(page);
+  expect(await startsWithin100ms(page)).toEqual({ started: 0, queries: 0 });
+  await waitForValue(() => rowIds(page), await chromeOrder());
+  expect(
+    await page.evaluate(() => {
+      const row = document.activeElement as any;
+      return [row?.dataset?.tabId, row?.kept];
+    }),
+  ).toEqual([String(c), 'source']);
+  expect(
+    await page.evaluate(() => [...document.querySelectorAll('.data-container')].every((r) => (r as any).kept)),
+  ).toBe(true);
+  await page.keyboard.press('d');
+  await waitUntil(page, () => !!document.querySelector('.drop-placeholder'));
+  await page.keyboard.press('Escape');
+});
+
+// Round 7, F1, a drag in progress: the group the marker is in empties and its box goes. The drag goes on (the redraw used
+// to end it) and, with the pointer still, the marker is at the place under it at the next frame (design §5).
+test('a mouse drag in progress: the group the marker is in empties, the drag goes on and the marker is under the pointer again', async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
+  const [a, , c] = ids as [number, number, number, number, number];
+  const group = await seedGroup(s, [c], 'Only');
+  await ready(ids[4]!);
+  await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"] .data-container`), group);
+  await page.evaluate(() => {
+    for (const row of document.querySelectorAll('.data-container')) (row as any).kept = true;
+  });
+  await watchEventHandlers(page);
+  await watchGroupRemoval(page);
+  const { x } = await startMouseDrag(page, a);
+  const box = await edge(page, rowSelector(c));
+  await pointAt(page, x, Math.round(box.top + 10)); // the upper half of C: the place before C, inside the group
+  expect(await placeNow(page)).toEqual({ prev: '-', next: t(c), in: 'group' });
+  await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
+  await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group);
+  await waitForGroupRemovalHandled(page);
+  expect(await startsWithin100ms(page)).toEqual({ started: 0, queries: 0 });
+  // The pointer has not moved: the marker is back at the place under it, in the list.
+  await waitUntil(page, () => document.querySelector('.drop-placeholder')?.parentElement?.id === 'tabs-container');
+  expect(await page.evaluate(() => !!document.querySelector('.dragging'))).toBe(true);
+  expect(
+    await page.evaluate(() => [...document.querySelectorAll('.data-container')].every((r) => (r as any).kept)),
+  ).toBe(true);
+  const place = (await placeNow(page))!;
+  const rest = (await chromeOrder()).filter((id) => id !== a);
+  const at = place.next.startsWith('t') ? rest.indexOf(Number(place.next.slice(1))) : rest.length;
+  // The release comes after a `dragover` at the new layout, as in the other live tests (a release with none moved nothing here).
+  await pointAt(page, x, Math.round(box.top + 10));
+  expect(await placeNow(page)).toEqual(place);
+  await page.mouse.up();
+  await waitForValue(chromeOrder, [...rest.slice(0, at), a, ...rest.slice(at)]);
+});

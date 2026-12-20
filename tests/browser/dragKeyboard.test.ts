@@ -9,7 +9,13 @@ import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { rowIds, rowSelector } from './helpers/tabs';
 import { glideCalls, holdGlides, placeNow, waitForGlides } from './helpers/drag';
-import { watchEventHandlers, waitForMembershipHandled } from './helpers/events';
+import {
+  startsWithin100ms,
+  waitForGroupRemovalHandled,
+  waitForMembershipHandled,
+  watchEventHandlers,
+  watchGroupRemoval,
+} from './helpers/events';
 import { waitForValue, waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -227,4 +233,118 @@ describe('the focus after a drop that changes the group (round 6, R7)', () => {
       await press('Escape');
     },
   );
+});
+
+// Round 7, F1 (Astra's round 6 check): when the drop takes the only tab out of its group, Chrome removes the group and the
+// page redrew the whole list about 0.1 s later; the row with the focus was replaced, the focus fell to the body and `d`
+// did nothing. Now only the empty group's box goes. "No redraw" is read from the page's own calls: a redraw starts with
+// `windows.getCurrent` in the debounce timer the removal's handler set, which runs before a timer set after it
+// (`startsWithin100ms`); the old row node, kept with a mark, must be the one in the page and the one with the focus.
+describe('the focus after a drop that empties the group (round 7, F1)', () => {
+  let more: number[];
+  let group: number;
+  let other: number;
+
+  beforeEach(async () => {
+    more = await seedTabs(s, ['F', 'G']);
+    await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), more[1]!);
+    const [, , c, , e] = ids as [number, number, number, number, number];
+    group = await seedGroup(s, [c], 'Only');
+    other = await seedGroup(s, [e, more[0]!], 'Pair');
+    await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"] .data-container`), other);
+  });
+
+  /** Presses ArrowDown until the placeholder is between the named rows (`t<id>`, `g<id>`, `-`). */
+  async function arrowTo(prev: string, next: string): Promise<void> {
+    for (let i = 0; i < 20; i++) {
+      const place = await placeNow(page);
+      if (place?.prev === prev && place.next === next) return;
+      await press('ArrowDown');
+    }
+    throw new Error(`the placeholder did not come between ${prev} and ${next}`);
+  }
+
+  test.each([
+    ['just outside the group, the index unchanged', 'out'],
+    ['farther down, between two rows of the list', 'down'],
+    ['between the two rows of another group', 'into'],
+  ] as const)(
+    '%s: the same row has the focus, the list is not redrawn, and the next d starts a drag',
+    async (_n, where) => {
+      const [, , c, d, e] = ids as [number, number, number, number, number];
+      const f = more[0]!;
+      await startDrag(c);
+      if (where === 'out') await arrowTo(`g${group}`, t(d));
+      else if (where === 'down') await arrowTo(t(d), `g${other}`);
+      else await arrowTo(t(e), t(f));
+      await page.evaluate((id) => {
+        for (const row of document.querySelectorAll('.data-container')) (row as any).kept = true;
+        (document.querySelector(`[data-tab-id="${id}"]`) as any).kept = 'source';
+      }, c);
+      await watchEventHandlers(page);
+      await watchGroupRemoval(page);
+      await press('Enter');
+      await waitForMembershipHandled(page, c);
+      await waitForGroupRemovalHandled(page);
+      const { started, queries } = await startsWithin100ms(page);
+      expect({ started, queries }).toEqual({ started: 0, queries: 0 });
+      await waitForValue(() => rowIds(page), await chromeOrder());
+      await waitForGlides(page);
+      expect(await page.evaluate((g) => !!document.querySelector(`[data-group-id="${g}"]`), group)).toBe(false);
+      expect(
+        await page.evaluate(() => {
+          const row = document.activeElement as any;
+          return [row?.dataset?.tabId, row?.kept];
+        }),
+      ).toEqual([String(c), 'source']);
+      expect(
+        await page.evaluate(() => [...document.querySelectorAll('.data-container')].every((r) => (r as any).kept)),
+      ).toBe(true);
+      await press('d');
+      await waitUntil(page, () => !!document.querySelector('.drop-placeholder'));
+      await press('Escape');
+    },
+  );
+
+  // A drag in progress when an empty group's box goes: it goes on (the redraw used to end it). Design §5: the marker that
+  // was in the box leaves with it, and the next arrow starts after the dragged row.
+  test('a drag in progress: the group the marker is in empties, the drag goes on and the next arrow starts after the dragged row', async () => {
+    const [a, b, c, d] = ids as [number, number, number, number, number];
+    await startDrag(a);
+    await arrowTo('-', t(c)); // first place inside [C]
+    await watchEventHandlers(page);
+    await watchGroupRemoval(page);
+    await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
+    await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group);
+    await waitForGroupRemovalHandled(page);
+    expect(await startsWithin100ms(page)).toEqual({ started: 0, queries: 0 });
+    expect(await page.evaluate(() => !!document.querySelector('.drop-placeholder'))).toBe(false);
+    expect(await page.evaluate(() => !!document.querySelector('.dragging'))).toBe(true);
+    await press('ArrowDown'); // after A is before B; one step on is before D (C is gone)
+    expect(await whereIs()).toBe(t(d));
+    const before = (await chromeOrder()).filter((id) => id !== a);
+    await press('Enter');
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+    await waitForValue(chromeOrder, [
+      ...before.slice(0, before.indexOf(b) + 1),
+      a,
+      ...before.slice(before.indexOf(b) + 1),
+    ]);
+  });
+
+  // Enter with no marker in the list: nothing is moved and the drag ends.
+  test('Enter after the marker left with its group moves nothing and ends the drag', async () => {
+    const [a, , c] = ids as [number, number, number, number, number];
+    await startDrag(a);
+    await arrowTo('-', t(c));
+    await watchEventHandlers(page);
+    await watchGroupRemoval(page);
+    const before = await chromeOrder();
+    await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
+    await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group);
+    await waitForGroupRemovalHandled(page);
+    await press('Enter');
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+    expect(await chromeOrder()).toEqual(before.filter((id) => id !== c));
+  });
 });

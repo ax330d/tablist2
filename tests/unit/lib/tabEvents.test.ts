@@ -375,10 +375,37 @@ describe('tabGroups.onRemoved', () => {
     expect(page.debounceRender).toHaveBeenCalledTimes(1);
   });
 
+  it('takes out the box of a group that has no line left and does not render (round 7, F1)', async () => {
+    const page = await setup();
+    page.groupManager.groupStates[5] = true;
+    page.line(3)!.remove();
+    page.line(4)!.remove();
+    const other = page.line(1)!;
+    const box = page.container.querySelector<HTMLElement>('[data-group-id="5"]')!;
+    await page.fire(page.fake.emit.groupRemoved.emit({ id: 5, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup));
+    expect(page.container.querySelector('[data-group-id="5"]')).toBeNull();
+    expect(page.debounceRender).not.toHaveBeenCalled();
+    expect(page.line(1)).toBe(other);
+    expect(page.groupManager.groupStates[5]).toBeUndefined();
+    // The map entry went with the box: a fold another page saves for the removed group touches no box.
+    page.groupManager.applyStoredStates({ 5: false });
+    page.groupManager.applyStoredStates({ 5: true });
+    expect(box.classList.contains('collapsed')).toBe(false);
+  });
+
+  it('renders when the box still holds a line: the page may be behind Chrome (round 7, F1)', async () => {
+    const page = await setup();
+    page.line(3)!.remove();
+    await page.fire(page.fake.emit.groupRemoved.emit({ id: 5, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup));
+    expect(page.container.querySelector('[data-group-id="5"]')).not.toBeNull();
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
   it('is fine for a group that was never known (already removed)', async () => {
     const page = await setup();
     await page.fire(page.fake.emit.groupRemoved.emit({ id: 77, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup));
     expect(logError).not.toHaveBeenCalled();
+    expect(page.debounceRender).toHaveBeenCalledTimes(1); // no box: the page may be behind Chrome, so it renders
   });
 });
 

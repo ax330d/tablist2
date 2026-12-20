@@ -309,12 +309,15 @@ describe('the drop is made only if the strip is as the list shows it (round 6, R
     }
   });
 
+  // Frozen: the page has not heard of the closure, the box is still in the empty wrapper and the drop's own read finds the
+  // group gone; the list is read again. Plain: since round 7 (F1) the page takes the empty wrapper out when Chrome says the
+  // group is gone, and the box goes with it, so the Enter that follows finds no box: nothing is sent and the drag ends.
   test.each(['frozen', 'plain'] as const)(
-    'R2: the last tab of the target group closes (%s): the dropped tab is not moved and the list is read again',
+    'R2: the last tab of the target group closes (%s): the dropped tab is not moved',
     async (mode) => {
       const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
       const [, , c, , e] = ids as [number, number, number, number, number];
-      await seedGroup(s, [c], 'Only');
+      const group = await seedGroup(s, [c], 'Only');
       const page = await openList(ids);
       await startKeyboard(page, rowSelector(e));
       await arrowTo(page, 'ArrowUp', '-', `t${c}`); // just inside the start of the group
@@ -322,12 +325,13 @@ describe('the drop is made only if the strip is as the list shows it (round 6, R
       try {
         await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
         if (mode === 'frozen') await waitForFrozenEvent(page);
-        else await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"]`), c); // the row is gone, the wrapper is not yet
+        else await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group); // the box went with the wrapper
         const before = await chromeOrder();
         const calls = await recordCalls(page, ['tabs.move', 'tabs.group']);
         await markRows(page);
         await page.keyboard.press('Enter');
-        await waitForListRead(page);
+        if (mode === 'frozen') await waitForListRead(page);
+        else await waitUntil(page, () => !document.querySelector('.dragging'));
         expect(await calls()).toEqual([]);
         expect(await chromeOrder()).toEqual(before);
       } finally {

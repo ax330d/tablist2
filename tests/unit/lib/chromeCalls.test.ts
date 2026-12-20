@@ -459,6 +459,19 @@ describe('DropHandler: dropping a tab or group', () => {
       expect(fake.tabs.move).toHaveBeenCalledWith(1, { index: 1 });
     });
 
+    it('goes before the farthest hidden row that is not pinned, past several loose ones', async () => {
+      // 1 and 2 pinned, then 3 and 5 loose and hidden, then 4: the tab is put before 3, not before the nearest row, 5.
+      const { fake, order, drop } = hidden([
+        { id: 2, pinned: true },
+        { id: 3, pinned: false },
+        { id: 5, pinned: false },
+      ]);
+      drop();
+      await flushPromises();
+      expect(order()).toEqual([2, 1, 3, 5, 4]);
+      expect(fake.tabs.move).toHaveBeenCalledWith(1, { index: 1 });
+    });
+
     it('stays where the box is when every hidden row is pinned', async () => {
       const { fake, order, drop } = hidden([
         { id: 2, pinned: true },

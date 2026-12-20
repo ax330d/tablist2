@@ -113,6 +113,9 @@ export class GroupEventHandlers {
       delete groupStates[groupId];
       this.groupManager.persistFold(groupId, null);
     }
-    this.debounceRenderTabs();
+    // An empty box goes alone, in the same step as the check: a redraw would replace the line that has the keyboard focus
+    // (the tab that left the group), and the box shows nothing else that could be out of date. Any other case, a line still
+    // in the box or no box, may mean the page is behind Chrome, and renders as before.
+    if (!this.groupManager.removeEmptyGroup(groupId)) this.debounceRenderTabs();
   }
 }

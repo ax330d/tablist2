@@ -266,54 +266,61 @@ describe('every drop of every strip, against remove-then-insert', () => {
   const keepsPinnedFirst = (order: Array<{ pinned: boolean }>): boolean =>
     order.every((t, i) => !t.pinned || order.slice(0, i).every((p) => p.pinned));
 
+  /** Decisions per strip size, rejected gaps included, from an independent enumeration of every pinned prefix, source and gap. */
+  const decisionsOf: Record<number, number> = { 2: 19, 3: 61, 4: 145, 5: 290, 6: 518, 7: 854 };
+
   for (let n = 2; n <= 7; n++) {
     it(`a strip of ${n} tabs, every pinned prefix, every block, every gap`, () => {
       let checked = 0;
+      let decided = 0;
       for (let pinned = 0; pinned <= n; pinned++) {
         for (let size = 1; size <= n; size++) {
           for (let start = 0; start + size <= n; start++) {
-            const isGroup = size > 1 || start % 2 === 0;
-            const tabs = Array.from({ length: n }, (_, i) =>
-              tab(i + 1, i, isGroup && i >= start && i < start + size ? 9 : -1, i < pinned),
-            );
-            const blockTabs = tabs.slice(start, start + size);
-            if (isGroup && blockTabs.some((t) => t.pinned)) continue; // a group is never pinned
-            if (!isGroup && size > 1) continue;
-            const rest = tabs.filter((t) => !blockTabs.includes(t));
-            for (let gap = 0; gap <= rest.length; gap++) {
-              const expected = [...rest.slice(0, gap), ...blockTabs, ...rest.slice(gap)];
-              const legal = keepsPinnedFirst(expected);
-              const list = listOf(tabs);
-              const before = gap === rest.length ? null : (rest[gap]!.id as number);
-              const req = request(
-                list,
-                blockTabs.map((t) => t.id as number),
-                before,
-                -1,
-                isGroup ? 'group' : 'tab',
-                isGroup ? 9 : (blockTabs[0]!.id as number),
+            // A single tab and a one-tab group are both sources of size one.
+            for (const isGroup of size > 1 ? [true] : [false, true]) {
+              const tabs = Array.from({ length: n }, (_, i) =>
+                tab(i + 1, i, isGroup && i >= start && i < start + size ? 9 : -1, i < pinned),
               );
-              const plan = decideDrop(req, tabs);
-              const label = JSON.stringify({ n, pinned, start, size, gap });
-              if (!legal) {
-                expect({ label, action: plan.action }).toEqual({ label, action: 'cancel' });
-                continue;
+              const blockTabs = tabs.slice(start, start + size);
+              if (isGroup && blockTabs.some((t) => t.pinned)) continue; // a group is never pinned
+              const rest = tabs.filter((t) => !blockTabs.includes(t));
+              for (let gap = 0; gap <= rest.length; gap++) {
+                const expected = [...rest.slice(0, gap), ...blockTabs, ...rest.slice(gap)];
+                const legal = keepsPinnedFirst(expected);
+                const list = listOf(tabs);
+                const before = gap === rest.length ? null : (rest[gap]!.id as number);
+                const req = request(
+                  list,
+                  blockTabs.map((t) => t.id as number),
+                  before,
+                  -1,
+                  isGroup ? 'group' : 'tab',
+                  isGroup ? 9 : (blockTabs[0]!.id as number),
+                );
+                const plan = decideDrop(req, tabs);
+                decided++;
+                const label = JSON.stringify({ n, pinned, start, size, gap });
+                if (!legal) {
+                  expect({ label, action: plan.action }).toEqual({ label, action: 'cancel' });
+                  continue;
+                }
+                expect({ label, action: plan.action }).toEqual({ label, action: gap === start ? 'stay' : 'move' });
+                if (plan.action === 'move') {
+                  // `tabs.move` / `tabGroups.move` to `target`: the block ends up at that index of the strip without it.
+                  const result = [...rest.slice(0, plan.target), ...blockTabs, ...rest.slice(plan.target)];
+                  expect({ label, result: result.map((t) => t.id) }).toEqual({
+                    label,
+                    result: expected.map((t) => t.id),
+                  });
+                }
+                checked++;
               }
-              expect({ label, action: plan.action }).toEqual({ label, action: gap === start ? 'stay' : 'move' });
-              if (plan.action === 'move') {
-                // `tabs.move` / `tabGroups.move` to `target`: the block ends up at that index of the strip without it.
-                const result = [...rest.slice(0, plan.target), ...blockTabs, ...rest.slice(plan.target)];
-                expect({ label, result: result.map((t) => t.id) }).toEqual({
-                  label,
-                  result: expected.map((t) => t.id),
-                });
-              }
-              checked++;
             }
           }
         }
       }
       expect(checked).toBeGreaterThan(0);
+      expect(decided).toBe(decisionsOf[n]);
     });
   }
 });

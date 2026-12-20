@@ -87,6 +87,25 @@ export class GroupManager {
   }
 
   /**
+   * Takes a group's box out of the list when the group has no tab line left, and forgets it, without redrawing the list.
+   * Called when Chrome says the group is gone (https://developer.chrome.com/docs/extensions/reference/api/tabGroups#event-onRemoved):
+   * a group that has no tab has nothing else on the page to be wrong, and a full redraw would replace the line that has
+   * the keyboard focus. A box that still holds a line (the page has not heard of the tab's move yet), or no box at all, is
+   * left alone: the caller redraws then. Every box in the map is in the list: a render builds its boxes and adds them in
+   * one synchronous step, and empties the map when it empties the list.
+   * @param groupId - The removed group.
+   * @returns Whether the box was there, empty, and has been taken out.
+   */
+  public removeEmptyGroup(groupId: number): boolean {
+    const key = String(groupId);
+    const entry = this.groupContainers[key];
+    if (!entry || entry.content.querySelector('.data-container')) return false;
+    entry.container.remove();
+    delete this.groupContainers[key];
+    return true;
+  }
+
+  /**
    * Writes the fold state of one group to `chrome.storage.session['groupStates']` (docs/design.md §3.3): the stored
    * map is read, only this group's entry is changed, and the map is written back, so folds made on another new tab
    * page are not overwritten by this page's older copy. The whole read, change and write runs under one exclusive Web

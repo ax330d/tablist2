@@ -85,3 +85,53 @@ export async function waitForMembershipHandled(page: Page, tabId: number): Promi
     tabId,
   );
 }
+
+/** What `watchGroupRemoval` keeps: the `tabGroups.onRemoved` events seen and the `tabs.query` calls started. */
+interface RemovalWatch {
+  removed: number;
+  queries: number;
+}
+type RemovalWindow = Window & { __events?: EventWatch; __removal?: RemovalWatch };
+
+/**
+ * Starts counting `tabGroups.onRemoved` events and `tabs.query` calls (a render reads the whole window with it). Call it
+ * after `watchEventHandlers`: the page's own listener was added earlier, so when the count here has risen the page's handler
+ * has started and its `windows.getCurrent` is counted.
+ */
+export async function watchGroupRemoval(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as RemovalWindow;
+    const watch: RemovalWatch = { removed: 0, queries: 0 };
+    w.__removal = watch;
+    const real = chrome.tabs.query.bind(chrome.tabs);
+    (chrome.tabs as any).query = (...args: unknown[]) => {
+      watch.queries++;
+      return (real as (...a: unknown[]) => Promise<chrome.tabs.Tab[]>)(...args);
+    };
+    chrome.tabGroups.onRemoved.addListener(() => watch.removed++);
+  });
+}
+
+/** Resolves when a group removal has reached the page and every event handler it started has finished (`watchEventHandlers`). */
+export async function waitForGroupRemovalHandled(page: Page): Promise<void> {
+  await waitUntil(page, () => {
+    const w = window as RemovalWindow;
+    return w.__removal!.removed > 0 && w.__events!.started === w.__events!.answered;
+  });
+}
+
+/**
+ * How many event handlers or renders started (`windows.getCurrent` calls) and how many `tabs.query` calls were made while a
+ * 100 ms timer, set now, ran. The page's own redraw after an event is a 100 ms debounce timer set by the handler, which has
+ * finished: HTML runs timers of the same or a shorter delay in the order they were set (the timer initialisation steps,
+ * https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps), so a redraw that was on
+ * its way has started (its `windows.getCurrent` is the first call of `renderTabs`) before this timer ends.
+ */
+export function startsWithin100ms(page: Page): Promise<{ started: number; queries: number }> {
+  return page.evaluate(async () => {
+    const w = window as RemovalWindow;
+    const before = { started: w.__events!.started, queries: w.__removal!.queries };
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return { started: w.__events!.started - before.started, queries: w.__removal!.queries - before.queries };
+  });
+}

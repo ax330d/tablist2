@@ -7,7 +7,7 @@ Environment: one Mac (the project's path: `.klm/facts.md`, "Project folder, pack
 ## Where we are (2026-12-20)
 
 - Live on the Chrome Web Store: **2.0.3** (uploaded 2026-12-10, tag `v2.0.3`). `main` is at 2.0.4, unreleased: M5 Performance closed without a release; M6 Drag built in steps 1 to 6 and review rounds 1 to 7 (`docs/milestones/M6.md`).
-- M6 round 7 (from Astra's check of round 6: the keyboard focus after a drop that empties its group, two test gaps, the marker's height in the spec) is checked by the coordinator and waits for Arthur's commit. Astra checks it in the 2.0.4 release review (M6 decision 19); then M6 closes by the stopping rule of M6 decision 18.
+- M6 round 7 (from Astra's check of round 6: the keyboard focus after a drop that empties its group, two test gaps, the marker's height in the spec) is committed (`50fc1cc`, 2026-12-20) and CI is green. Astra checks it in the 2.0.4 release review (M6 decision 19); then M6 closes by the stopping rule of M6 decision 18.
 
 ## Milestones
 
@@ -23,7 +23,7 @@ Environment: one Mac (the project's path: `.klm/facts.md`, "Project folder, pack
 
 ## Next, in order
 
-1. **Commit M6 round 7**: Arthur, 2026-12-20, command in the coordinator's message; then push. CI runs `npm run check` and the browser tests.
+1. **Commit M6 round 7**: done 2026-12-20 (`50fc1cc`, pushed; CI green).
 2. **2.0.4 release review**: the coordinator writes the prompt in `notes/`; Arthur pastes it into a new Codex session (Astra). It covers what ships in 2.0.4 and checks M6 round 7.
 3. Fixes, if the review finds a problem on the blocking side of M6 decision 18's stopping rule; then M6 closes (report status, exit criteria, this plan).
 4. **Release 2.0.4**: release notes and Store description checked by the coordinator; Arthur builds, tries `dist/`, uploads and tags `v2.0.4`.

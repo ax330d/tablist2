@@ -7,7 +7,7 @@
 import type { KeyInput, Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
-import { rowIds, rowSelector } from './helpers/tabs';
+import { barrierByClosing, recordCalls, rowIds, rowSelector } from './helpers/tabs';
 import { glideCalls, holdGlides, placeNow, waitForGlides } from './helpers/drag';
 import {
   startsWithin100ms,
@@ -332,19 +332,28 @@ describe('the focus after a drop that empties the group (round 7, F1)', () => {
     ]);
   });
 
-  // Enter with no marker in the list: nothing is moved and the drag ends.
+  // Enter with no marker in the list: nothing is moved and the drag ends. The source is in a group of its own and the
+  // page's calls are recorded from before the removal: a call after Enter (a move, a group or an ungroup of the source) would
+  // show in the list of calls, and the canary closed afterwards orders the check behind every call the page had started.
   test('Enter after the marker left with its group moves nothing and ends the drag', async () => {
-    const [a, , c] = ids as [number, number, number, number, number];
+    const [a, b, c] = ids as [number, number, number, number, number];
+    const own = await seedGroup(s, [a, b], 'Source');
+    await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"] .data-container`), own);
     await startDrag(a);
     await arrowTo('-', t(c));
     await watchEventHandlers(page);
     await watchGroupRemoval(page);
+    const calls = await recordCalls(page, ['tabs.move', 'tabs.group', 'tabs.ungroup']);
     const before = await chromeOrder();
     await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
     await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group);
     await waitForGroupRemovalHandled(page);
     await press('Enter');
     await waitUntil(page, () => !document.querySelector('.dragging'));
-    expect(await chromeOrder()).toEqual(before.filter((id) => id !== c));
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(String(a));
+    await barrierByClosing(s, page, more[1]!);
+    expect(await calls()).toEqual([]);
+    expect(await s.run(async (id) => (await chrome.tabs.get(id)).groupId, a)).toBe(own);
+    expect(await chromeOrder()).toEqual(before.filter((id) => id !== c && id !== more[1]));
   });
 });

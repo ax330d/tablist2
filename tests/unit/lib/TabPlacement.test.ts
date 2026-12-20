@@ -19,10 +19,11 @@ function build() {
     <button id="other"></button>`;
   const list = document.getElementById('list')!;
   const line = (id: number) => list.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
-  const placement = new TabPlacement(list);
+  const groupManager = { adjustGroupHeight: jest.fn() };
+  const placement = new TabPlacement(list, groupManager);
   const tab = (id: number, index: number, groupId = -1) => ({ id, index, groupId }) as chrome.tabs.Tab;
   const order = () => [...list.querySelectorAll('.data-container')].map((l) => (l as HTMLElement).dataset['tabId']);
-  return { list, line, placement, tab, order };
+  return { list, line, placement, tab, order, groupManager };
 }
 
 describe('a line that is in its place is left alone (R7)', () => {
@@ -85,5 +86,28 @@ describe('a line that has to move (R7)', () => {
     button.focus();
     placement.place(line(1), tab(1, 2, 5));
     expect(document.activeElement).toBe(button);
+  });
+});
+
+describe('the height limit of a group box that gets a line (round 8, A)', () => {
+  it('measures the open box the line moved into', () => {
+    const { line, placement, tab, groupManager } = build();
+    placement.place(line(1), tab(1, 2, 5));
+    expect(groupManager.adjustGroupHeight).toHaveBeenCalledTimes(1);
+    expect(groupManager.adjustGroupHeight).toHaveBeenCalledWith(line(1).parentElement);
+  });
+
+  it('does not measure a folded group', () => {
+    const { list, line, placement, tab, groupManager } = build();
+    list.querySelector('.tab-group-container')!.classList.add('collapsed');
+    placement.place(line(1), tab(1, 2, 5));
+    expect(groupManager.adjustGroupHeight).not.toHaveBeenCalled();
+  });
+
+  it('does not measure when the line stays, or when it leaves a box', () => {
+    const { line, placement, tab, groupManager } = build();
+    placement.place(line(3), tab(3, 2, 5));
+    placement.place(line(2), tab(2, 3, -1));
+    expect(groupManager.adjustGroupHeight).not.toHaveBeenCalled();
   });
 });

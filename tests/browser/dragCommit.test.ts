@@ -10,7 +10,7 @@
 import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs, seedWindow } from './helpers/seed';
-import { recordCalls, rowIds, rowSelector, windowTabIds } from './helpers/tabs';
+import { barrierByClosing, recordCalls, rowIds, rowSelector, windowTabIds } from './helpers/tabs';
 import { holdNextCall, releaseHold, waitHeld } from './helpers/hold';
 import { freezeEvents, unfreezeEvents, waitForFrozenEvent } from './helpers/events';
 import { placeNow } from './helpers/drag';
@@ -315,25 +315,35 @@ describe('the drop is made only if the strip is as the list shows it (round 6, R
   test.each(['frozen', 'plain'] as const)(
     'R2: the last tab of the target group closes (%s): the dropped tab is not moved',
     async (mode) => {
-      const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
-      const [, , c, , e] = ids as [number, number, number, number, number];
+      // The source E is in a group of its own (with F, and G is the canary): a call that takes it out or moves it after the
+      // Enter shows in the recorded calls, and in plain mode the canary closed after the Enter orders the reading behind them.
+      const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F', 'G']);
+      const [, , c, , e, , canary] = ids as [number, number, number, number, number, number, number];
       const group = await seedGroup(s, [c], 'Only');
+      const own = await seedGroup(s, [e, ids[5]!], 'Source');
       const page = await openList(ids);
       await startKeyboard(page, rowSelector(e));
       await arrowTo(page, 'ArrowUp', '-', `t${c}`); // just inside the start of the group
       if (mode === 'frozen') await freezeEvents(page);
+      const calls = await recordCalls(page, ['tabs.move', 'tabs.group', 'tabs.ungroup']);
       try {
         await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
         if (mode === 'frozen') await waitForFrozenEvent(page);
         else await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group); // the box went with the wrapper
         const before = await chromeOrder();
-        const calls = await recordCalls(page, ['tabs.move', 'tabs.group']);
         await markRows(page);
         await page.keyboard.press('Enter');
         if (mode === 'frozen') await waitForListRead(page);
-        else await waitUntil(page, () => !document.querySelector('.dragging'));
+        else {
+          await waitUntil(page, () => !document.querySelector('.dragging'));
+          expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(
+            String(e),
+          );
+          await barrierByClosing(s, page, canary);
+        }
         expect(await calls()).toEqual([]);
-        expect(await chromeOrder()).toEqual(before);
+        expect(await groupOf(e)).toBe(own);
+        expect(await chromeOrder()).toEqual(mode === 'plain' ? before.filter((id) => id !== canary) : before);
       } finally {
         if (mode === 'frozen') await unfreezeEvents(page);
       }

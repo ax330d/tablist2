@@ -49,7 +49,7 @@ export class EventListenerManager {
       tabManager,
       groupManager,
       dragDropManager,
-      new TabPlacement(tabContainer),
+      new TabPlacement(tabContainer, groupManager),
       debounceRenderTabs,
     );
     dragDropManager.setReconcile(debounceRenderTabs);

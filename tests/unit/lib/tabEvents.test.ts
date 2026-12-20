@@ -401,6 +401,16 @@ describe('tabGroups.onRemoved', () => {
     expect(page.debounceRender).toHaveBeenCalledTimes(1);
   });
 
+  it('renders when the box holds only a hidden line: a hidden row is a row (release review, D)', async () => {
+    const page = await setup();
+    page.line(3)!.remove();
+    page.line(4)!.classList.add('hidden');
+    await page.fire(page.fake.emit.groupRemoved.emit({ id: 5, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup));
+    expect(page.container.querySelector('[data-group-id="5"]')).not.toBeNull();
+    expect(page.line(4)).not.toBeNull();
+    expect(page.debounceRender).toHaveBeenCalledTimes(1);
+  });
+
   it('is fine for a group that was never known (already removed)', async () => {
     const page = await setup();
     await page.fire(page.fake.emit.groupRemoved.emit({ id: 77, windowId: WINDOW_ID } as chrome.tabGroups.TabGroup));

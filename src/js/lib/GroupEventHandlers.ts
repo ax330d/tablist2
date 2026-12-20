@@ -117,5 +117,8 @@ export class GroupEventHandlers {
     // (the tab that left the group), and the box shows nothing else that could be out of date. Any other case, a line still
     // in the box or no box, may mean the page is behind Chrome, and renders as before.
     if (!this.groupManager.removeEmptyGroup(groupId)) this.debounceRenderTabs();
+    // A drag whose own row sat in the box that went has lost its source (a render does the same check); a drag whose
+    // marker was in it goes on.
+    else this.dragDropManager.cancelIfOriginGone();
   }
 }

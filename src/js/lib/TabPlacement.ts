@@ -2,6 +2,7 @@
  * Places tab lines in the tab list when a tab is created, ungrouped or moved into a group.
  * Does not talk to Chrome except to read the tab order, and does not decide when a tab changed (see TabEventHandlers).
  */
+import type { GroupManager } from './GroupManager';
 import { updateDomIndices } from './utils';
 
 /** Strip index of each tab of the window, by tab id. */
@@ -11,8 +12,12 @@ export type TabOrder = Map<number, number>;
 export class TabPlacement {
   /**
    * @param {HTMLElement} tabContainer - Holds reference to the tab container element.
+   * @param {Pick<GroupManager, 'adjustGroupHeight'>} groupManager - Measures the height limit of an open group's box again.
    */
-  constructor(private tabContainer: HTMLElement) {}
+  constructor(
+    private tabContainer: HTMLElement,
+    private groupManager: Pick<GroupManager, 'adjustGroupHeight'>,
+  ) {}
 
   /**
    * Reads the strip index of every tab of the current window. A created tab is placed against this, not against the
@@ -29,7 +34,8 @@ export class TabPlacement {
    * Puts the line of a tab where the tab now is in the strip: inside the list of its group, or between the
    * top-level lines and groups. Synchronous, so the position is worked out and used in the same task.
    * A line that is already in its right parent and slot is left alone: taking it out and putting it back would drop
-   * the focus (a drop into or out of a group puts the row there before the event arrives). A line that has to move keeps
+   * the focus (a drop into or out of a group puts the row there before the event arrives).
+   * A line that moves into an open group's box makes the box measure its height limit again. A line that has to move keeps
    * the focus if it held it, without a scroll to it, and nothing else loses it.
    * @param tabLine - The line to place.
    * @param tab - The tab with its current group and index.
@@ -62,6 +68,11 @@ export class TabPlacement {
     if (tabLine.parentElement !== parent || tabLine.nextElementSibling !== before) {
       const focused = tabLine.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
       parent.insertBefore(tabLine, before);
+      // An open group's box has a fixed height limit (and hides its overflow), so a row that joins it outside a render is
+      // cut off until the limit is measured again. A folded group is measured when it opens.
+      if (group && !group.classList.contains('collapsed') && parent.classList.contains('tab-group-content')) {
+        this.groupManager.adjustGroupHeight(parent);
+      }
       if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
     }
     updateDomIndices(this.tabContainer);

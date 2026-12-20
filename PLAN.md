@@ -2,7 +2,7 @@
 
 Only what is current. What was done and why lives in the milestone reports (`docs/milestones/`) and `git log`; the contract lives in `docs/design.md`.
 
-Environment: one Mac, project in `/Users/arthur/Projects/TabList2_ts`, shell zsh. No servers. Releases go to the Chrome Web Store, uploaded by Arthur. Times are UTC; local is UTC+2. When a step fails: stop, paste the output, don't improvise.
+Environment: one Mac (the project's path: `.klm/facts.md`, "Project folder, package name and remote"), shell zsh. No servers. Releases go to the Chrome Web Store, uploaded by Arthur. Times are UTC; local is UTC+2. When a step fails: stop, paste the output, don't improvise.
 
 ## Where we are (2026-12-03)
 

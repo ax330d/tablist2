@@ -2,11 +2,25 @@
 
 TabList is a published Chrome extension (Manifest V3) that replaces the new tab page with a list of all open tabs and tab groups. Its users keep hundreds of tabs open and depend on it every time they open a tab; their settings live in `chrome.storage.sync`. When goals conflict: users' settings and tabs come first (never lose or corrupt them), then correctness, then speed on many tabs, then speed of delivery.
 
+## Hard constraints
+
+Only the owner changes this list, or any rule in this file. How an agent writes down a new rule from the owner: `.klm/RULES.md`, "The owner's rules".
+
+- Nothing irreversible or visible to others without the owner's approval: commits, pushes, tags, Chrome Web Store uploads, messages, spending. The owner does every commit, push, tag and upload personally.
+- A commit command for the owner names each file by its path (never `git add .` or `git add -A`), has a one-line message and no Co-Authored-By trailer. It never names a git-ignored file or a private note (the repository is public): check each path with `git check-ignore` first.
+- An untracked file that no agent created is the owner's: never edit, stage, move or delete it (the current ones are listed in `.klm/facts.md`, under "The owner's untracked files").
+- `gh` runs with the owner's account: use it only to read workflow runs and their logs, never to write (no rerun, comment, issue, pull request, release or push).
+- Drag and drop is fragile: a drag change gets the smallest diff, a browser test that fails without it first, and the full browser suite in normal and in slow mode (`TABLIST_SLOW=6 TABLIST_SHOW_DELAY=300`) before it is reported done.
+
+## Project knowledge
+
+This project's working notes are in `.klm/`, on this machine only: git ignores the folder. Before any work, read `.klm/RULES.md`: it applies like this file. In a worktree (a second checkout of the repo), `.klm/` is in the main folder, which `git worktree list` names on its first line.
+
 ## Sources of truth
 
-- `docs/design.md` is the contract: stored settings, permissions, shortcuts, supported browsers. The coordinator keeps it and records Arthur's decisions in it. Anyone else who finds a contradiction, an error or a missing contract stops and reports it, or lists it under "Proposed spec changes" in their report.
+- `docs/design.md` is the contract: stored settings, permissions, shortcuts, supported browsers. The coordinator keeps it and records the owner's decisions in it. Anyone else who finds a contradiction, an error or a missing contract stops and reports it, or lists it under "Proposed spec changes" in their report.
 - The current milestone document (`docs/milestones/M<N>.md`) defines scope. Implement only that scope.
-- `PLAN.md` is the owner's step list; `HANDOFF.md` is the state between sessions. The coordinator owns both.
+- `PLAN.md` is the owner's step list; each task's handoff in `.klm/handoffs/` is the state between sessions (see "Project knowledge"). The coordinator owns both.
 - **Never invent external behaviour.** Every fact about a Chrome extension API (members, minimum Chrome version, quotas, errors) or a web API comes from official documentation (developer.chrome.com, developer.mozilla.org), linked in a comment next to the code that relies on it. If the docs and a real browser disagree, the browser wins and the discrepancy is reported.
 
 ## Language, tools and dependencies
@@ -26,9 +40,9 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 - **Stay current.** Every dev tool is on its latest stable major version. Run `npm outdated` at the start of each milestone; a tool held back gets a one-line reason with a link (e.g. a documented incompatibility) under "Decided" in `PLAN.md`.
 - **No remote code or remote resources.** Everything the extension loads (scripts, CSS, fonts, images) is in the package (Chrome Web Store policy for MV3; also privacy: no request leaves the browser when a new tab opens).
 
-## Modern practice (owner's directive, 2026-12-03)
+## Modern practice (the owner's directive)
 
-"Make sure we follow modern web practices, best Chrome extension practices, have latest updates and proper structure/setup." Concretely, and checkable:
+Follow modern web practice and the best Chrome extension practice, stay on the latest updates, and keep a proper structure and setup (the owner's words: `.klm/decisions.md`, "modern practice directive"). Concretely, and checkable:
 
 - **Extension:** follow the official MV3 docs and Chrome Web Store policies (link the page when a rule comes from them). Least privilege: only permissions and `web_accessible_resources` the code uses. `minimum_chrome_version` is set and covers the newest API and CSS feature used (doc link for each). The default extension CSP is never loosened. New code uses the promise form of `chrome.*` APIs, not callbacks.
 - **Web platform:** ES modules; markup in `<template>`; text with `textContent`; event delegation, with `AbortController` signals for listeners that must be removed; `<dialog>` for modals; CSS custom properties for theming; honour `prefers-reduced-motion` and `prefers-color-scheme`; native elements before ARIA, and every action reachable by keyboard.
@@ -70,7 +84,7 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 ## Working rules for agents
 
 - **Refer to a milestone by number and name** (e.g. "M5 Performance"), so a renumbered plan cannot silently point elsewhere.
-- **Plan first, ask when unsure.** Before a milestone, and before any important architecture decision or change (one that affects scalability or extensibility, performance, cost, the general design or features), post a short plan: modules, data flow, key decisions, tests. Wait for Arthur's sign-off. Other changes inside the agreed plan go ahead.
+- **Plan first, ask when unsure.** Before a milestone, and before any important architecture decision or change (one that affects scalability or extensibility, performance, cost, the general design or features), post a short plan: modules, data flow, key decisions, tests. Wait for the owner's sign-off. Other changes inside the agreed plan go ahead.
 - **Honest fixes only, no hacks or downgrades.** Fix the type or invariant, not the symptom. If the right fix needs a bigger change, say so and scope it.
 - **No slop, no duplication, no dead code.** Shared behaviour lives in one place. Add nothing without a caller.
 - **Stay inside the repository.** Don't install system software or change the owner's machine. Don't overwrite `dist/` or `dist_dev/`. `npm run check` builds into the git-ignored `check-build/`; any other check build goes to a scratch folder outside the repository (`--dist-dir <scratch> --cache-dir <scratch>`).
@@ -78,32 +92,41 @@ TabList is a published Chrome extension (Manifest V3) that replaces the new tab 
 - **Gate every change and report the numbers:** tests passed and failed, type errors, lint errors and warnings, knip, Stylelint and Prettier findings, build and remote-resource check. Command: `npm run check`.
 - **Keep docs in step.** A behaviour change is done only when the milestone report, `README.md` (features, shortcuts) and the in-app help (`src/html/*help*.html`, `newtab-a11y.html`) match it.
 - **Before reporting a finding or fix, look for the evidence that would show it wrong:** a test that fails without the fix, the built output rather than the source, a measured render for a CSS claim. Report what was verified and what was not.
+- Think end to end: what the project takes in, puts out and needs. Flag rough edges, even ones no document mentions.
+- **Every review and every fix answers these questions:**
+  - Edge cases, errors and unexpected circumstances: what happens on each error path, and when things arrive out of order?
+  - Data that is too large, malformed or empty: huge repositories, empty files and folders, odd file names, wrong encodings, missing files.
+  - Performance: no race conditions, no locks, nothing that could block the screen.
+  - Every system the project supports (for example Mac, Linux and Windows): paths, case, symlinks, signals, file locks, line endings.
+  - User data: is any of it deleted, moved or damaged?
+  - For each question the report says what was checked, with real evidence, and what was not.
 - **Read `docs/agent-lessons.md` before planning, writing a review prompt or reviewing.** When a review, a test or the owner finds a new kind of mistake, the coordinator adds one line there.
 - **Don't commit, push, tag or upload.** The owner does.
-- **Docs are the coordinator's.** The coordinator edits every file. Sub-agents edit code and tests (everything under `src/` and `tests/`, the in-app help included, and the build scripts and configs), never `README.md`, `DEVELOPMENT.md`, `PLAN.md`, `HANDOFF.md`, this file or anything under `docs/`; what those need goes in their report. Review agents review: they write only their report.
-- **Roles:** Arthur decides, commits, pushes, tags and uploads; the coordinator plans, verifies and talks to Arthur; sub-agents code and analyse (see "Sub-agents"); review agents only review; major reviews by a second model (see "Sub-agents"). Never Sonnet or Haiku as a reviewer.
+- **Docs are the coordinator's.** The coordinator edits every file. Sub-agents edit code and tests (everything under `src/` and `tests/`, the in-app help included, and the build scripts and configs), never `README.md`, `DEVELOPMENT.md`, `PLAN.md`, this file, anything under `docs/` or anything under `.klm/`; what those need goes in their report. Review agents review: they write only their report.
+- **Roles:** the owner decides, commits, pushes, tags and uploads; the coordinator plans, verifies and talks to the owner; sub-agents code and analyse (see "Sub-agents"); review agents only review; major reviews by a second model (see "Sub-agents"). Never Sonnet or Haiku as a reviewer.
 
 ## Sub-agents
 
-Arthur asks every coordinator session to use sub-agents. This is a standing, explicit request (2026-12-03; also in the owner profile, 2026-11-22), not something to ask about each time.
+The owner asks every coordinator session to use sub-agents. This is a standing, explicit request (its source: `.klm/decisions.md`, "standing request: sub-agents"; also in the owner's profile), not something to ask about each time.
 
-- **Coding and fixes** for a signed-off plan go to a coder sub-agent on **Claude Sonnet**, with the whole coder prompt (from the kit's `templates/prompt-coder.md`) as its brief. Its first run returns only the plan; after Arthur's sign-off, continue the same agent (`SendMessage`) or start a new one with the approved plan in its prompt.
+- **Coding and fixes** for a signed-off plan go to a coder sub-agent on **Claude Sonnet**, with the whole coder prompt (from the klm kit's `templates/coder.md`; where the kits are: `.klm/facts.md`, "Where the kits are") as its brief. Its first run returns only the plan; after the owner's sign-off, continue the same agent (`SendMessage`) or start a new one with the approved plan in its prompt.
 - **Analysis and mechanical work** go to a sub-agent, read-only where the tool allows it: code analysis on **Claude Sonnet**; purely mechanical runs (searches, collecting numbers, long test runs, reproductions, deliberate breaks in a scratch copy) on **Claude Haiku**.
-- **Work directly** when the change is already fully specified (the coordinator has written its exact text, such as a sentence of docs or one selector), or when one command checks a claim. A sub-agent starts cold and re-reads the context, which costs more than such an edit. Say in the message to Arthur that it was done directly.
+- **Work directly** when the change is already fully specified (the coordinator has written its exact text, such as a sentence of docs or one selector), or when one command checks a claim. A sub-agent starts cold and re-reads the context, which costs more than such an edit. Say in the message to the owner that it was done directly.
 - **The coordinator keeps:**
   - the plan and the decisions;
   - severity judgements;
   - the final verification: it reruns the gates and the key reproductions itself, and never passes on a sub-agent's report unchecked;
-  - all messages to Arthur, including what was delegated, to which model, and what came back.
-- **Second-model reviews** of major changes (build or manifest, settings format, permissions, architecture, each release): a prompt file written by the coordinator from the kit's `templates/prompt-review.md`, saved in `notes/`, that **Arthur pastes into a new session** of Claude Opus at xhigh effort or of GPT on Codex ("Astra"). A sub-agent review replaces it only when Arthur says so for that change.
+  - all messages to the owner, including what was delegated, to which model, and what came back.
+- **Second-model reviews** of major changes (build or manifest, settings format, permissions, architecture, each release): a prompt file written by the coordinator from the klm kit's `templates/review.md`, saved in `notes/`, that **the owner pastes into a new session** of Claude Opus at xhigh effort or of GPT on Codex ("Astra"). A sub-agent review replaces it only when the owner says so for that change.
 - A sub-agent's prompt stands on its own: paths, decisions, scope, what to return. One agent edits files at a time unless each has its own worktree. Long runs go to the background; never guess a result before it arrives.
-- **Tool:** Claude Code's `Agent` tool, with `model` (`sonnet`, `haiku`), `run_in_background: true` for long runs, and `isolation: "worktree"` when two agents must edit at once; `SendMessage` continues a finished agent. A coordinator without such a tool writes prompt files for Arthur to paste.
+- **Tool:** Claude Code's `Agent` tool, with `model` (`sonnet`, `haiku`), `run_in_background: true` for long runs, and `isolation: "worktree"` when two agents must edit at once; `SendMessage` continues a finished agent. A coordinator without such a tool writes prompt files for the owner to paste.
 
 ## Tests
 
 - Unit tests with Jest; Chrome APIs faked with `jest-webextension-mock` plus explicit per-test fakes. Table-driven where there are several cases.
 - Test the failure paths: a tab that no longer exists, an API call that rejects, settings missing or of the wrong type in storage.
 - Tests are deterministic: fake timers (`jest.useFakeTimers`), no real waits.
+- Tests red first: write the test, see it fail, fix, see it pass. If a test can't fail first, say why.
 - **A test must be able to fail.** When fixing a bug, first add a test that reproduces it. Break each safety check on purpose in a scratch copy of the tree (never in place) and confirm a test fails; list those mutations in the report.
 - What unit tests can't show (rendering, focus, real event orders, real Chrome behaviour) gets a browser test in `tests/browser/` (`npm run test:browser`: Puppeteer drives Chrome for Testing with the built extension). Browser tests wait for conditions, never fixed sleeps; a "nothing happened" assertion needs an ordering barrier (`barrierByClosing`) or a held call (`hold.ts`). Every browser test fails on a console error, uncaught exception, failed request or request leaving the browser on a page it opened with `openPage`, unless it names the error it expects (pages opened otherwise, and anything logged after the test's last wait, are not checked). Screenshot thresholds are set from measured noise, recorded with the number and the run. What they can't reach either (Chrome's own UI, a real profile) gets a manual check, written in the report as steps and result.
 
@@ -116,6 +139,7 @@ Arthur asks every coordinator session to use sub-agents. This is a standing, exp
 
 ## Releases
 
+- **Order: commit, review, fix, re-check, then deploy.** No deploy while an agreed review or its fixes are open (the owner's words: `.klm/decisions.md`, "No deploy with open reviews").
 - The owner builds (`npm run build`), tests the `dist/` folder as an unpacked extension, uploads to the Chrome Web Store and tags `v<version>`. Release builds have `DEBUG = false` and a version not used before.
 
 ## Definition of done (every milestone)

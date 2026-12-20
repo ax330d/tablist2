@@ -110,3 +110,28 @@ describe('an entry belongs to one operation', () => {
     expect(ledger.consume(1, 0)).toBe(false);
   });
 });
+
+// Round 6, R12: `settle` of an entry that was consumed or replaced before Chrome's answer arrived starts no timer.
+// Checked at once, before the clock advances: the timer would only have ended an entry that is no longer there, so the
+// behaviour a test of the entries cannot see is the count of timers.
+describe('the answer of an operation whose entry is gone starts no timer (R12)', () => {
+  it('an entry already consumed', () => {
+    const ledger = new ExpectedMoves();
+    const move = ledger.expect(1, { lo: 0, hi: 0 });
+    expect(ledger.consume(1, 0)).toBe(true); // the echo came before the answer
+    ledger.settle(1, move);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('an entry already replaced, and the newer entry still works', async () => {
+    const ledger = new ExpectedMoves();
+    const older = ledger.expect(1, { lo: 0, hi: 0 });
+    const newer = ledger.expect(1, { lo: 2, hi: 2 });
+    ledger.settle(1, older);
+    expect(jest.getTimerCount()).toBe(0);
+    ledger.settle(1, newer);
+    expect(jest.getTimerCount()).toBe(1);
+    await jest.advanceTimersByTimeAsync(499);
+    expect(ledger.consume(1, 2)).toBe(true);
+  });
+});

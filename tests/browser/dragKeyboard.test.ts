@@ -8,7 +8,8 @@ import type { KeyInput, Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { rowIds, rowSelector } from './helpers/tabs';
-import { glideCalls, holdGlides, waitForGlides } from './helpers/drag';
+import { glideCalls, holdGlides, placeNow, waitForGlides } from './helpers/drag';
+import { watchEventHandlers, waitForMembershipHandled } from './helpers/events';
 import { waitForValue, waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -189,4 +190,41 @@ test('Escape takes the box out and the rows it pushed are at their place at once
       return Math.round(row.getBoundingClientRect().top - row.offsetTop + window.scrollY);
     }, id);
   expect(await gap(b)).toBe(await gap(a)); // both are drawn at their layout place: the same offset
+});
+
+// Round 6, R7 (Astra's re-review): a drop into or out of a group changes the tab's group, and the page's handler of that
+// event used to take the line out of the list and put it back, which dropped the focus to the body; the next `d` then did
+// nothing. The line is already in its place, so it is left alone.
+describe('the focus after a drop that changes the group (round 6, R7)', () => {
+  test.each([
+    ['into a group', 'enter'],
+    ['out of a group', 'exit'],
+  ] as const)(
+    '%s: the line has the focus again when the membership event is handled, and the next d starts a drag',
+    async (_name, way) => {
+      const [a, b, c, d] = ids as [number, number, number, number, number];
+      const group = await seedGroup(s, [b, c], 'Pair');
+      await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"] .data-container`), group);
+      const source = way === 'enter' ? a : c;
+      await startDrag(source);
+      for (let i = 0; i < 12; i++) {
+        const place = await placeNow(page);
+        const there =
+          way === 'enter'
+            ? place?.prev === t(c) && place.next === '-'
+            : place?.prev === `g${group}` && place.next === t(d);
+        if (there) break;
+        await press('ArrowDown');
+      }
+      await watchEventHandlers(page);
+      await press('Enter');
+      await waitForMembershipHandled(page, source);
+      await waitForValue(() => rowIds(page), await chromeOrder());
+      await waitForGlides(page);
+      expect(await page.evaluate(() => document.activeElement?.getAttribute('data-tab-id'))).toBe(String(source));
+      await press('d');
+      await waitUntil(page, () => !!document.querySelector('.drop-placeholder'));
+      await press('Escape');
+    },
+  );
 });

@@ -1,322 +1,403 @@
 /**
- * Where a drop goes, decided from Chrome's strip at the moment of the drop: the dragged tab or group is read from
- * Chrome, the tabs the box is between are read from Chrome, and the index comes from them (docs/design.md §5, M6 Drag
- * review round 2, findings 1, 2, 7 and 13). The fake chrome rejects for a missing tab like Chrome does.
- * https://developer.chrome.com/docs/extensions/reference/api/tabs#method-get
- * https://developer.chrome.com/docs/extensions/reference/api/windows#method-getCurrent
+ * Where a drop goes, decided from one complete read of Chrome's strip against the whole list as the page showed it
+ * (docs/design.md §5, M6 Drag review round 6, Astra's findings R1 to R4). `decideDrop` is pure: a table of strips and lists,
+ * one test per rule, and an exhaustive comparison with a remove-then-insert model. `planDrop` and `isStillPlaced` read the
+ * strip with `tabs.query`; the fake Chrome fails like Chrome does.
+ * https://developer.chrome.com/docs/extensions/reference/api/tabs#method-query
  */
-import { planDrop, tabIsAsMoved, type DropPlan, type DropRequest } from '../../../src/js/lib/DropTarget';
+import {
+  decideDrop,
+  isStillPlaced,
+  planDrop,
+  type DropPlan,
+  type DropRequest,
+  type ListRow,
+} from '../../../src/js/lib/DropTarget';
 import { logError } from '../../../src/js/lib/logging';
-import { installFakeChrome, type FakeChrome } from '../../helpers/fakeChrome';
+import { installFakeChrome } from '../../helpers/fakeChrome';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 
 afterEach(() => jest.clearAllMocks());
 
-/** A strip of tabs 1 to `n` at indexes 0 to n-1 (ids are 1-based on purpose: a tab id is not an index). */
-function strip(n: number, pinned: number[] = [], group: Record<number, number> = {}): FakeChrome {
-  const fake = installFakeChrome(
-    Array.from({ length: n }, (_, i) => ({
-      id: i + 1,
-      index: i,
-      pinned: pinned.includes(i + 1),
-      groupId: group[i + 1] ?? -1,
-    })),
-  );
-  Object.values(group).forEach((id) => fake.state.groups.has(id) || fake.addGroup({ id }));
-  return fake;
+/** A tab of the strip at position `index`; ids are 1-based on purpose: a tab id is not an index. */
+const tab = (id: number, index: number, groupId = -1, pinned = false): chrome.tabs.Tab =>
+  ({ id, index, groupId, pinned, windowId: 1 }) as chrome.tabs.Tab;
+/** A strip of the given `[id, group, pinned]` triples, indexed in order. */
+const strip = (...tabs: Array<[number, number?, boolean?]>): chrome.tabs.Tab[] =>
+  tabs.map(([id, group, pinned], i) => tab(id, i, group ?? -1, pinned ?? false));
+/** The fake Chrome with exactly these tabs. */
+const installFake = (tabs: chrome.tabs.Tab[]) =>
+  installFakeChrome(tabs as Array<Partial<chrome.tabs.Tab> & { id: number }>);
+const row = (tabId: number, groupId = -1, pinned = false): ListRow => ({ tabId, groupId, pinned });
+
+/** The list as the strip is, in the same order: every tab one row. */
+const listOf = (tabs: chrome.tabs.Tab[]): ListRow[] => tabs.map((t) => row(t.id as number, t.groupId, t.pinned));
+
+/**
+ * A request for a drop of `blockIds` (rows taken from `list`) right before the row of tab `before` (null: the end), in
+ * `dest`. The rest of `list` is the other rows.
+ */
+function request(
+  list: ListRow[],
+  blockIds: number[],
+  before: number | null,
+  dest = -1,
+  kind: 'tab' | 'group' = 'tab',
+  id = blockIds[0]!,
+): DropRequest {
+  const block = list.filter((r) => blockIds.includes(r.tabId));
+  const rows = list.filter((r) => !blockIds.includes(r.tabId));
+  const at = before === null ? rows.length : rows.findIndex((r) => r.tabId === before);
+  return { kind, id, block, rows, at, destGroupId: dest };
 }
 
-/** Chrome closes a tab: the tabs after it move up by one. */
-function close(fake: FakeChrome, id: number): void {
-  const index = fake.state.tabs.get(id)!.index;
-  fake.state.tabs.delete(id);
-  fake.state.tabs.forEach((t) => t.windowId === 1 && t.index > index && t.index--);
-}
+const action = (plan: DropPlan): string => plan.action;
+const targetOf = (plan: DropPlan): number | string => (plan.action === 'move' ? plan.target : plan.action);
 
-const tab = (id: number, prev: number | null, next: number | null, destGroupId = -1): DropRequest => ({
-  kind: 'tab',
-  id,
-  tabIds: [id],
-  prevTabId: prev,
-  nextTabId: next,
-  destGroupId,
-});
-const group = (id: number, tabIds: number[], prev: number | null, next: number | null): DropRequest => ({
-  kind: 'group',
-  id,
-  tabIds,
-  prevTabId: prev,
-  nextTabId: next,
-  destGroupId: -1,
-});
-
-const target = (plan: DropPlan): number | string => (plan.action === 'move' ? plan.target : plan.action);
-
-describe('the index of a tab drop comes from the tabs next to the box', () => {
-  // Strip 1..6 at indexes 0..5; the drag takes the tab out first, so the neighbours' indexes are counted without it.
+describe('rule 2 and the target: the index is the gap in the strip without the dragged block', () => {
+  // Strip 1..6 at positions 0..5, the list the same. The block goes right before tab `before`.
   it.each([
-    ['down, between two tabs', 2, 4, 5, 3],
-    ['up, between two tabs', 5, 1, 2, 1],
-    ['to the top', 4, null, 1, 0],
-    ['to the end', 2, 6, null, 5],
-    ['down by one tab', 2, 3, 4, 2],
-    ['up by one tab', 4, 2, 3, 2],
-  ])('%s', async (_name, dragged, prev, next, expected) => {
-    strip(6);
-    const plan = await planDrop(tab(dragged, prev, next));
-    expect(plan).toMatchObject({ action: 'move', target: expected });
+    ['down, between two tabs', 2, 5, 3],
+    ['up, between two tabs', 5, 2, 1],
+    ['to the top', 4, 1, 0],
+    ['to the end', 2, null, 5],
+    ['down by one tab', 2, 4, 2],
+    ['up by one tab', 4, 3, 2],
+  ])('%s', (_name, dragged, before, expected) => {
+    const s = strip([1], [2], [3], [4], [5], [6]);
+    expect(targetOf(decideDrop(request(listOf(s), [dragged], before), s))).toBe(expected);
   });
 
   it.each([
-    ['between its own neighbours', 3, 2, 4],
-    ['at the top', 1, null, 2],
-    ['at the end', 6, 5, null],
-  ])('a drop %s stays: nothing to send', async (_name, dragged, prev, next) => {
-    strip(6);
-    expect((await planDrop(tab(dragged, prev, next))).action).toBe('stay');
+    ['between its own neighbours', 3, 4],
+    ['at the top', 1, 2],
+    ['at the end', 6, null],
+  ])('a drop %s stays: nothing to send', (_name, dragged, before) => {
+    const s = strip([1], [2], [3], [4], [5], [6]);
+    expect(action(decideDrop(request(listOf(s), [dragged], before), s))).toBe('stay');
   });
 
-  it('a tab alone in the list stays', async () => {
-    strip(1);
-    expect((await planDrop(tab(1, null, null))).action).toBe('stay');
+  it('a tab alone in the list stays', () => {
+    const s = strip([1]);
+    expect(action(decideDrop(request(listOf(s), [1], null), s))).toBe('stay');
   });
 
-  it('hands over the source as Chrome has it', async () => {
-    strip(3, [], { 2: 9 });
-    const plan = await planDrop(tab(2, 3, null));
-    expect(plan).toMatchObject({ action: 'move', source: { id: 2, index: 1, groupId: 9 } });
-  });
-});
-
-describe('a neighbour that Chrome no longer has (finding 2)', () => {
-  it('a closed previous tab: the next tab decides', async () => {
-    const fake = strip(6); // E (5) before C (3), B (2) closed
-    close(fake, 2);
-    expect(target(await planDrop(tab(5, 2, 3)))).toBe(1);
+  it('a group counts by its size: the gap is in the strip without all of its tabs', () => {
+    const s = strip([1], [2, 9], [3, 9], [4], [5], [6]);
+    const group = (before: number | null) => decideDrop(request(listOf(s), [2, 3], before, -1, 'group', 9), s);
+    expect(targetOf(group(6))).toBe(3); // 1 4 5 [2 3] 6
+    expect(targetOf(group(null))).toBe(4);
+    expect(targetOf(group(1))).toBe(0);
+    expect(action(group(4))).toBe('stay');
   });
 
-  it('a closed next tab: the previous tab decides', async () => {
-    const fake = strip(6);
-    close(fake, 4);
-    expect(target(await planDrop(tab(1, 3, 4)))).toBe(2);
-  });
-
-  it('both closed: cancelled', async () => {
-    const fake = strip(6);
-    close(fake, 2);
-    close(fake, 3);
-    expect(await planDrop(tab(5, 2, 3))).toMatchObject({ action: 'cancel' });
-  });
-
-  it('a closed previous tab at the end of the list (no next tab): cancelled', async () => {
-    const fake = strip(4);
-    close(fake, 4);
-    expect(await planDrop(tab(1, 4, null))).toMatchObject({ action: 'cancel' });
-  });
-
-  it('a neighbour that moved to another window does not count', async () => {
-    const fake = strip(6);
-    fake.state.tabs.forEach((t) => t.index > 1 && t.index--);
-    Object.assign(fake.state.tabs.get(2)!, { windowId: 2, index: 0 });
-    expect(target(await planDrop(tab(5, 2, 3)))).toBe(1);
-  });
-
-  it('a gone neighbour is logged with the module name', async () => {
-    const fake = strip(6);
-    close(fake, 2);
-    await planDrop(tab(5, 2, 3));
-    expect(logError).toHaveBeenCalledWith('DropTarget', expect.stringContaining('2'), expect.any(Error));
+  it('the strip may come in any order: the index field decides, as `planDrop` sorts it', async () => {
+    const fake = installFakeChrome([{ id: 3 }, { id: 1 }, { id: 2 }].map((t, i) => ({ ...t, index: [2, 0, 1][i]! })));
+    const list = listOf((await fake.tabs.query({ currentWindow: true })) as chrome.tabs.Tab[]);
+    expect(targetOf(await planDrop(request(list, [1], null)))).toBe(2);
   });
 });
 
-describe('the two neighbours must still be next to each other', () => {
-  it('another tab between them: cancelled', async () => {
-    strip(6);
-    expect(await planDrop(tab(1, 2, 5))).toMatchObject({ action: 'cancel' });
+describe('rule 1: the dragged block is as the list shows it', () => {
+  // The gap is between 5 and 6, away from every tab that changes: rule 2 finds nothing to cancel here.
+  const s = strip([1], [2, 9], [3, 9], [4], [5], [6]);
+  const list = listOf(s);
+  const dropGroup = (tabs: chrome.tabs.Tab[]) => action(decideDrop(request(list, [2, 3], 6, -1, 'group', 9), tabs));
+
+  it('a group that is as listed is moved', () => {
+    expect(dropGroup(s)).toBe('move');
   });
 
-  it('they are next to each other when the dragged tab was between them', async () => {
-    strip(6); // 3 sits between 2 and 4, the box is between 2 and 4 too
-    expect((await planDrop(tab(3, 2, 4))).action).toBe('stay');
+  it.each([
+    ['a tab joined at its head', strip([1, 9], [2, 9], [3, 9], [4], [5], [6])],
+    ['a tab joined at its tail', strip([1], [2, 9], [3, 9], [4, 9], [5], [6])],
+    ['a member left', strip([1], [2, 9], [3], [4], [5], [6])],
+    ['a member closed', strip([1], [2, 9], [4], [5], [6])],
+    ['the members are apart', strip([2, 9], [1], [3, 9], [4], [5], [6])],
+    ['the members are in another order', strip([1], [3, 9], [2, 9], [4], [5], [6])],
+  ])('a group where %s is cancelled (R1)', (_name, tabs) => {
+    expect(dropGroup(tabs)).toBe('cancel');
   });
 
-  it('the dragged block is not counted: a drag from before to after them', async () => {
-    strip(6);
-    expect(target(await planDrop(tab(1, 4, 5)))).toBe(3);
+  it('a group of one that grew by a tab is cancelled, as it was listed (R1)', () => {
+    const lone = strip([1], [2, 9], [3], [4], [5]);
+    const grown = strip([1], [2, 9], [3, 9], [4], [5]);
+    const req = request(listOf(lone), [2], 5, -1, 'group', 9);
+    expect(action(decideDrop(req, lone))).toBe('move');
+    expect(action(decideDrop(req, grown))).toBe('cancel');
+  });
+
+  it.each([
+    ['gone', strip([1], [2], [4]), 'cancel'],
+    ['in another group', strip([1], [2], [3, 7], [4]), 'cancel'],
+    ['pinned meanwhile', strip([3, -1, true], [1], [2], [4]), 'cancel'],
+  ])('a tab that is %s is cancelled', (_name, tabs, expected) => {
+    const flat = strip([1], [2], [3], [4]);
+    expect(action(decideDrop(request(listOf(flat), [3], 1), tabs))).toBe(expected);
   });
 });
 
-describe('the dragged tab is read from Chrome (finding 1)', () => {
-  it('a tab that is gone: cancelled and logged', async () => {
-    const fake = strip(6);
-    close(fake, 3);
-    expect(await planDrop(tab(3, 4, 5))).toMatchObject({ action: 'cancel' });
-    expect(logError).toHaveBeenCalledWith('DropTarget', expect.stringContaining('3'), expect.any(Error));
+describe('rule 2: the gap is as the list shows it (R2, R3)', () => {
+  const flat = strip([1], [2], [3], [4], [5], [6]);
+  const list = listOf(flat);
+  const drop = (tabs: chrome.tabs.Tab[], dest = -1, l = list) => decideDrop(request(l, [6], 3, dest), tabs);
+
+  it('a closed tab before the gap does not count: the nearest tab that still stands decides', () => {
+    expect(targetOf(drop(strip([1], [3], [4], [5], [6])))).toBe(1); // between 1 and 3 (2 is closed)
   });
 
-  it('a tab in another window: cancelled, the neighbours not used', async () => {
-    const fake = strip(6);
-    fake.state.tabs.get(3)!.windowId = 2;
-    expect(await planDrop(tab(3, 5, 6))).toMatchObject({ action: 'cancel' });
+  it('a closed tab after the gap does not count either', () => {
+    expect(targetOf(drop(strip([1], [2], [4], [5], [6])))).toBe(2); // 3 closed: before 4, after 2
   });
 
-  it('this page window is read first, then the tabs', async () => {
-    const fake = strip(6);
-    await planDrop(tab(2, 4, 5));
-    const window = (fake.windows.getCurrent as jest.Mock).mock.invocationCallOrder[0]!;
-    const reads = (fake.tabs.get as jest.Mock).mock.invocationCallOrder;
-    expect(reads).toHaveLength(3);
-    expect(Math.min(...reads)).toBeGreaterThan(window);
+  it('both neighbours closed: the nearest tabs that stand decide, and they must be side by side', () => {
+    expect(targetOf(drop(strip([1], [4], [5], [6])))).toBe(1);
   });
 
-  it('the reads of a tab drop are small: the window and three tabs, no query', async () => {
-    const fake = strip(6);
-    await planDrop(tab(2, 4, 5));
-    expect(fake.windows.getCurrent).toHaveBeenCalledTimes(1);
-    expect(fake.tabs.get).toHaveBeenCalledTimes(3);
-    expect(fake.tabs.query).not.toHaveBeenCalled();
+  it('every tab before the gap is closed: the gap is the strip start, and nothing may stand there', () => {
+    const l = listOf(strip([1], [2], [3], [4], [6]));
+    expect(targetOf(decideDrop(request(l, [6], 3), strip([3], [4], [6])))).toBe(0);
+    expect(action(decideDrop(request(l, [6], 3), strip([9], [3], [4], [6])))).toBe('cancel'); // a new tab at the start
   });
 
-  it('a read of the window that fails: cancelled and logged', async () => {
-    const fake = strip(6);
-    (fake.windows.getCurrent as jest.Mock).mockRejectedValueOnce(new Error('No current window'));
-    expect(await planDrop(tab(2, 4, 5))).toMatchObject({ action: 'cancel' });
-    expect(logError).toHaveBeenCalledWith('DropTarget', expect.any(String), expect.any(Error));
+  it('every tab after the gap is closed: the gap is the strip end, and nothing may stand there', () => {
+    const l = listOf(strip([1], [2], [6], [7], [8]));
+    expect(targetOf(decideDrop(request(l, [1], 7), strip([1], [2], [6])))).toBe(2);
+    expect(action(decideDrop(request(l, [1], 7), strip([1], [2], [6], [9])))).toBe('cancel'); // a new tab at the end
+  });
+
+  it('a tab opened right at the gap is not side by side with the neighbours: cancelled', () => {
+    expect(action(drop(strip([1], [2], [9], [3], [4], [5], [6])))).toBe('cancel');
+  });
+
+  it('a tab opened or closed far from the gap does not cancel the drop', () => {
+    expect(targetOf(drop(strip([9], [1], [2], [3], [4], [5], [6], [8])))).toBe(3);
+    expect(targetOf(drop(strip([2], [3], [4], [5], [6])))).toBe(1);
+  });
+
+  it('a neighbour that was pinned meanwhile is not as listed, even if the other side is closed (R3)', () => {
+    const tabs = strip([1], [2, -1, true], [4], [5, -1, true], [6]); // tab 3 closed, 2 and 5 pinned
+    expect(action(drop(tabs))).toBe('cancel');
+  });
+
+  it('a neighbour that is in a group now is not as listed', () => {
+    expect(action(drop(strip([1], [2, 9], [3, 9], [4], [5], [6])))).toBe('cancel');
+  });
+
+  it('a gap between two tabs that formed a group (R2) is cancelled', () => {
+    expect(action(drop(strip([1], [2, 9], [3, 9], [4], [5], [6])))).toBe('cancel');
+  });
+});
+
+describe('rule 3: the destination fits (R2)', () => {
+  it('a drop into a group needs a neighbour in that group', () => {
+    const s = strip([1], [2, 9], [3, 9], [4], [5]);
+    const list = listOf(s);
+    expect(action(decideDrop(request(list, [5], 3, 9), s))).toBe('move'); // between 2 and 3
+    expect(action(decideDrop(request(list, [5], 2, 9), s))).toBe('move'); // before the first member: the next one is in it
+    expect(action(decideDrop(request(list, [5], 4, 9), s))).toBe('move'); // after the last member
+    expect(action(decideDrop(request(list, [5], 4, 8), s))).toBe('cancel'); // a group that is not there
+  });
+
+  it('the group that the box was in closed: nothing of it stands (R2)', () => {
+    const list = listOf(strip([1], [2], [3, 9], [4]));
+    expect(action(decideDrop(request(list, [4], 3, 9), strip([1], [2], [4])))).toBe('cancel');
+  });
+
+  it('a drop in the list does not split a group', () => {
+    const s = strip([1], [2, 9], [3, 9], [4], [5]);
+    const list = listOf(s);
+    expect(action(decideDrop(request(list, [5], 3, -1), s))).toBe('cancel'); // between 2 and 3
+    expect(action(decideDrop(request(list, [5], 2, -1), s))).toBe('move'); // before the group
+    expect(action(decideDrop(request(list, [5], 4, -1), s))).toBe('move'); // after the group
+  });
+
+  it('a tab taken out of its group and dropped right where it was stays, and leaves the group to the caller', () => {
+    const s = strip([1], [2, 9], [3, 9], [4]);
+    const plan = decideDrop(request(listOf(s), [3], 4, -1), s);
+    expect(plan).toMatchObject({ action: 'stay', source: { id: 3, groupId: 9 } });
+  });
+});
+
+describe('rule 4: Chrome takes the place (the pinned boundary)', () => {
+  const s = strip([1, -1, true], [2, -1, true], [3], [4], [5]);
+  const list = listOf(s);
+
+  it.each([
+    ['a pinned tab to the top, among the pinned tabs', [2], 1, 'move'],
+    ['a pinned tab where it is', [1], 2, 'stay'],
+    ['a pinned tab after the last pinned tab', [1], 3, 'move'],
+    ['a pinned tab after an unpinned tab', [1], 5, 'cancel'],
+    ['a pinned tab at the end', [1], null, 'cancel'],
+    ['an unpinned tab before a pinned tab', [4], 1, 'cancel'],
+    ['an unpinned tab between pinned tabs', [4], 2, 'cancel'],
+    ['an unpinned tab right after the pinned tabs', [4], 3, 'move'],
+    ['an unpinned tab at the end', [3], null, 'move'],
+  ])('%s', (_name, blockIds, before, expected) => {
+    expect(action(decideDrop(request(list, blockIds, before), s))).toBe(expected);
+  });
+
+  it('a group goes only after the pinned tabs', () => {
+    const g = strip([1, -1, true], [2, 9], [3, 9], [4]);
+    const l = listOf(g);
+    expect(action(decideDrop(request(l, [2, 3], 4, -1, 'group', 9), g))).toBe('stay');
+    expect(action(decideDrop(request(l, [2, 3], 1, -1, 'group', 9), g))).toBe('cancel');
+  });
+
+  it('a pinned tab is never put into a group', () => {
+    const g = strip([1, -1, true], [2, 9], [3, 9], [4]);
+    expect(action(decideDrop(request(listOf(g), [1], 3, 9), g))).toBe('cancel');
+  });
+
+  it('a closed neighbour does not hide the boundary (R3): the pin of the one that stands is read', () => {
+    // List: 1! 2 3 | 4; the tab dropped after 2; tab 3 is closed, 4 is pinned now: nothing unpinned may go before it.
+    const l = listOf(strip([1, -1, true], [2], [3], [4], [5]));
+    const tabs = strip([1, -1, true], [2], [4, -1, true], [5]);
+    expect(action(decideDrop(request(l, [5], 4), tabs))).toBe('cancel');
+  });
+});
+
+describe('every drop of every strip, against remove-then-insert', () => {
+  /**
+   * The result of putting `block` at gap `gap` of `rest` (remove, then insert: what `tabs.move` does) keeps the pinned tabs
+   * first. Independent of the rules in `decideDrop`: it is Chrome's invariant itself.
+   */
+  const keepsPinnedFirst = (order: Array<{ pinned: boolean }>): boolean =>
+    order.every((t, i) => !t.pinned || order.slice(0, i).every((p) => p.pinned));
+
+  for (let n = 2; n <= 7; n++) {
+    it(`a strip of ${n} tabs, every pinned prefix, every block, every gap`, () => {
+      let checked = 0;
+      for (let pinned = 0; pinned <= n; pinned++) {
+        for (let size = 1; size <= n; size++) {
+          for (let start = 0; start + size <= n; start++) {
+            const isGroup = size > 1 || start % 2 === 0;
+            const tabs = Array.from({ length: n }, (_, i) =>
+              tab(i + 1, i, isGroup && i >= start && i < start + size ? 9 : -1, i < pinned),
+            );
+            const blockTabs = tabs.slice(start, start + size);
+            if (isGroup && blockTabs.some((t) => t.pinned)) continue; // a group is never pinned
+            if (!isGroup && size > 1) continue;
+            const rest = tabs.filter((t) => !blockTabs.includes(t));
+            for (let gap = 0; gap <= rest.length; gap++) {
+              const expected = [...rest.slice(0, gap), ...blockTabs, ...rest.slice(gap)];
+              const legal = keepsPinnedFirst(expected);
+              const list = listOf(tabs);
+              const before = gap === rest.length ? null : (rest[gap]!.id as number);
+              const req = request(
+                list,
+                blockTabs.map((t) => t.id as number),
+                before,
+                -1,
+                isGroup ? 'group' : 'tab',
+                isGroup ? 9 : (blockTabs[0]!.id as number),
+              );
+              const plan = decideDrop(req, tabs);
+              const label = JSON.stringify({ n, pinned, start, size, gap });
+              if (!legal) {
+                expect({ label, action: plan.action }).toEqual({ label, action: 'cancel' });
+                continue;
+              }
+              expect({ label, action: plan.action }).toEqual({ label, action: gap === start ? 'stay' : 'move' });
+              if (plan.action === 'move') {
+                // `tabs.move` / `tabGroups.move` to `target`: the block ends up at that index of the strip without it.
+                const result = [...rest.slice(0, plan.target), ...blockTabs, ...rest.slice(plan.target)];
+                expect({ label, result: result.map((t) => t.id) }).toEqual({
+                  label,
+                  result: expected.map((t) => t.id),
+                });
+              }
+              checked++;
+            }
+          }
+        }
+      }
+      expect(checked).toBeGreaterThan(0);
+    });
+  }
+});
+
+describe('planDrop reads the strip once', () => {
+  it('reads the tabs of the window with one query and decides from them', async () => {
+    const fake = installFakeChrome([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    const list = listOf(strip([1], [2], [3]));
+    expect(await planDrop(request(list, [1], null))).toMatchObject({ action: 'move', target: 2 });
+    expect(fake.tabs.query).toHaveBeenCalledTimes(1);
+    expect(fake.tabs.query).toHaveBeenCalledWith({ currentWindow: true });
     expect(fake.tabs.get).not.toHaveBeenCalled();
+    expect(fake.windows.getCurrent).not.toHaveBeenCalled();
   });
 
-  it('a read of the tab that fails for another reason is cancelled and logged too', async () => {
-    const fake = strip(6);
-    (fake.tabs.get as jest.Mock).mockRejectedValueOnce(new Error('Tabs cannot be edited right now.'));
-    expect(await planDrop(tab(2, 4, 5))).toMatchObject({ action: 'cancel' });
-    expect(logError).toHaveBeenCalledTimes(1);
+  it('does not rely on the order of the answer: the documentation promises none', async () => {
+    const fake = installFakeChrome([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }]);
+    const tabs = strip([1], [2], [3], [4]);
+    (fake.tabs.query as jest.Mock).mockResolvedValueOnce([tabs[2], tabs[0], tabs[3], tabs[1]]);
+    expect(await planDrop(request(listOf(tabs), [1], 4))).toMatchObject({ action: 'move', target: 2 });
   });
 
-  it('a window other than the dragged tab: the window the page is in decides', async () => {
-    const fake = strip(6);
-    fake.state.currentWindowId = 2;
-    expect(await planDrop(tab(2, 4, 5))).toMatchObject({ action: 'cancel' });
-  });
-});
-
-describe('a group drop (finding 1, finding 7)', () => {
-  // Strip 1..6, the group 9 is tabs 2 and 3 (indexes 1 and 2).
-  const setup = () => strip(6, [], { 2: 9, 3: 9 });
-
-  it.each([
-    ['down', 5, 6, 3],
-    ['up to the top', null, 1, 0],
-    ['to the end', 6, null, 4],
-  ])('moves a group %s; the block of two is not counted among the neighbours', async (_name, prev, next, expected) => {
-    setup();
-    expect(target(await planDrop(group(9, [2, 3], prev, next)))).toBe(expected);
-  });
-
-  it('a group dropped where it is in Chrome stays: nothing is sent, nothing is expected', async () => {
-    setup();
-    expect((await planDrop(group(9, [2, 3], 1, 4))).action).toBe('stay');
-  });
-
-  it('reads the window, the first and the last tab and the two neighbours', async () => {
-    const fake = setup();
-    await planDrop(group(9, [2, 3], 5, 6));
-    expect(fake.windows.getCurrent).toHaveBeenCalledTimes(1);
-    expect(fake.tabs.get).toHaveBeenCalledTimes(4);
-    expect(fake.tabs.query).not.toHaveBeenCalled();
-  });
-
-  it('a group of many tabs reads only its first and last tab', async () => {
-    const members = [2, 3, 4, 5];
-    const fake = strip(8, [], { 2: 9, 3: 9, 4: 9, 5: 9 });
-    expect(target(await planDrop(group(9, members, 7, 8)))).toBe(3);
-    expect(fake.tabs.get).toHaveBeenCalledTimes(4);
-  });
-
-  it.each([
-    ['a member in another window', (fake: FakeChrome) => (fake.state.tabs.get(3)!.windowId = 2)],
-    ['the first member out of the group', (fake: FakeChrome) => (fake.state.tabs.get(2)!.groupId = -1)],
-    ['the last member in another group', (fake: FakeChrome) => (fake.state.tabs.get(3)!.groupId = 4)],
-    ['a tab between the first and the last member', (fake: FakeChrome) => (fake.state.tabs.get(3)!.index = 3)],
-    ['the group gone (its tabs closed)', (fake: FakeChrome) => close(fake, 2)],
-  ])('is cancelled with %s', async (_name, change) => {
-    const fake = setup();
-    change(fake);
-    expect(await planDrop(group(9, [2, 3], 5, 6))).toMatchObject({ action: 'cancel' });
-  });
-});
-
-describe("Chrome's pinned flags decide, not the list (finding 3, commit-time half)", () => {
-  // Tabs 1 and 2 are pinned.
-  it('a pinned tab after a loose tab: cancelled', async () => {
-    strip(6, [1, 2]);
-    expect(await planDrop(tab(1, 4, 5))).toMatchObject({ action: 'cancel' });
-  });
-
-  it('a pinned tab after a pinned tab, before a loose one: allowed', async () => {
-    strip(6, [1, 2, 3]);
-    expect(target(await planDrop(tab(1, 3, 4)))).toBe(2);
-  });
-
-  it('a pinned tab at the top: allowed', async () => {
-    strip(6, [1, 2, 3]);
-    expect(target(await planDrop(tab(3, null, 1)))).toBe(0);
-  });
-
-  it('a pinned tab into a group: cancelled', async () => {
-    strip(6, [1, 2], { 4: 9, 5: 9 });
-    expect(await planDrop(tab(1, 4, 5, 9))).toMatchObject({ action: 'cancel' });
-  });
-
-  it('a loose tab before a pinned tab: cancelled', async () => {
-    strip(6, [1, 2]);
-    expect(await planDrop(tab(5, null, 1))).toMatchObject({ action: 'cancel' });
-    expect(await planDrop(tab(5, 1, 2))).toMatchObject({ action: 'cancel' });
-  });
-
-  it('a loose tab after the last pinned tab: allowed', async () => {
-    strip(6, [1, 2]);
-    expect(target(await planDrop(tab(5, 2, 3)))).toBe(2);
-  });
-
-  it('a group before a pinned tab: cancelled', async () => {
-    strip(6, [1], { 3: 9, 4: 9 });
-    expect(await planDrop(group(9, [3, 4], null, 1))).toMatchObject({ action: 'cancel' });
-  });
-
-  it('a tab that was pinned after the list was drawn is still pinned for the drop', async () => {
-    const fake = strip(6);
-    fake.state.tabs.get(5)!.pinned = true; // the list does not know
-    fake.state.tabs.get(5)!.index = 0;
-    fake.state.tabs.forEach((t) => t.id !== 5 && t.index < 5 && t.index++);
-    expect(await planDrop(tab(5, 2, 3))).toMatchObject({ action: 'cancel' });
-  });
-});
-
-describe('tabIsAsMoved: the read before a group or ungroup call (finding 13)', () => {
-  const moved = (over: Partial<chrome.tabs.Tab> = {}) =>
-    ({ id: 2, windowId: 1, groupId: 5, ...over }) as chrome.tabs.Tab;
-
-  it('is true when the tab is in the window and the group that the move returned', async () => {
-    strip(3, [], { 2: 5 });
-    expect(await tabIsAsMoved(moved())).toBe(true);
-  });
-
-  it.each([
-    ['in another group now', (fake: FakeChrome) => (fake.state.tabs.get(2)!.groupId = 6)],
-    ['ungrouped now', (fake: FakeChrome) => (fake.state.tabs.get(2)!.groupId = -1)],
-    ['in another window now', (fake: FakeChrome) => (fake.state.tabs.get(2)!.windowId = 2)],
-    ['gone', (fake: FakeChrome) => close(fake, 2)],
-  ])('is false when the tab is %s', async (_name, change) => {
-    const fake = strip(3, [], { 2: 5 });
-    change(fake);
-    expect(await tabIsAsMoved(moved())).toBe(false);
-  });
-
-  it('is false and logged when the read fails', async () => {
-    const fake = strip(3, [], { 2: 5 });
-    (fake.tabs.get as jest.Mock).mockRejectedValueOnce(new Error('boom'));
-    expect(await tabIsAsMoved(moved())).toBe(false);
+  it('a read that fails is logged and cancels the drop', async () => {
+    const fake = installFakeChrome([{ id: 1 }, { id: 2 }]);
+    (fake.tabs.query as jest.Mock).mockRejectedValueOnce(new Error('Tabs cannot be queried right now.'));
+    expect(await planDrop(request(listOf(strip([1], [2])), [1], null))).toMatchObject({ action: 'cancel' });
     expect(logError).toHaveBeenCalledWith('DropTarget', expect.any(String), expect.any(Error));
+  });
+
+  it('a tab of another window is not in the strip: the drop of it is cancelled', async () => {
+    const fake = installFakeChrome([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    fake.state.tabs.get(1)!.windowId = 2;
+    expect(await planDrop(request(listOf(strip([1], [2], [3])), [1], null))).toMatchObject({ action: 'cancel' });
+  });
+});
+
+describe('isStillPlaced: the tab is where the move put it', () => {
+  // The drop put tab 4 between 2 and 3 (inside group 9); the move returned it ungrouped.
+  const s = strip([1], [2, 9], [3, 9], [4], [5]);
+  const req = request(listOf(s), [4], 3, 9);
+  const moved = tab(4, 2, -1, false);
+  /** Chrome's strip after the move, then `change`. */
+  const after = async (change: (tabs: chrome.tabs.Tab[]) => chrome.tabs.Tab[]): Promise<boolean> => {
+    installFake(change(strip([1], [2, 9], [4], [3, 9], [5])));
+    return isStillPlaced(req, moved);
+  };
+
+  it('is true when nothing changed', async () => {
+    expect(await after((t) => t)).toBe(true);
+  });
+
+  it('is true when a tab opened or closed elsewhere shifted the index', async () => {
+    expect(await after((t) => [tab(9, 0), ...t.map((x) => ({ ...x, index: x.index + 1 }))])).toBe(true);
+    expect(await after((t) => t.filter((x) => x.id !== 1).map((x, i) => ({ ...x, index: i })))).toBe(true);
+  });
+
+  it('is true when a tab beside it closed: the next one counts, as at the first read', async () => {
+    expect(await after((t) => t.filter((x) => x.id !== 3).map((x, i) => ({ ...x, index: i })))).toBe(true);
+    expect(await after((t) => t.filter((x) => x.id !== 2).map((x, i) => ({ ...x, index: i })))).toBe(true);
+  });
+
+  it.each([
+    [
+      'pinned',
+      (t: chrome.tabs.Tab[]) =>
+        strip(
+          [4, -1, true],
+          ...t.filter((x) => x.id !== 4).map((x): [number, number, boolean] => [x.id as number, x.groupId, x.pinned]),
+        ),
+    ],
+    ['moved away', () => strip([1], [2, 9], [3, 9], [5], [4])],
+    ['put in another group', () => strip([1], [2, 9], [4, 7], [3, 9], [5])],
+    ['gone', () => strip([1], [2, 9], [3, 9], [5])],
+    ['the group closed', () => strip([1], [2], [4], [3], [5])],
+    ['a tab opened right beside it', () => strip([1], [2, 9], [8], [4], [3, 9], [5])],
+  ])('is false when it was %s', async (_name, change) => {
+    installFake(change(strip([1], [2, 9], [4], [3, 9], [5])));
+    expect(await isStillPlaced(req, moved)).toBe(false);
+  });
+
+  it('is false, and logged, when the strip cannot be read', async () => {
+    const fake = installFake(strip([1], [2, 9], [4], [3, 9], [5]));
+    (fake.tabs.query as jest.Mock).mockRejectedValueOnce(new Error('Tabs cannot be queried right now.'));
+    expect(await isStillPlaced(req, moved)).toBe(false);
+    expect(logError).toHaveBeenCalled();
   });
 });

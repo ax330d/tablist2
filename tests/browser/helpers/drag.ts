@@ -64,16 +64,18 @@ export async function startGroupDrag(
  * have started on the last move, with no `dragover` after it: while there is no placeholder the pointer is moved 1 px
  * (and back), which sends one. A test that measures rows right after the drag started would otherwise measure them before
  * the placeholder pushed them down (CI run 49105229992).
+ * @param timeoutMs - The deadline of both waits, the one for the box and the last one for two frames; a test of the failure
+ *   itself passes a short one (helpersSelfTest).
  */
-async function waitForPlaceholder(page: Page, x: number, y: number): Promise<void> {
-  const deadline = Date.now() + TIMEOUT_MS;
+export async function waitForPlaceholder(page: Page, x: number, y: number, timeoutMs = TIMEOUT_MS): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   for (let nudge = 1; !(await page.evaluate(() => !!document.querySelector('.drop-placeholder'))); nudge = -nudge) {
-    if (Date.now() > deadline) throw new Error(`Timed out after ${TIMEOUT_MS} ms waiting for the drop placeholder`);
+    if (Date.now() > deadline) throw new Error(`Timed out after ${timeoutMs} ms waiting for the drop placeholder`);
     await page.mouse.move(x + nudge, y);
     await new Promise((resolve) => setTimeout(resolve, POLLING_MS)); // paces the nudges; waits for nothing
   }
   await page.mouse.move(x, y);
-  await waitForFrames(page, 2);
+  await waitForFrames(page, 2, timeoutMs);
 }
 
 /** The page's frame counter (see `waitForFrames`). */
@@ -95,9 +97,11 @@ async function installFrameCounter(page: Page): Promise<void> {
 
 /**
  * Waits until the page has run `n` more animation frames. The count is kept by the page (installed on the first call), the
- * wait is asked from the test process and bounded (`waitUntilWithin`): a page that is not in front gets no animation
- * frames, and a promise on `requestAnimationFrame` evaluated in the page would then wait for Puppeteer's 20 s protocol
- * timeout instead (observed in Chrome for Testing 159 on macOS; Astra, M6 finding 21). A timeout names the page's
+ * wait is asked from the test process and bounded (`waitUntilWithin`): a page that is not in front can get no animation
+ * frames (MDN: most browsers pause `requestAnimationFrame` in background tabs,
+ * https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame; measured here, in Chrome for
+ * Testing 159 on macOS, a page behind another one ran none), and a promise on `requestAnimationFrame` evaluated in the page
+ * would then wait for Puppeteer's 20 s protocol timeout instead (Astra, M6 finding 21). A timeout names the page's
  * visibility. Whether the condition is false at the start is by construction: it asks for `n` frames after the count read
  * here.
  * @param timeoutMs - Longer than `n` frames take on a slow machine; a test of the failure itself passes a shorter one.

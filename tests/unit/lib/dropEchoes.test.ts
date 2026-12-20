@@ -6,6 +6,7 @@
 import { buildPage, renderList } from '../../helpers/page';
 import { deferred, flushPromises } from '../../helpers/deferred';
 import { WINDOW_ID } from '../../helpers/fakeChrome';
+import { dropRow } from '../../helpers/dropRow';
 import { logError } from '../../../src/js/lib/logging';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
@@ -27,18 +28,12 @@ async function setup() {
     ],
   });
   await renderList(page);
-  const dropHandler = (
-    page.dragDropManager as unknown as {
-      dropHandler: { handleDropLogic(el: HTMLElement, target: HTMLElement): void };
-    }
-  ).dropHandler;
+  const dropHandler = (page.dragDropManager as unknown as { dropHandler: Parameters<typeof dropRow>[0] }).dropHandler;
   const line = (id: number) => page.container.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
   /** Drops a line at `position` of the list (default: the end, so the tab really moves unless it was last). */
   const drop = async (id: number, position = 2) => {
     const others = [...page.container.querySelectorAll<HTMLElement>('.data-container')].filter((l) => l !== line(id));
-    others[position]?.before(line(id));
-    if (position >= others.length) page.container.appendChild(line(id));
-    dropHandler.handleDropLogic(line(id), page.container);
+    dropRow(dropHandler, page.dragDropManager.dragState, line(id), page.container, others[position] ?? null);
     await flushPromises();
   };
   /** The `onMoved` of a tab that went to `toIndex` (default: the end, where `drop` puts it). */
@@ -155,16 +150,12 @@ describe('the echoes of a group drop (finding 7)', () => {
     });
     page.fake.addGroup({ id: 5 });
     await renderList(page);
-    const dropHandler = (
-      page.dragDropManager as unknown as {
-        dropHandler: { handleDropLogic(el: HTMLElement, target: HTMLElement): void };
-      }
-    ).dropHandler;
+    const dropHandler = (page.dragDropManager as unknown as { dropHandler: Parameters<typeof dropRow>[0] }).dropHandler;
     page.dragDropManager.dragState.isGroupDrag = true;
     const groupLine = page.container.querySelector<HTMLElement>('.tab-group-container')!;
     const dropGroup = async (place: 'end' | 'here') => {
-      if (place === 'end') page.container.appendChild(groupLine);
-      dropHandler.handleDropLogic(groupLine, page.container);
+      const before = place === 'end' ? null : groupLine.nextElementSibling;
+      dropRow(dropHandler, page.dragDropManager.dragState, groupLine, page.container, before);
       await flushPromises();
     };
     const emitMoved = async (id: number, toIndex: number) => {

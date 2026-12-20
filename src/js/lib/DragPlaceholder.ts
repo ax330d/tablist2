@@ -43,8 +43,9 @@ export class DragPlaceholder {
    * or below the end-of-list band. The band is one row tall and right under the box (decision 9): it is the end of the
    * list, so the drop after a final open group, whose own margin is 15 px, is not a matter of aim. The height is that of
    * a row as drawn now: the first tab row that has a box (a hidden row has none) and is not the dragged one (that one is
-   * dimmed and has a border while it drags). No row with a box (Hide TabList with every member of every group hidden):
-   * the first group header that has one; no header either: no band.
+   * dimmed and has a border while it drags). A row in a folded group does not count: it is clipped but keeps its box, and
+   * the list shows only the header. No row with a box (Hide TabList with every member of every group hidden, or only
+   * folded groups shown): the first group header that has one; no header either: no band.
    * @param clientY - The pointer's height in the viewport.
    */
   public isOutside(clientY: number): boolean {
@@ -59,6 +60,7 @@ export class DragPlaceholder {
     const dragged = this.dragState.draggedElement;
     let fallback = 0;
     for (const row of this.container.querySelectorAll<HTMLElement>('.data-container')) {
+      if (row.closest('.tab-group-container.collapsed')) continue;
       const height = row.getBoundingClientRect().height;
       if (height === 0) continue;
       if (row !== dragged) return height;

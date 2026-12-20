@@ -166,3 +166,47 @@ describe('the keyboard', () => {
     await expectOrder(moveAfter(start, source, ids[B]!));
   });
 });
+
+// Round 6, R6 (Astra's re-review): with Hide TabList on, a hidden row can lie between the last pinned tab and the first
+// shown tab. The place after the last pinned tab is then drawn after that hidden row, and a pinned tab put there lay behind
+// an unpinned tab, which Chrome does not take, so the drop was cancelled. A pinned tab goes before the first hidden row that
+// is not pinned.
+describe('a hidden row right behind the pinned tabs (round 6, R6)', () => {
+  beforeEach(async () => {
+    await s.run(async () => void (await chrome.storage.sync.set({ hide_tablist: true, keep_one_tablist: false })));
+    // C becomes a TabList page, which Hide TabList hides, and stands right behind the pinned tabs.
+    await s.run(async (c) => {
+      await chrome.tabs.update(c, { url: 'chrome://newtab/' });
+      await chrome.tabs.move(c, { index: 2 });
+    }, ids[C]!);
+    ({ page } = await s.openPage());
+    await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"].hidden`), ids[C]!);
+    start = await chromeOrder();
+    expect(start.slice(0, 3)).toEqual([ids[A], ids[B], ids[C]]);
+    await waitForValue(() => rowIds(page), start);
+  });
+
+  test('the keyboard: the place after the last pinned tab is behind the hidden row, and A lands before the hidden row', async () => {
+    const source = ids[A]!;
+    await page.focus(rowSelector(source));
+    await page.keyboard.press('d');
+    await waitUntil(page, () => !!document.querySelector('.drop-placeholder'));
+    await page.keyboard.press('ArrowDown');
+    expect(await placeholderPlace()).toEqual({ prev: ids[C], next: start[3] }); // the box is after the hidden row
+    await page.keyboard.press('Enter');
+    await expectOrder(moveAfter(start, source, ids[B]!));
+    expect(await s.run(async (id) => (await chrome.tabs.get(id)).pinned, source)).toBe(true);
+  });
+
+  test('the mouse: the same place, drawn with the pointer on the lower half of the last pinned tab', async () => {
+    const source = ids[A]!;
+    const y = (await edge(page, rowSelector(ids[B]!))).bottom - 6;
+    expect(await dragTowards(source, y, (place) => place?.next === start[3])).toEqual({
+      prev: ids[C],
+      next: start[3],
+    });
+    await page.mouse.up();
+    await expectOrder(moveAfter(start, source, ids[B]!));
+    expect(await s.run(async (id) => (await chrome.tabs.get(id)).pinned, source)).toBe(true);
+  });
+});

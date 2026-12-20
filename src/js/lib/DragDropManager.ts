@@ -54,7 +54,7 @@ export class DragDropManager {
   /**
    * Whether the mouse drag in progress is one this page started (from a drag handle or a group header). Drags of
    * anything else (the favicon image, selected text, a file from outside) reach the same container listeners and are
-   * ignored. Not `dragState.draggedElement`: a keyboard drag leaves that set after it ends.
+   * ignored. Not `dragState.draggedElement`: the keyboard drag sets that too, so it cannot tell whose drag is running.
    */
   private mouseDragActive = false;
   /**

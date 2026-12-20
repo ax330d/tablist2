@@ -8,7 +8,7 @@ import { type Session, startSession } from './helpers/session';
 import { seedTabs, seedWindow } from './helpers/seed';
 import { holdNextCall, releaseHold, waitHeld } from './helpers/hold';
 import { barrierByClosing, recordCalls, rowSelector, tabState, waitForTab } from './helpers/tabs';
-import { waitForFrames } from './helpers/drag';
+import { waitForFrames, waitForPlaceholder } from './helpers/drag';
 import { waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -81,6 +81,30 @@ test('waitForFrames on a page that is not shown rejects at its own deadline and 
   await page.bringToFront();
   await waitUntil(page, () => document.visibilityState === 'visible');
   await waitForFrames(page, 2);
+  await front.close();
+});
+
+// Round 6, R11: the drag helpers end their last wait through `waitForPlaceholder` too; a page that is hidden at that point
+// must fail at that wait's own deadline, not at the protocol timeout of a promise evaluated in the page.
+test('waitForPlaceholder, with its box already in the list, ends at its own deadline on a page that is not shown, and passes when it is', async () => {
+  const [a] = await seedTabs(s, ['A']);
+  const { page } = await s.openPage();
+  await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), a!);
+  await page.focus(rowSelector(a!));
+  await page.keyboard.press('d'); // the keyboard drag puts the box in the list
+  await waitUntil(page, () => !!document.querySelector('.drop-placeholder'));
+  const { page: front } = await s.openPage('options.html');
+  await front.bringToFront();
+  await waitUntil(page, () => document.visibilityState === 'hidden');
+  const started = Date.now();
+  await expect(waitForPlaceholder(page, 300, 300, 2000)).rejects.toThrow(
+    'The page ran no 2 animation frames within 2000 ms (page hidden; a page that is not in front gets none)',
+  );
+  expect(Date.now() - started).toBeLessThan(10_000);
+  await page.bringToFront();
+  await waitUntil(page, () => document.visibilityState === 'visible');
+  await waitForPlaceholder(page, 300, 300, 2000);
+  await page.keyboard.press('Escape');
   await front.close();
 });
 

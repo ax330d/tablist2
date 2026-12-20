@@ -101,3 +101,50 @@ describe('the end-of-list band with only group headers shown (finding 14)', () =
     await page.mouse.up();
   });
 });
+
+// Round 6, R8 (Astra's re-review): the members of a folded group are clipped, not hidden, so their rows keep a box. The band
+// was measured from the first row with a box, and with only folded groups on the list that was a member's row, 79.6 px
+// against a header of 32 px.
+describe('the end-of-list band with only folded groups shown (round 6, R8)', () => {
+  test('three folded groups of two tabs: the band is a header tall, not the height of a clipped member row', async () => {
+    await s.run(async () => void (await chrome.storage.sync.set({ hide_tablist: true, keep_one_tablist: false })));
+    const tabs = await seedTabs(s, ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
+    const groups: number[] = [];
+    for (const pair of [tabs.slice(0, 2), tabs.slice(2, 4), tabs.slice(4)])
+      groups.push(await seedGroup(s, pair, 'Folded', 'blue', true));
+    ({ page } = await s.openPage());
+    // The window's own tab and the slow mode's cover page are the other rows: both become TabList pages, which are hidden.
+    await page.evaluate(async () => {
+      const all = await chrome.tabs.query({});
+      await Promise.all(
+        all
+          .filter((t) => t.id !== undefined && t.url?.endsWith('/options.html'))
+          .map((t) => chrome.tabs.update(t.id!, { url: 'chrome://newtab/' })),
+      );
+    });
+    await waitUntil(s.driver, () => location.pathname.endsWith('/newtab.html') && document.readyState === 'complete');
+    await page.setViewport({ width: 1200, height: 800 });
+    await waitUntil(
+      page,
+      () =>
+        document.querySelectorAll('.tab-group-container.collapsed').length === 3 &&
+        document.querySelectorAll('#tabs-container > .data-container:not(.hidden)').length === 0,
+    );
+    await watchLiveDrag(page);
+    await makeRoomBelow(page);
+    const before = await chromeOrder();
+    const { x } = await startGroupDrag(page, groups[1]!);
+    const header = (await edge(page, `[data-group-id="${groups[1]}"] .tab-group-header`)).height;
+    const member = (await edge(page, `[data-group-id="${groups[1]}"] .data-container`)).height;
+    expect(member).toBeGreaterThan(header * 1.5); // the clipped member row is much taller than the header
+    await pointAt(page, x, Math.round((await edge(page, '#tabs-container')).bottom + 2)); // the box is shown
+    const settled = await edge(page, '#tabs-container');
+    await pointAt(page, x, Math.round(settled.bottom + header - 2)); // inside the band
+    expect(await placeNow(page)).not.toBeNull();
+    await pointAt(page, x, Math.round(settled.bottom + header + 4)); // just below it, still inside a member row's height
+    expect(await placeNow(page)).toBeNull();
+    await page.mouse.up();
+    await waitUntil(page, () => !document.querySelector('.dragging-group'));
+    expect(await chromeOrder()).toEqual(before);
+  });
+});

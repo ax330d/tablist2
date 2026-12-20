@@ -467,8 +467,9 @@ function assertDragEventsReached(what: string, drags: ProbeData['drags']): void 
 }
 
 /**
- * A real mouse drag of one row by its handle on the page `measured`: down 700 px through ungrouped rows and a group, and
- * back. Drops at the start. A run is invalid (it throws) when any drag event of the stretch did not reach the end of the page, when a kind of event
+ * A real mouse drag of one row by its handle on the page `measured`: 20 px to start the drag, then down through ungrouped
+ * rows and a group and back, dropped at the start. The way down is at most 700 px and shorter when the window is not tall
+ * enough: the pointer stays 40 px from its bottom edge (`steps` below), so the run measures what the viewport allows. A run is invalid (it throws) when any drag event of the stretch did not reach the end of the page, when a kind of event
  * the drag must produce never came, when the placeholder's path is wrong, or when the tabs are not where they were.
  */
 async function mouseDrag(ctx: CaseContext, what: string, measured: Measured): Promise<Metrics> {
@@ -890,7 +891,7 @@ async function removeTabs(ctx: CaseContext, ids: number[]): Promise<void> {
 }
 
 /**
- * The drag of `drag` (down 700 px and back, dropped at the start), over a window that also has one open group of 300
+ * The drag of `drag` (down at most 700 px, as far as the viewport allows, and back, dropped at the start), over a window that also has one open group of 300
  * tabs in front of the seeded groups: the pointer crosses its header and runs through its rows, so every per-pointer
  * cost that grows with the length of an open group shows. The run is invalid on the checks of `drag`, and when the
  * group is not 300 rows in the list; the window is checked to be the seeded window again after the group is gone.

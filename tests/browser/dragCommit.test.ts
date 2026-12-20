@@ -12,6 +12,7 @@ import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs, seedWindow } from './helpers/seed';
 import { recordCalls, rowIds, rowSelector, windowTabIds } from './helpers/tabs';
 import { holdNextCall, releaseHold, waitHeld } from './helpers/hold';
+import { freezeEvents, unfreezeEvents, waitForFrozenEvent } from './helpers/events';
 import { placeNow } from './helpers/drag';
 import { waitForValue, waitUntil } from './helpers/wait';
 
@@ -88,19 +89,9 @@ async function recordAnswers(page: Page, paths: string[]): Promise<() => Promise
   return () => page.evaluate(() => (window as unknown as { answered: unknown[] }).answered);
 }
 
-/** Resolves when the page has had an answer for every one of `ids` after the first `since` answers. */
-function waitAnswered(read: () => Promise<unknown[]>, ids: number[], since: number): Promise<void> {
-  const deadline = Date.now() + 30_000;
-  const check = async (): Promise<void> => {
-    const answered = (await read()).slice(since);
-    if (ids.every((id) => answered.includes(id))) return;
-    if (Date.now() > deadline)
-      throw new Error(`No answer for all of ${ids.join(', ')}; answered: ${answered.join(', ')}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    return check();
-  };
-  return check();
-}
+/** Resolves when the page has had more than `since` answers of the calls `recordAnswers` watches. */
+const waitAnswerAfter = (page: Page, since: number): Promise<void> =>
+  waitUntil(page, (n) => (window as unknown as { answered: unknown[] }).answered.length > n, since);
 
 describe('the source is read from Chrome before it is moved (finding 1)', () => {
   test('a tab that left for another window while the list still shows it is not moved back into this strip', async () => {
@@ -143,7 +134,6 @@ describe('the drop goes where the tab next to the box is now (finding 2)', () =>
     await startKeyboard(page, rowSelector(e));
     await arrowTo(page, 'ArrowUp', `t${b}`, `t${c}`);
     await holdNextCall(page, 'windows.getCurrent', 'before');
-    s.expectConsoleError(/Cannot read tab/);
     try {
       await s.run(async (id) => void (await chrome.tabs.remove(id)), b);
       await waitHeld(page);
@@ -172,9 +162,9 @@ describe('a drop that changes nothing in Chrome arms nothing (finding 7)', () =>
       await s.run(async (id) => void (await chrome.tabs.move(id, { index: 2 })), d);
       await waitHeld(page);
       const moves = await recordCalls(page, ['tabGroups.move']);
-      const reads = await recordAnswers(page, ['tabs.get']);
+      await recordAnswers(page, ['tabs.query']);
       await page.keyboard.press('Enter');
-      await waitAnswered(reads, [b, c, d, e], 0);
+      await waitAnswerAfter(page, 0); // the drop's one read of the strip; only microtasks are left
       expect(await moves()).toEqual([]); // the group is where the box is: nothing to ask Chrome for
       await page.evaluate(() => document.querySelectorAll('.data-container').forEach((r) => ((r as any).stale = true)));
       await releaseHold(page);
@@ -200,7 +190,7 @@ describe('a group change is made only if the tab is still as the move left it (f
     await startKeyboard(page, rowSelector(a));
     await arrowTo(page, 'ArrowDown', `t${y}`, '-'); // the end of the group Target: Chrome puts the tab after the group
     const calls = await recordCalls(page, ['tabs.group', 'tabs.ungroup']);
-    const reads = await recordAnswers(page, ['tabs.get']);
+    const reads = await recordAnswers(page, ['tabs.query']);
     await holdNextCall(page, 'tabs.move', 'after'); // Chrome has moved the tab; its answer (ungrouped) is held
     try {
       await page.keyboard.press('Enter');
@@ -209,10 +199,403 @@ describe('a group change is made only if the tab is still as the move left it (f
       expect(await groupOf(a)).toBe(newer);
       const seen = (await reads()).length;
       await releaseHold(page);
-      await waitAnswered(reads, [a], seen); // the drop's re-read of the tab; only microtasks are left
+      await waitAnswerAfter(page, seen); // the drop's second read of the strip; only microtasks are left
       expect(await calls()).toEqual([]);
       expect(await groupOf(a)).toBe(newer);
       expect(await groupOf(x)).toBe(target);
+    } finally {
+      await releaseHold(page);
+    }
+  });
+
+  // The last tab of a group dropped right behind it: only its group changes, no move comes first.
+  test.each(['put into another group', 'pinned'] as const)(
+    'a tab %s while a drop that moves nothing waits for its read of the strip is left alone',
+    async (change) => {
+      const [a, b, p, q] = (await seedTabs(s, ['A', 'B', 'P', 'Q'])) as [number, number, number, number];
+      const old = await seedGroup(s, [a, b], 'Old');
+      const newer = await seedGroup(s, [p, q], 'Newer');
+      const page = await openList([a, b, p, q]);
+      await startKeyboard(page, rowSelector(b));
+      await arrowTo(page, 'ArrowDown', `g${old}`, `g${newer}`);
+      const calls = await recordCalls(page, ['tabs.move', 'tabs.group', 'tabs.ungroup']);
+      const reads = await recordAnswers(page, ['tabs.query']);
+      await holdNextCall(page, 'tabs.query', 'after'); // Chrome has answered: B is in the old group; the answer is held
+      try {
+        await page.keyboard.press('Enter');
+        await waitHeld(page);
+        await freezeEvents(page);
+        if (change === 'pinned') await s.run(async (id) => void (await chrome.tabs.update(id, { pinned: true })), b);
+        else await s.run(async (id, g) => void (await chrome.tabs.group({ tabIds: [id], groupId: g })), b, newer);
+        await waitForFrozenEvent(page);
+        const state = (): Promise<[number, boolean]> =>
+          s.run(async (id) => chrome.tabs.get(id).then((t): [number, boolean] => [t.groupId, t.pinned]), b);
+        const changed = await state();
+        const seen = (await reads()).length;
+        await releaseHold(page);
+        // The drop has read again (only microtasks are left), or it has made a call, which is the failure.
+        await waitForValue(async () => (await calls()).length > 0 || (await reads()).length > seen, true);
+        expect(await calls()).toEqual([]);
+        expect(await state()).toEqual(changed);
+      } finally {
+        await unfreezeEvents(page);
+        await releaseHold(page);
+      }
+    },
+  );
+});
+
+/** The first Chrome call of a drop: its one read of the window's tabs (`planDrop`). */
+const FIRST_READ = 'tabs.query';
+
+/** Marks every row; a render builds new rows, so "no row is marked" after a drop means the list was read again. */
+const markRows = (page: Page): Promise<void> =>
+  page.evaluate(() => document.querySelectorAll('.data-container').forEach((r) => ((r as any).stale = true)));
+/** Resolves when the list has been drawn again since `markRows` (rows exist, none is marked). */
+const waitForListRead = (page: Page): Promise<void> =>
+  waitUntil(page, () => {
+    const rows = [...document.querySelectorAll('.data-container')];
+    return rows.length > 0 && !rows.some((r) => (r as any).stale);
+  });
+/** `order` with `moved` (in their order) taken out and put right after `anchor`. */
+const putAfter = (order: number[], moved: number[], anchor: number): number[] => {
+  const rest = order.filter((id) => !moved.includes(id));
+  const at = rest.indexOf(anchor) + 1;
+  return [...rest.slice(0, at), ...moved, ...rest.slice(at)];
+};
+/** The tabs of the strip that the test seeded, and the driver (other tabs: this page, the slow mode's cover page). */
+const seededOf = async (ids: number[]): Promise<number[]> => {
+  const driver = (await chromeOrder())[0]!;
+  return (await chromeOrder()).filter((id) => id === driver || ids.includes(id));
+};
+
+// Round 6 (Astra's re-review, R1 to R3): the drop is decided from one complete read of the strip, taken when the drop is
+// made, against the whole list as the page showed it. Whenever the strip is not the list in the dragged tabs or in the
+// two tabs the box is between (their group, their pin, their being side by side), nothing is moved and the list is read
+// again. Each test changes Chrome while the page's event handlers are held (`freezeEvents`), so the list still shows the
+// old strip at the drop.
+describe('the drop is made only if the strip is as the list shows it (round 6, R1 to R3)', () => {
+  const growth = [
+    ['a group of two that grew at its head', [1, 2], 0],
+    ['a group of two that grew at its tail', [1, 2], 3],
+    ['a group of one that grew at its head', [1], 0],
+    ['a group of one that grew at its tail', [1], 2],
+  ] as const;
+
+  test.each(growth)('R1: %s: nothing is moved and the list is read again', async (_name, members, joiner) => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F', 'G']);
+    const g = await seedGroup(
+      s,
+      members.map((i) => ids[i]!),
+      'Dragged',
+    );
+    const page = await openList(ids);
+    await startKeyboard(page, `[data-group-id="${g}"] .tab-group-header`);
+    await arrowTo(page, 'ArrowDown', `t${ids[4]}`, `t${ids[5]}`);
+    await freezeEvents(page);
+    try {
+      await s.run(async (id, g) => void (await chrome.tabs.group({ tabIds: [id], groupId: g })), ids[joiner]!, g);
+      await waitForFrozenEvent(page);
+      const before = await chromeOrder();
+      expect(await page.$$eval('.dragging-group .data-container', (rows) => rows.length)).toBe(members.length); // the list shows the old group
+      const moves = await recordCalls(page, ['tabGroups.move', 'tabs.move']);
+      await markRows(page);
+      await page.keyboard.press('Enter');
+      await waitForListRead(page);
+      expect(await moves()).toEqual([]);
+      expect(await chromeOrder()).toEqual(before);
+    } finally {
+      await unfreezeEvents(page);
+    }
+  });
+
+  test.each(['frozen', 'plain'] as const)(
+    'R2: the last tab of the target group closes (%s): the dropped tab is not moved and the list is read again',
+    async (mode) => {
+      const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
+      const [, , c, , e] = ids as [number, number, number, number, number];
+      await seedGroup(s, [c], 'Only');
+      const page = await openList(ids);
+      await startKeyboard(page, rowSelector(e));
+      await arrowTo(page, 'ArrowUp', '-', `t${c}`); // just inside the start of the group
+      if (mode === 'frozen') await freezeEvents(page);
+      try {
+        await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
+        if (mode === 'frozen') await waitForFrozenEvent(page);
+        else await waitUntil(page, (id) => !document.querySelector(`[data-tab-id="${id}"]`), c); // the row is gone, the wrapper is not yet
+        const before = await chromeOrder();
+        const calls = await recordCalls(page, ['tabs.move', 'tabs.group']);
+        await markRows(page);
+        await page.keyboard.press('Enter');
+        await waitForListRead(page);
+        expect(await calls()).toEqual([]);
+        expect(await chromeOrder()).toEqual(before);
+      } finally {
+        if (mode === 'frozen') await unfreezeEvents(page);
+      }
+    },
+  );
+
+  test.each(['around the gap', 'out of the gap'] as const)(
+    'R2: a group formed (or dissolved) at the gap: nothing is moved (%s)',
+    async (kind) => {
+      const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
+      const [, b, c, d, , f] = ids as [number, number, number, number, number, number];
+      if (kind === 'out of the gap') await seedGroup(s, [c, d], 'Pair');
+      const page = await openList(ids);
+      await startKeyboard(page, rowSelector(f));
+      // 'around': the box is between B and C in the list; 'out of': first in the group [C D], before C.
+      if (kind === 'around the gap') await arrowTo(page, 'ArrowUp', `t${b}`, `t${c}`);
+      else await arrowTo(page, 'ArrowUp', '-', `t${c}`);
+      await freezeEvents(page);
+      try {
+        if (kind === 'around the gap') await seedGroup(s, [b, c], 'Fresh');
+        else await s.run(async (id) => void (await chrome.tabs.ungroup(id)), c);
+        await waitForFrozenEvent(page);
+        const before = await chromeOrder();
+        const calls = await recordCalls(page, ['tabs.move', 'tabs.group', 'tabs.ungroup']);
+        await markRows(page);
+        await page.keyboard.press('Enter');
+        await waitForListRead(page);
+        expect(await calls()).toEqual([]);
+        expect(await chromeOrder()).toEqual(before);
+        expect(await groupOf(f)).toBe(-1);
+      } finally {
+        await unfreezeEvents(page);
+      }
+    },
+  );
+
+  test('R3: a closed neighbour does not hide that a tab beside the gap was pinned: nothing is moved', async () => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
+    const [, b, c, , e, f] = ids as [number, number, number, number, number, number];
+    const page = await openList(ids);
+    await startKeyboard(page, rowSelector(f));
+    await arrowTo(page, 'ArrowUp', `t${b}`, `t${c}`);
+    await freezeEvents(page);
+    try {
+      await s.run(
+        async (b, c, e) => {
+          await chrome.tabs.remove(c);
+          await chrome.tabs.update(b, { pinned: true });
+          await chrome.tabs.update(e, { pinned: true });
+        },
+        b,
+        c,
+        e,
+      );
+      await waitForFrozenEvent(page);
+      const before = await chromeOrder();
+      const calls = await recordCalls(page, ['tabs.move']);
+      await markRows(page);
+      await page.keyboard.press('Enter');
+      await waitForListRead(page);
+      expect(await calls()).toEqual([]);
+      expect(await chromeOrder()).toEqual(before);
+    } finally {
+      await unfreezeEvents(page);
+    }
+  });
+
+  test('R3: a pinned tab dropped where the neighbour before the gap was unpinned and the one after moved away: nothing is moved', async () => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
+    const [a, b, c] = ids as [number, number, number, number, number, number];
+    await s.run(
+      async (ids) => {
+        for (const id of ids) await chrome.tabs.update(id, { pinned: true });
+      },
+      [a, b, c],
+    );
+    const page = await openList(ids);
+    await startKeyboard(page, rowSelector(a));
+    await arrowTo(page, 'ArrowDown', `t${b}`, `t${c}`);
+    await freezeEvents(page);
+    try {
+      await s.run(
+        async (b, c) => {
+          await chrome.tabs.remove(b);
+          await chrome.tabs.update(c, { pinned: false });
+          await chrome.tabs.move(c, { index: 4 });
+        },
+        b,
+        c,
+      );
+      await waitForFrozenEvent(page);
+      const before = await chromeOrder();
+      const calls = await recordCalls(page, ['tabs.move']);
+      await markRows(page);
+      await page.keyboard.press('Enter');
+      await waitForListRead(page);
+      expect(await calls()).toEqual([]);
+      expect(await chromeOrder()).toEqual(before);
+    } finally {
+      await unfreezeEvents(page);
+    }
+  });
+
+  test('control: a tab opened and another closed far from the gap do not cancel the drop', async () => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
+    const [a, b, c, , , f] = ids as [number, number, number, number, number, number];
+    const page = await openList(ids);
+    await startKeyboard(page, rowSelector(f));
+    await arrowTo(page, 'ArrowUp', `t${b}`, `t${c}`);
+    await freezeEvents(page);
+    try {
+      await s.run(async (a) => {
+        await chrome.tabs.remove(a);
+        await chrome.tabs.create({ url: 'about:blank', active: false, index: 0 });
+      }, a);
+      await waitForFrozenEvent(page);
+      await page.keyboard.press('Enter');
+      const driverAndSeeded = async (): Promise<number[]> =>
+        (await chromeOrder()).filter((id) => ids.includes(id) && id !== a);
+      await waitForValue(driverAndSeeded, [b, f, c, ...ids.slice(3, 5)]);
+    } finally {
+      await unfreezeEvents(page);
+    }
+  });
+});
+
+// Round 6 (R4, R5a, R5b): drops reach Chrome one at a time, and a drop never acts on a strip that something else has changed
+// since its own read.
+describe('a drop never overwrites a newer change (round 6, R4, R5)', () => {
+  const answers = ['pin', 'move away', 'close the group', 'nothing'] as const;
+
+  test.each(answers)('R4: the answer of the move is late and the tab was changed meanwhile (%s)', async (change) => {
+    const [a, x, y, p, q] = (await seedTabs(s, ['A', 'X', 'Y', 'P', 'Q'])) as [number, number, number, number, number];
+    const target = await seedGroup(s, [x, y], 'Target');
+    await seedGroup(s, [p, q], 'Newer');
+    const page = await openList([a, x, y, p, q]);
+    await startKeyboard(page, rowSelector(a));
+    await arrowTo(page, 'ArrowDown', `t${y}`, '-'); // the end of the group Target
+    const calls = await recordCalls(page, ['tabs.group', 'tabs.ungroup']);
+    const reads = await recordAnswers(page, ['tabs.query', 'tabs.get']);
+    await holdNextCall(page, 'tabs.move', 'after'); // Chrome has moved the tab; the answer (ungrouped, unpinned) is held
+    try {
+      await page.keyboard.press('Enter');
+      await waitHeld(page);
+      await freezeEvents(page); // the list lags Chrome, and no render of the page answers a read in the drop's place
+      if (change === 'pin') await s.run(async (id) => void (await chrome.tabs.update(id, { pinned: true })), a);
+      if (change === 'move away') await s.run(async (id) => void (await chrome.tabs.move(id, { index: -1 })), a);
+      if (change === 'close the group') await s.run(async (x, y) => void (await chrome.tabs.remove([x, y])), x, y);
+      if (change !== 'nothing') await waitForFrozenEvent(page);
+      const seen = (await reads()).length;
+      await releaseHold(page);
+      await waitAnswerAfter(page, seen); // the drop's second read; only microtasks are left
+      if (change === 'nothing') {
+        await waitForValue(() => groupOf(a), target);
+        expect((await calls()).map((c) => c.path)).toEqual(['tabs.group']);
+      } else {
+        expect(await calls()).toEqual([]);
+        expect(await groupOf(a)).toBe(-1);
+        if (change === 'pin') expect(await s.run(async (id) => (await chrome.tabs.get(id)).pinned, a)).toBe(true);
+      }
+    } finally {
+      await unfreezeEvents(page);
+      await releaseHold(page);
+    }
+  });
+
+  test.each(['tab', 'group'] as const)(
+    'R4: a second drop made while the first one waits for Chrome is made after it, and the last one counts (%s)',
+    async (kind) => {
+      const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
+      const [a, b, c, d, e, f] = ids as [number, number, number, number, number, number];
+      const g = kind === 'group' ? await seedGroup(s, [a, b], 'Pair') : null;
+      const page = await openList(ids);
+      const source = g === null ? rowSelector(a) : `[data-group-id="${g}"] .tab-group-header`;
+      const moved = g === null ? [a] : [a, b];
+      await startKeyboard(page, source);
+      await arrowTo(page, 'ArrowDown', `t${c}`, `t${d}`);
+      await holdNextCall(page, FIRST_READ, 'after');
+      try {
+        await page.keyboard.press('Enter');
+        await waitHeld(page);
+        await waitUntil(page, () => !document.querySelector('.dragging, .dragging-group'));
+        await startKeyboard(page, source);
+        await arrowTo(page, 'ArrowDown', `t${e}`, `t${f}`);
+        await page.keyboard.press('Enter');
+        await releaseHold(page);
+        const order = await chromeOrder();
+        const expected = putAfter(order, moved, e);
+        await waitForValue(
+          () => seededOf(ids),
+          expected.filter((id) => id === order[0] || ids.includes(id)),
+        );
+        await waitForValue(() => rowIds(page), await chromeOrder());
+      } finally {
+        await releaseHold(page);
+      }
+    },
+  );
+
+  test.each(['tab', 'group'] as const)(
+    'R5a: the list is drawn again between the drop and the answer of Chrome: it is read again at the end (%s)',
+    async (kind) => {
+      const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F', 'G']);
+      const [a, b, c, d, , , last] = ids as [number, number, number, number, number, number, number];
+      const g = kind === 'group' ? await seedGroup(s, [a, b], 'Pair') : null;
+      const page = await openList(ids);
+      await startKeyboard(page, g === null ? rowSelector(a) : `[data-group-id="${g}"] .tab-group-header`);
+      await arrowTo(page, 'ArrowDown', `t${c}`, `t${d}`);
+      await holdNextCall(page, FIRST_READ, 'after');
+      try {
+        await page.keyboard.press('Enter');
+        await waitHeld(page);
+        await s.run(async (id) => void (await chrome.tabs.move(id, { index: -1 })), last);
+        const now = await chromeOrder();
+        await waitForValue(() => rowIds(page), now); // the list is drawn again from the strip: the dropped tab is back at the top
+        await releaseHold(page);
+        const expected = putAfter(now, g === null ? [a] : [a, b], c);
+        await waitForValue(chromeOrder, expected);
+        await waitForValue(() => rowIds(page), expected);
+      } finally {
+        await releaseHold(page);
+      }
+    },
+  );
+
+  test('R5b: a move that Chrome puts elsewhere than asked leaves no entry that swallows the next real move', async () => {
+    const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F']);
+    const [a, b, c, , , f] = ids as [number, number, number, number, number, number];
+    const page = await openList(ids);
+    const driver = (await chromeOrder())[0]!;
+    await startKeyboard(page, rowSelector(f));
+    await arrowTo(page, 'ArrowUp', `t${driver}`, `t${a}`); // index 1
+    const answered = await recordAnswers(page, ['tabs.move']);
+    await holdNextCall(page, 'tabs.move', 'before');
+    try {
+      await page.keyboard.press('Enter');
+      await waitHeld(page);
+      // Two tabs pinned while the call is held: Chrome keeps pinned tabs first, so it puts F at index 2, not at 1.
+      await s.run(
+        async (b, c) => {
+          await chrome.tabs.update(b, { pinned: true });
+          await chrome.tabs.update(c, { pinned: true });
+        },
+        b,
+        c,
+      );
+      await releaseHold(page);
+      await waitAnswerAfter(page, 0);
+      expect((await answered()).length).toBe(1);
+      const clamped = await chromeOrder();
+      await waitForValue(() => rowIds(page), clamped); // the list was read again
+      // Within the 500 ms an echo of the drop was expected: the real move of F to index 1 is somebody else's.
+      await s.run(
+        async (b, c, f) => {
+          // The last pinned tab first: an unpinned tab that is not at the boundary is moved to it, which is an event of its own.
+          await chrome.tabs.update(c, { pinned: false });
+          await chrome.tabs.update(b, { pinned: false });
+          await chrome.tabs.move(f, { index: 1 });
+        },
+        b,
+        c,
+        f,
+      );
+      const final = await chromeOrder();
+      expect(final.indexOf(f)).toBe(1);
+      await waitForValue(() => rowIds(page), final);
     } finally {
       await releaseHold(page);
     }

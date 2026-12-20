@@ -8,8 +8,9 @@ import { dragFirer } from '../../helpers/dragData';
 import { installFakeLayout } from '../../helpers/fakeLayout';
 import { buildPage, renderList } from '../../helpers/page';
 import { flushPromises } from '../../helpers/deferred';
-import { logError } from '../../../src/js/lib/logging';
+import { logError, logInfo } from '../../../src/js/lib/logging';
 import { WINDOW_ID } from '../../helpers/fakeChrome';
+import { dropRow } from '../../helpers/dropRow';
 
 jest.mock('../../../src/js/lib/logging', () => jest.requireActual('../../helpers/loggingMock').loggingMock());
 jest.mock('../../../src/js/lib/Favicons', () => jest.requireActual('../../helpers/faviconsMock').faviconsMock());
@@ -201,7 +202,7 @@ describe('keyboard move', () => {
     page.fake.vanish(1);
     keyboardMove(page, page.line(1), 1);
     await settle();
-    expect(logError).toHaveBeenCalledWith('DropTarget', expect.any(String), expect.any(Error));
+    expect(logInfo).toHaveBeenCalledWith('DropHandler', expect.stringContaining('cancelled'));
     expect(page.fake.tabs.move).not.toHaveBeenCalled();
     expect(page.dragDropManager.consumeExpectedMove(1, 0)).toBe(false);
     expect(page.debounceRender).toHaveBeenCalledTimes(1); // the list is read again
@@ -456,10 +457,8 @@ describe('a foreign dragleave during a keyboard drag (M4 release review, finding
 describe('group and ungroup from a drop', () => {
   /** Drops tab `id` into `container` (the way a drop does) and returns after Chrome's answer. */
   async function drop(page: Page, id: number, container: HTMLElement) {
-    container.appendChild(page.line(id));
-    (
-      page.dragDropManager as unknown as { dropHandler: { handleDropLogic(e: HTMLElement, c: HTMLElement): void } }
-    ).dropHandler.handleDropLogic(page.line(id), container);
+    const dropHandler = (page.dragDropManager as unknown as { dropHandler: Parameters<typeof dropRow>[0] }).dropHandler;
+    dropRow(dropHandler, page.dragDropManager.dragState, page.line(id), container);
     await settle();
   }
 

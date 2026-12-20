@@ -64,10 +64,9 @@ export interface FakeChromeState {
   currentWindowId: number;
 }
 
-/** Adds a tab to the fake window with sensible defaults. */
-function makeTab(partial: Partial<chrome.tabs.Tab> & { id: number }): chrome.tabs.Tab {
+/** A tab with sensible defaults; the caller says its index, which is a position in a window. */
+function makeTab(partial: Partial<chrome.tabs.Tab> & { id: number; index: number }): chrome.tabs.Tab {
   return {
-    index: partial.id,
     windowId: WINDOW_ID,
     groupId: -1,
     active: false,
@@ -93,7 +92,14 @@ export function installFakeChrome(initialTabs: Array<Partial<chrome.tabs.Tab> & 
     windowIds: [WINDOW_ID],
     currentWindowId: WINDOW_ID,
   };
-  initialTabs.forEach((t) => state.tabs.set(t.id, makeTab(t)));
+  // A tab's default index is its position in its window, from 0 in the order given, as in Chrome; ids are not indexes.
+  const given = new Map<number, number>();
+  initialTabs.forEach((t) => {
+    const windowId = t.windowId ?? WINDOW_ID;
+    const position = given.get(windowId) ?? 0;
+    given.set(windowId, position + 1);
+    state.tabs.set(t.id, makeTab({ index: position, ...t }));
+  });
 
   const emit = {
     tabCreated: new FakeEvent<[chrome.tabs.Tab]>(),
@@ -292,7 +298,8 @@ export function installFakeChrome(initialTabs: Array<Partial<chrome.tabs.Tab> & 
     tabGroups,
     windows,
     addTab: (t: Partial<chrome.tabs.Tab> & { id: number }) => {
-      const tab = makeTab(t);
+      const windowId = t.windowId ?? WINDOW_ID;
+      const tab = makeTab({ index: [...state.tabs.values()].filter((o) => o.windowId === windowId).length, ...t });
       state.tabs.set(tab.id as number, tab);
       return tab;
     },

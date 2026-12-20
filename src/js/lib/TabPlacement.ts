@@ -28,50 +28,55 @@ export class TabPlacement {
   /**
    * Puts the line of a tab where the tab now is in the strip: inside the list of its group, or between the
    * top-level lines and groups. Synchronous, so the position is worked out and used in the same task.
-   * @param tabLine - The line to place; it is taken out of its current place first.
+   * A line that is already in its right parent and slot is left alone: taking it out and putting it back would drop
+   * the focus (a drop into or out of a group puts the row there before the event arrives). A line that has to move keeps
+   * the focus if it held it, without a scroll to it, and nothing else loses it.
+   * @param tabLine - The line to place.
    * @param tab - The tab with its current group and index.
    * @param order - Strip index of every tab, when the other lines may be stale (a created tab); else the lines'
    *   `data-tab-index` is used.
    */
   public place(tabLine: HTMLElement, tab: chrome.tabs.Tab, order?: TabOrder): void {
-    tabLine.remove();
     const indexOf = (row: HTMLElement): number =>
       (order?.get(parseInt(row.dataset['tabId']!, 10)) ?? parseInt(row.dataset['tabIndex']!, 10)) || 0;
     const next = (rows: Iterable<HTMLElement>): HTMLElement | undefined =>
-      [...rows].find((row) => indexOf(row) > tab.index);
+      [...rows].find((row) => row !== tabLine && indexOf(row) > tab.index);
 
     const group =
       tab.groupId !== undefined && tab.groupId >= 0
         ? this.tabContainer.querySelector<HTMLElement>(`.tab-group-container[data-group-id="${tab.groupId}"]`)
         : null;
+    let parent: HTMLElement;
+    let before: Element | null;
     if (group) {
-      const content = group.querySelector<HTMLElement>('.tab-group-content') ?? group;
-      const anchor = next(content.querySelectorAll<HTMLElement>('.data-container'));
-      if (anchor) anchor.before(tabLine);
-      else content.appendChild(tabLine);
+      parent = group.querySelector<HTMLElement>('.tab-group-content') ?? group;
+      before = next(parent.querySelectorAll<HTMLElement>('.data-container')) ?? null;
     } else {
-      this.placeTopLevel(tabLine, next(this.tabContainer.querySelectorAll<HTMLElement>('.data-container')));
+      parent = this.tabContainer;
+      before = this.topLevelSuccessor(
+        next(this.tabContainer.querySelectorAll<HTMLElement>('.data-container')),
+        tabLine,
+      );
+    }
+    if (before === tabLine) before = tabLine.nextElementSibling;
+    if (tabLine.parentElement !== parent || tabLine.nextElementSibling !== before) {
+      const focused = tabLine.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+      parent.insertBefore(tabLine, before);
+      if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
     }
     updateDomIndices(this.tabContainer);
   }
 
   /**
-   * Puts a line in the top level before `anchor`, the first line that follows it in the strip. A line inside a group
-   * cannot be a neighbour of a top-level line: the line goes before that group when the anchor is its first line,
-   * else behind the group.
+   * The top-level element a line goes before when `anchor` is the first line that follows it in the strip, null for the end.
+   * A line inside a group cannot be a neighbour of a top-level line: the line goes before that group when the anchor is its
+   * first line, else behind the group. The line being placed is not counted, wherever it is now.
    */
-  private placeTopLevel(tabLine: HTMLElement, anchor: HTMLElement | undefined): void {
-    if (!anchor) {
-      this.tabContainer.appendChild(tabLine);
-      return;
-    }
+  private topLevelSuccessor(anchor: HTMLElement | undefined, tabLine: HTMLElement): Element | null {
+    if (!anchor) return null;
     const group = anchor.closest<HTMLElement>('.tab-group-container');
-    if (!group) {
-      anchor.before(tabLine);
-    } else if (group.querySelector('.data-container') === anchor) {
-      group.before(tabLine);
-    } else {
-      group.after(tabLine);
-    }
+    if (!group) return anchor;
+    const first = [...group.querySelectorAll<HTMLElement>('.data-container')].find((row) => row !== tabLine);
+    return first === anchor ? group : group.nextElementSibling;
   }
 }

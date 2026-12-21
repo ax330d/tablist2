@@ -149,17 +149,27 @@ export const CHROME_READS = [
   'storage.sync.get',
 ];
 
+/** The calls that change the stored settings or the fold map; "no Chrome call at all" (design §5) includes them too. */
+export const CHROME_STORAGE_WRITES = [
+  'storage.session.set',
+  'storage.session.remove',
+  'storage.local.set',
+  'storage.local.remove',
+  'storage.sync.set',
+  'storage.sync.remove',
+];
+
 /** The calls of `list` that change tabs or groups. */
 export const writesOf = (list: RecordedCall[]): RecordedCall[] => list.filter((c) => CHROME_WRITES.includes(c.path));
 
 /**
  * Presses `Enter` in a keyboard drag that has no marker in the list and asserts the page made no Chrome call at all, reads
- * included (the strip and the storage): the drag is live and the marker absent just before the key, the drag is over and
+ * and storage writes included: the drag is live and the marker absent just before the key, the drag is over and
  * the focus is on the source after it, and the calls recorded since the key are empty. The key comes only after the fold
  * map writes that the step before it set off (a group's removal) have finished, so none of them is counted as the key's.
  * That check comes before the canary, whose own close can make a read. Then the canary is closed (`barrierByClosing`)
  * and the page must have removed its row, so the page has finished.
- * `calls` is a recorder over `CHROME_READS` and `CHROME_WRITES`, started before the marker left.
+ * `calls` is a recorder over `CHROME_READS`, `CHROME_WRITES` and `CHROME_STORAGE_WRITES`, started before the marker left.
  */
 export async function enterWithNoMarker(
   s: Session,

@@ -12,6 +12,7 @@ import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs, seedWindow } from './helpers/seed';
 import {
   CHROME_READS,
+  CHROME_STORAGE_WRITES,
   CHROME_WRITES,
   enterWithNoMarker,
   recordCalls,
@@ -335,7 +336,10 @@ describe('the drop is made only if the strip is as the list shows it (round 6, R
       await arrowTo(page, 'ArrowUp', '-', `t${c}`); // just inside the start of the group
       if (mode === 'frozen') await freezeEvents(page);
       // Plain: reads are recorded too (no Chrome call at all after the Enter); frozen: the drop's own read is expected.
-      const calls = await recordCalls(page, mode === 'plain' ? [...CHROME_WRITES, ...CHROME_READS] : CHROME_WRITES);
+      const calls = await recordCalls(
+        page,
+        mode === 'plain' ? [...CHROME_WRITES, ...CHROME_READS, ...CHROME_STORAGE_WRITES] : CHROME_WRITES,
+      );
       try {
         await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
         if (mode === 'frozen') await waitForFrozenEvent(page);

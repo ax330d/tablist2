@@ -47,6 +47,22 @@ interface GroupContainerData {
 }
 
 /**
+ * The header of the folded group a line is inside, or null when the line is not in a folded group. A folded group's content is
+ * `inert` (see `collapseGroup`), so nothing in it can hold the focus; the focus goes to this header, which stays visible.
+ * https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/inert
+ * @param line - A tab line (or any element inside a group's content).
+ * @returns The header element, or null.
+ */
+export function foldedGroupHeader(line: HTMLElement): HTMLElement | null {
+  return (
+    line
+      .closest('.tab-group-content')
+      ?.closest('.tab-group-container.collapsed')
+      ?.querySelector<HTMLElement>('.tab-group-header') ?? null
+  );
+}
+
+/**
  * Manages browser tab groups and their display in the Chrome extension's tab list.
  * This class handles the creation, organization, and collapsing/expanding of tab groups,
  * ensuring tab lines are correctly grouped and styled.

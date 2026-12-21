@@ -2,6 +2,7 @@
  * Places tab lines in the tab list when a tab is created, ungrouped or moved into a group.
  * Does not talk to Chrome except to read the tab order, and does not decide when a tab changed (see TabEventHandlers).
  */
+import { foldedGroupHeader } from './GroupManager';
 import { updateDomIndices } from './utils';
 
 /** Strip index of each tab of the window, by tab id. */
@@ -63,22 +64,17 @@ export class TabPlacement {
     if (tabLine.parentElement !== parent || tabLine.nextElementSibling !== before) {
       const focused = tabLine.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
       parent.insertBefore(tabLine, before);
-      if (focused && document.activeElement !== focused) this.restoreFocus(focused, group);
+      if (focused && document.activeElement !== focused) this.restoreFocus(tabLine, focused);
     }
     updateDomIndices(this.tabContainer);
   }
 
   /**
-   * Gives the focus back after a move: to `focused`, or, when the line joined a folded group, to that group's header.
-   * A folded group's content is `inert` (set by GroupManager.collapseGroup), so nothing in it can be focused; without the
-   * header the focus would fall to the page body and the keyboard shortcuts would stop working.
-   * https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/inert
+   * Gives the focus back after a move: to `focused`, or, when the line joined a folded group, to that group's header (see
+   * `foldedGroupHeader`: without it the focus would fall to the page body and the keyboard shortcuts would stop working).
    */
-  private restoreFocus(focused: HTMLElement, group: HTMLElement | null): void {
-    const target = group?.classList.contains('collapsed')
-      ? group.querySelector<HTMLElement>('.tab-group-header')
-      : null;
-    (target ?? focused).focus({ preventScroll: true });
+  private restoreFocus(tabLine: HTMLElement, focused: HTMLElement): void {
+    (foldedGroupHeader(tabLine) ?? focused).focus({ preventScroll: true });
   }
 
   /**

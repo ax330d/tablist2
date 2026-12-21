@@ -7,6 +7,7 @@
  * Does not handle mouse drags.
  */
 import { DEBUG, logInfo } from './logging';
+import { foldedGroupHeader } from './GroupManager';
 import { listPlaces, placeAfter, placeOf, samePlace } from './DropPlaces';
 import { hasCommandModifier, isModalOpen, isTextFieldTarget, shortcutKey } from './shortcuts';
 import type { DragState } from './DragDropManager';
@@ -234,7 +235,9 @@ export class KeyboardDrag {
   }
 
   /**
-   * Resets the drag state after a keyboard drag operation ends.
+   * Resets the drag state after a keyboard drag operation ends, and gives the focus back: to the row, to the header for a
+   * group, or, when the row is inside a folded group (it cannot hold the focus there), to that group's header, wherever the
+   * focus was left (Astra's round 10, finding 16).
    * @param element - The element that was dragged.
    */
   public resetDragState(element: HTMLElement): void {
@@ -245,7 +248,7 @@ export class KeyboardDrag {
     // A group's container has no `tabindex`: the focus goes to its header, which had it when the drag started.
     const focusTarget = element.classList.contains('tab-group-container')
       ? element.querySelector<HTMLElement>('.tab-group-header')
-      : element;
+      : (foldedGroupHeader(element) ?? element);
     if (element.isConnected) focusTarget?.focus();
     if (DEBUG) logInfo(E_TYPE, 'Drag state reset after keyboard operation');
   }

@@ -22,9 +22,9 @@ afterAll(async () => {
 });
 beforeEach(() => s.reset());
 
-/** A [B C] D, the group folded or open, the page open on it. */
-async function open(collapsed: boolean): Promise<{ d: number; group: number }> {
-  const [, b, c, d] = await seedTabs(s, ['A', 'B', 'C', 'D']);
+/** A [B C] D E, the group folded or open, the page open on it. */
+async function open(collapsed: boolean): Promise<{ d: number; e: number; group: number }> {
+  const [, b, c, d, e] = await seedTabs(s, ['A', 'B', 'C', 'D', 'E']);
   const group = await seedGroup(s, [b!, c!], 'G', 'blue', collapsed);
   ({ page } = await s.openPage());
   await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), d);
@@ -37,7 +37,7 @@ async function open(collapsed: boolean): Promise<{ d: number; group: number }> {
     );
   }
   await waitForTransitions(page);
-  return { d: d!, group };
+  return { d: d!, e: e!, group };
 }
 
 /** Waits until D's line is inside the group. */
@@ -110,4 +110,47 @@ test('a control inside the line has the focus when the line joins a folded group
   await waitForJoin(d, group);
   await waitForTransitions(page);
   expect(await headerFocused()).toBe(String(group));
+});
+
+// Finding 17 (Astra, round 10 check): a line that joins a folded group takes the focus only when the focus was in that line.
+// With the focus on another row, that row keeps it, and its shortcuts still work.
+/** Marks the node that has the focus, so the test can tell the same node from another one. */
+const markFocused = (): Promise<void> =>
+  page.evaluate(() => void ((document.activeElement as HTMLElement).dataset['kept'] = 'yes'));
+
+/** Waits for the move, then asserts the focus is still on the row marked by `markFocused`, and that `d` drags that row. */
+async function expectFocusKept(d: number, e: number, group: number): Promise<void> {
+  await waitForJoin(d, group);
+  await waitForTransitions(page);
+  expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['kept'])).toBe('yes');
+  expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(String(e));
+  await page.keyboard.press('d');
+  await waitUntil(page, (id) => document.querySelector('.dragging')?.getAttribute('data-tab-id') === String(id), e);
+  await page.keyboard.press('Escape');
+}
+
+test('the selection dialog moves D into a folded group while E has the focus: E keeps it and `d` drags E', async () => {
+  const { d, e, group } = await open(true);
+  await page.focus(rowSelector(d));
+  await page.keyboard.press('s');
+  await page.keyboard.press('Enter');
+  await waitForElement(page, `${rowSelector(d)}.selected`);
+  await page.focus(rowSelector(e));
+  await markFocused();
+  await page.keyboard.press('s');
+  await waitForElement(page, '#action-dialog[open]');
+  await page.click('#action-dialog button[value="move"]');
+  await waitForElement(page, '#name-move-dialog[open]');
+  await page.click(`#name-move-dialog label[for="group-${group}"]`);
+  await page.click('#name-move-dialog button.confirm');
+  await waitUntil(page, () => !document.querySelector('#name-move-dialog'));
+  await expectFocusKept(d, e, group);
+});
+
+test('a join of D made in Chrome into a folded group while E has the focus: E keeps it', async () => {
+  const { d, e, group } = await open(true);
+  await page.focus(rowSelector(e));
+  await markFocused();
+  await joinInChrome(d, group);
+  await expectFocusKept(d, e, group);
 });

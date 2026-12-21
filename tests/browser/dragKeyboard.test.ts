@@ -9,6 +9,7 @@ import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import {
   CHROME_READS,
+  CHROME_STORAGE_WRITES,
   CHROME_WRITES,
   enterWithNoMarker,
   recordCalls,
@@ -147,7 +148,10 @@ describe("the dragged tab's own group folds (round 9, finding 8)", () => {
   }
 
   /** A B [C D E] F G, D dragged, the group folded by a click on its header and settled; returns the ids and the group. */
-  async function foldedAfterStart(): Promise<Record<'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'group', number>> {
+  async function foldedAfterStart(
+    fold = true,
+    second = false,
+  ): Promise<Record<'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'group' | 'other', number>> {
     const [a, b, c, d, e] = ids as [number, number, number, number, number];
     const [f, g] = await seedFG(e);
     const group = await seedGroup(s, [c, d, e], 'G');
@@ -158,9 +162,25 @@ describe("the dragged tab's own group folds (round 9, finding 8)", () => {
       group,
       e,
     );
+    let other = -1; // `second`: F and G in a group of their own, made before the drag (a group made during it redraws the list)
+    if (second) {
+      other = await seedGroup(s, [f, g], 'H');
+      await waitUntil(
+        page,
+        (id, last) => !!document.querySelector(`[data-group-id="${id}"] [data-tab-id="${last}"]`),
+        other,
+        g,
+      );
+    }
     await waitForTransitions(page);
     await startDrag(d);
     await waitForGlides(page); // a gliding header is not where the click would land
+    if (fold) await foldByClick(group);
+    return { a, b, c, d, e, f, g, group, other };
+  }
+
+  /** Clicks a group's header and waits until the group is folded, `inert` and the motion over. */
+  async function foldByClick(group: number): Promise<void> {
     await page.click(`[data-group-id="${group}"] .tab-group-header`);
     await waitUntil(
       page,
@@ -168,7 +188,6 @@ describe("the dragged tab's own group folds (round 9, finding 8)", () => {
       group,
     );
     await waitForTransitions(page);
-    return { a, b, c, d, e, f, g, group };
   }
 
   /** Waits until the marker is placed after an arrow: in the list, outside every folded group, no glide running. */
@@ -180,31 +199,120 @@ describe("the dragged tab's own group folds (round 9, finding 8)", () => {
     await waitForGlides(page);
   }
 
-  /** The strip must be `expected` in order, with each tab's group (`inGroup` ids are in `group`, the rest loose, none pinned), and the list agrees. */
-  async function expectStrip(expected: number[], inGroup: number[], group: number): Promise<void> {
-    await waitForValue(async () => (await chromeOrder()).filter((id) => expected.includes(id)), expected);
-    const tabs = (await strip()).filter((x) => expected.includes(x.id));
-    expect(tabs.map((x) => x.groupId)).toEqual(expected.map((id) => (inGroup.includes(id) ? group : -1)));
-    expect(tabs.map((x) => x.pinned)).toEqual(expected.map(() => false));
-    expect(tabs.map((x) => x.index)).toEqual([...tabs.map((x) => x.index)].sort((x, y) => x - y));
-    await waitForValue(() => rowIds(page).then((rows) => rows.filter((id) => expected.includes(id))), expected);
+  /**
+   * The whole strip after the drop of `source` (round 11, finding 18): `before`, every tab of the window as it was before the
+   * key, with only `source` taken out and put right behind `after`, in `group` (-1: loose). Chrome's strip (ids, groups, pins,
+   * in order) and the list's rows must both be exactly that, so another tab in the gap, or any other tab moved, fails.
+   */
+  async function expectMove(before: Tab[], source: number, after: number, group: number): Promise<void> {
+    const rest = before.filter((x) => x.id !== source);
+    rest.splice(rest.findIndex((x) => x.id === after) + 1, 0, {
+      ...before.find((x) => x.id === source)!,
+      groupId: group,
+    });
+    const expected = rest.map(({ id, groupId, pinned }) => ({ id, groupId, pinned }));
+    const inOrder = async () =>
+      (await strip()).sort((x, y) => x.index - y.index).map(({ id, groupId, pinned }) => ({ id, groupId, pinned }));
+    await waitForValue(inOrder, expected);
+    await waitForValue(
+      () => rowIds(page),
+      expected.map((x) => x.id),
+    );
     await waitUntil(page, () => !document.querySelector('.dragging'));
   }
 
+  // Finding 16 (M6 Drag review, round 10): after a keyboard drop, Escape or a refused Enter, the focus goes to the dragged
+  // row, or to the header of the folded group the row is in (the row is inert there). The fold had given the focus to that
+  // header; when the user moved it away (Tab, a click on blank space, a click on another header), the reset focused the
+  // inert row, which does nothing, and the next `d` took the row the focus had been left on.
+  const FOCUS_LEAVES: [string, () => Promise<void>][] = [
+    ['Tab moves the focus to the next row', () => press('Tab')],
+    [
+      'a click on blank space puts the focus on the body',
+      () =>
+        page.evaluate(() => ({ w: innerWidth, h: innerHeight })).then(({ w, h }) => page.mouse.click(w - 150, h - 120)),
+    ],
+  ];
+  const ENDS: [string, KeyInput][] = [
+    ['Escape', 'Escape'],
+    ['a refused Enter', 'Enter'],
+  ];
+
+  async function expectHeaderHasFocus(group: number): Promise<void> {
+    expect(
+      await page.evaluate(
+        (id) => document.activeElement === document.querySelector(`[data-group-id="${id}"] .tab-group-header`),
+        group,
+      ),
+    ).toBe(true);
+  }
+
+  async function endDragAndCheck(key: KeyInput, group: number, before: Tab[]): Promise<void> {
+    const calls = await recordCalls(page, CHROME_WRITES);
+    await press(key);
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+    await waitForTransitions(page);
+    expect(await calls()).toEqual([]);
+    expect(await strip()).toEqual(before);
+    await waitForValue(
+      () => rowIds(page),
+      before.map((x) => x.id),
+    );
+    await expectHeaderHasFocus(group);
+    await press('d');
+    await waitUntil(
+      page,
+      (id) => document.querySelector('.dragging-group')?.getAttribute('data-group-id') === String(id),
+      group,
+    );
+    await press('Escape');
+  }
+
+  describe.each(ENDS)('finding 16: %s after the focus left the folded source group', (_end, key) => {
+    test.each(FOCUS_LEAVES)('%s', async (_name, leave) => {
+      const { group } = await foldedAfterStart();
+      await leave();
+      expect(await page.evaluate(() => document.activeElement?.classList.contains('tab-group-header'))).toBe(false);
+      await endDragAndCheck(key, group, await strip());
+    });
+
+    test('a click on another group header (which folds it) moves the focus there', async () => {
+      const { group, other } = await foldedAfterStart(true, true);
+      await foldByClick(other);
+      expect(await page.evaluate((id) => !!document.activeElement?.closest(`[data-group-id="${id}"]`), other)).toBe(
+        true,
+      );
+      await endDragAndCheck(key, group, await strip());
+    });
+  });
+
+  test('control: the group open, the focus moved away, Escape: the focus is back on the dragged row', async () => {
+    const { d } = await foldedAfterStart(false);
+    await press('Tab');
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).not.toBe(
+      String(d),
+    );
+    await press('Escape');
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(String(d));
+  });
+
   test('ArrowDown then Enter: the group stands in for D, so D goes after F (A B [C E] F D G)', async () => {
-    const { a, b, c, d, e, f, g, group } = await foldedAfterStart();
+    const { d, f } = await foldedAfterStart();
+    const before = await strip();
     await press('ArrowDown');
     await waitForMarker();
     await press('Enter');
-    await expectStrip([a, b, c, e, f, d, g], [c, e], group);
+    await expectMove(before, d, f, -1);
   });
 
   test('ArrowUp then Enter: D leaves the group and goes before it (A B D [C E] F G)', async () => {
-    const { a, b, c, d, e, f, g, group } = await foldedAfterStart();
+    const { b, d } = await foldedAfterStart();
+    const before = await strip();
     await press('ArrowUp');
     await waitForMarker();
     await press('Enter');
-    await expectStrip([a, b, d, c, e, f, g], [c, e], group);
+    await expectMove(before, d, b, -1);
   });
 
   test('guard: Enter straight after the fold cancels, no tab moves and the focus is not on the body', async () => {
@@ -218,7 +326,7 @@ describe("the dragged tab's own group folds (round 9, finding 8)", () => {
   });
 
   test('guard: a marker moved to the gap between F and G survives the fold and Enter drops D there', async () => {
-    const [a, b, c, d, e] = ids as [number, number, number, number, number];
+    const [, , c, d, e] = ids as [number, number, number, number, number];
     const [f, g] = await seedFG(e);
     const group = await seedGroup(s, [c, d, e], 'G');
     await waitUntil(
@@ -241,8 +349,9 @@ describe("the dragged tab's own group folds (round 9, finding 8)", () => {
     );
     await waitForTransitions(page);
     expect(await whereIs()).toBe(t(g));
+    const before = await strip();
     await press('Enter');
-    await expectStrip([a, b, c, e, f, d, g], [c, e], group);
+    await expectMove(before, d, f, -1);
   });
 });
 
@@ -480,7 +589,7 @@ describe('the focus after a drop that empties the group (round 7, F1)', () => {
     await arrowTo('-', t(c));
     await watchEventHandlers(page);
     await watchGroupRemoval(page);
-    const calls = await recordCalls(page, [...CHROME_WRITES, ...CHROME_READS]);
+    const calls = await recordCalls(page, [...CHROME_WRITES, ...CHROME_READS, ...CHROME_STORAGE_WRITES]);
     const before = await chromeOrder();
     await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
     await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group);

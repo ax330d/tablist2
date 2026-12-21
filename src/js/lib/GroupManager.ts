@@ -203,7 +203,6 @@ export class GroupManager {
   public expandGroup(groupContainer: HTMLElement, groupId: number): void {
     this.groupStates[groupId] = false;
     const content = groupContainer.querySelector('.tab-group-content') as HTMLElement;
-    content.style.maxHeight = `${content.scrollHeight + 100}px`;
     groupContainer.classList.remove('collapsed');
     content.removeAttribute('inert');
     if (DEBUG) logInfo(E_TYPE, 'Expanded group:', groupId);
@@ -217,10 +216,6 @@ export class GroupManager {
   public collapseGroup(groupContainer: HTMLElement, groupId: number): void {
     this.groupStates[groupId] = true;
     const content = groupContainer.querySelector('.tab-group-content') as HTMLElement;
-    if (!content.style.maxHeight || content.style.maxHeight === 'none') {
-      content.style.maxHeight = `${content.scrollHeight}px`;
-      content.offsetHeight; // Force reflow
-    }
     groupContainer.classList.add('collapsed');
     // `inert` makes every descendant, also a line moved in later, unfocusable, unclickable and out of the tab order
     // (Chrome 102+; minimum here is 132): https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/inert
@@ -230,19 +225,6 @@ export class GroupManager {
     }
     content.setAttribute('inert', '');
     if (DEBUG) logInfo(E_TYPE, 'Collapsed group:', groupId);
-  }
-
-  /**
-   * Adjusts the height of a group container based on its current content.
-   * @param content - The group content element.
-   * @param groupId - The ID of the group.
-   */
-  public adjustGroupHeight(content: HTMLElement): void {
-    // Temporarily remove max-height to get accurate scrollHeight
-    content.style.maxHeight = 'none';
-    content.style.maxHeight = `${content.scrollHeight + 100}px`;
-    // Force reflow to ensure scrollHeight updates with new content
-    void content.offsetHeight;
   }
 
   /**
@@ -353,7 +335,6 @@ export class GroupManager {
       groupContent.appendChild(tabLine);
     }
 
-    this.adjustGroupHeight(groupContent);
     updateDomIndices(this.tabContainer);
     return;
   }

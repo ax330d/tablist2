@@ -10,7 +10,16 @@
 import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs, seedWindow } from './helpers/seed';
-import { barrierByClosing, recordCalls, rowIds, rowSelector, windowTabIds } from './helpers/tabs';
+import {
+  CHROME_READS,
+  CHROME_WRITES,
+  enterWithNoMarker,
+  recordCalls,
+  rowIds,
+  rowSelector,
+  windowTabIds,
+  writesOf,
+} from './helpers/tabs';
 import { holdNextCall, releaseHold, waitHeld } from './helpers/hold';
 import { freezeEvents, unfreezeEvents, waitForFrozenEvent } from './helpers/events';
 import { placeNow } from './helpers/drag';
@@ -325,23 +334,19 @@ describe('the drop is made only if the strip is as the list shows it (round 6, R
       await startKeyboard(page, rowSelector(e));
       await arrowTo(page, 'ArrowUp', '-', `t${c}`); // just inside the start of the group
       if (mode === 'frozen') await freezeEvents(page);
-      const calls = await recordCalls(page, ['tabs.move', 'tabs.group', 'tabs.ungroup']);
+      // Plain: reads are recorded too (no Chrome call at all after the Enter); frozen: the drop's own read is expected.
+      const calls = await recordCalls(page, mode === 'plain' ? [...CHROME_WRITES, ...CHROME_READS] : CHROME_WRITES);
       try {
         await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
         if (mode === 'frozen') await waitForFrozenEvent(page);
         else await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group); // the box went with the wrapper
         const before = await chromeOrder();
         await markRows(page);
-        await page.keyboard.press('Enter');
-        if (mode === 'frozen') await waitForListRead(page);
-        else {
-          await waitUntil(page, () => !document.querySelector('.dragging'));
-          expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(
-            String(e),
-          );
-          await barrierByClosing(s, page, canary);
-        }
-        expect(await calls()).toEqual([]);
+        if (mode === 'frozen') {
+          await page.keyboard.press('Enter');
+          await waitForListRead(page);
+        } else await enterWithNoMarker(s, page, calls, e, canary);
+        expect(writesOf(await calls())).toEqual([]);
         expect(await groupOf(e)).toBe(own);
         expect(await chromeOrder()).toEqual(mode === 'plain' ? before.filter((id) => id !== canary) : before);
       } finally {

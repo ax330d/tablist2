@@ -7,7 +7,15 @@
 import type { KeyInput, Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
-import { barrierByClosing, recordCalls, rowIds, rowSelector } from './helpers/tabs';
+import {
+  CHROME_READS,
+  CHROME_WRITES,
+  enterWithNoMarker,
+  recordCalls,
+  rowIds,
+  rowSelector,
+  writesOf,
+} from './helpers/tabs';
 import { glideCalls, holdGlides, placeNow, waitForGlides } from './helpers/drag';
 import {
   startsWithin100ms,
@@ -343,16 +351,13 @@ describe('the focus after a drop that empties the group (round 7, F1)', () => {
     await arrowTo('-', t(c));
     await watchEventHandlers(page);
     await watchGroupRemoval(page);
-    const calls = await recordCalls(page, ['tabs.move', 'tabs.group', 'tabs.ungroup']);
+    const calls = await recordCalls(page, [...CHROME_WRITES, ...CHROME_READS]);
     const before = await chromeOrder();
     await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
     await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group);
     await waitForGroupRemovalHandled(page);
-    await press('Enter');
-    await waitUntil(page, () => !document.querySelector('.dragging'));
-    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(String(a));
-    await barrierByClosing(s, page, more[1]!);
-    expect(await calls()).toEqual([]);
+    await enterWithNoMarker(s, page, calls, a, more[1]!);
+    expect(writesOf(await calls())).toEqual([]);
     expect(await s.run(async (id) => (await chrome.tabs.get(id)).groupId, a)).toBe(own);
     expect(await chromeOrder()).toEqual(before.filter((id) => id !== c && id !== more[1]));
   });

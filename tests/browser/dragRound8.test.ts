@@ -8,7 +8,7 @@ import type { Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
 import { seedGroup, seedTabs } from './helpers/seed';
 import { rowIds, rowSelector } from './helpers/tabs';
-import { placeNow, startGroupDrag } from './helpers/drag';
+import { placeNow, startGroupDrag, waitForTransitions } from './helpers/drag';
 import { startsWithin100ms, waitForGroupRemovalHandled, watchEventHandlers, watchGroupRemoval } from './helpers/events';
 import { waitForElement, waitForValue, waitUntil } from './helpers/wait';
 
@@ -38,14 +38,14 @@ const listGroups = (): Promise<number[]> =>
     }),
   );
 
-/** Waits until the list shows the strip's order and grouping, and no animation runs in the page. */
+/** Waits until the list shows the strip's order and grouping, and no transition runs in the list (not the theme buttons' motion: see `waitForTransitions`). */
 async function agree(): Promise<void> {
   await waitForValue(() => rowIds(page), await chromeOrder());
   await waitForValue(
     listGroups,
     (await strip()).map((t) => t.group),
   );
-  await waitUntil(page, () => document.getAnimations().length === 0);
+  await waitForTransitions(page);
 }
 
 /** How many px of each shown row of the group's box lie outside the box (0 for a row wholly inside). */
@@ -240,9 +240,19 @@ describe('a group whose last tab is a hidden TabList page (release review, D)', 
       });
       chrome.tabGroups.onRemoved.addListener(() => (calls.at(-1)!.removal = true));
     });
+    // An old row that has nothing to do with the group, and the old box: the redraw replaces both.
+    await page.evaluate((g) => {
+      const w = window as unknown as { __old: Element[] };
+      w.__old = [
+        document.querySelector('#tabs-container .data-container:not(.hidden)')!,
+        document.querySelector(`[data-group-id="${g}"]`)!,
+      ];
+    }, group);
     await s.run(async (id) => void (await chrome.tabs.ungroup(id)), b);
     await waitUntil(page, () => ((window as any).__order.log as string[]).length === 2);
     expect(await page.evaluate(() => (window as any).__order.log)).toEqual(['removal answered', 'membership answered']);
+    // Both answers are in; the redraw follows. A box that held only the hidden row and was not redrawn leaves the old nodes.
+    await waitUntil(page, () => ((window as any).__old as Element[]).every((e) => !e.isConnected));
 
     await agree();
     expect((await strip()).every((t) => t.group === -1)).toBe(true);

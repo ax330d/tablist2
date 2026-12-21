@@ -259,8 +259,15 @@ li {
   opacity: 1;
   box-shadow: 0 2px 4px rgb(0 0 0 / 10%);
   border-radius: var(--border-radius);
+  /* An open group is as tall as its rows: it has no height limit (a stored limit cut rows off). Folding and unfolding
+     animate `height` between `0` and `auto`, which needs `interpolate-size`; it is inherited.
+     Chrome 129+, under `minimum_chrome_version` 132:
+     https://developer.chrome.com/docs/css-ui/animate-to-height-auto
+     https://developer.mozilla.org/en-US/docs/Web/CSS/interpolate-size */
+  interpolate-size: allow-keywords;
+  height: auto;
   transition:
-    max-height 0.3s ease-out,
+    height 0.3s ease-out,
     opacity 0.3s ease-out;
   /* backdrop-filter: invert(.7); */
 
@@ -278,10 +285,7 @@ li {
   }
 
   .tab-group-content {
-    transition:
-      max-height 0.3s ease-out,
-      opacity 0.3s ease-out;
-    max-height: 0px !important;
+    height: 0;
     opacity: 0;
   }
 }

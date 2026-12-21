@@ -3,7 +3,6 @@
  * DOM clean-up after the drop.
  * Does not start drags or handle drag events (see DragDropManager) and does not draw the placeholder (see DragPlaceholder).
  */
-import { GroupManager } from './GroupManager';
 import type { DragState } from './DragDropManager';
 import type { DragPlaceholder } from './DragPlaceholder';
 import type { DropVerdict } from './DropPlaces';
@@ -34,14 +33,12 @@ export class DropHandler {
 
   /**
    * @param container - The root container element (#tabs-container).
-   * @param groupManager - Instance managing group-related operations.
    * @param dragState - The drag state owned by DragDropManager.
    * @param dragPlaceholder - The placeholder of the drag.
    * @param resetDragState - DragDropManager's reset after a drop.
    */
   constructor(
     private container: HTMLDivElement,
-    private readonly groupManager: GroupManager,
     private dragState: DragState,
     private dragPlaceholder: DragPlaceholder,
     private resetDragState: (element: HTMLElement) => void,
@@ -93,7 +90,7 @@ export class DropHandler {
       targetContainer.insertBefore(dropped, anchor);
       if (request) this.handleDropLogic(request, dropped);
     }
-    this.finalizeDrop(targetContainer);
+    this.finalizeDrop();
   }
 
   /**
@@ -133,29 +130,15 @@ export class DropHandler {
 
   /**
    * Finalizes the drop by updating the UI and resetting temporary states.
-   * @param targetContainer - The container where the drop occurred.
    */
-  public finalizeDrop(targetContainer: HTMLElement): void {
+  public finalizeDrop(): void {
     const draggedElement = this.dragState.draggedElement;
     if (!draggedElement) throw new Error('Unexpected: draggedElement is null');
 
-    this.finalizeGroupDrop(targetContainer);
     this.updateDomIndices(this.container);
     this.dragPlaceholder.removePlaceholder();
     this.resetDragState(draggedElement);
     if (DEBUG) logInfo(E_TYPE, 'Drop finalized in container');
-  }
-
-  /**
-   * Finalizes group-specific adjustments after a drop.
-   * @param targetContainer - The container where the drop occurred.
-   */
-  private finalizeGroupDrop(targetContainer: HTMLElement): void {
-    const groupContainer = targetContainer.closest('.tab-group-container') as HTMLElement | null;
-    if (groupContainer) {
-      const content = groupContainer.querySelector('.tab-group-content') as HTMLElement;
-      this.groupManager.adjustGroupHeight(content);
-    }
   }
 
   /**

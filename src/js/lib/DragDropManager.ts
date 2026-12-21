@@ -5,7 +5,6 @@
  * Does not draw the placeholder (see DragPlaceholder), does not choose the places (see DropPlaces) and does not apply
  * drops to Chrome (see DropHandler).
  */
-import { GroupManager } from './GroupManager';
 import { DEBUG, logInfo } from './logging';
 import { isModalOpen } from './shortcuts';
 
@@ -86,18 +85,17 @@ export class DragDropManager {
   };
 
   /**
-   * Initializes the DragDropManager with a container and group manager.
+   * Initializes the DragDropManager with a container.
    * Sets up event listeners for drag operations.
    *
    * @param container - The root container element (#tabs-container).
-   * @param groupManager - Instance managing group-related operations.
    */
-  constructor(container: HTMLDivElement, groupManager: GroupManager) {
+  constructor(container: HTMLDivElement) {
     this.container = container;
     this.motion = new DragMotion(container, this.dragState);
     this.dragPlaceholder = new DragPlaceholder(container, this.dragState, this.motion);
     this.follower = new DragFollower(container, (clientY) => this.followPointer(clientY));
-    this.dropHandler = new DropHandler(container, groupManager, this.dragState, this.dragPlaceholder, (element) =>
+    this.dropHandler = new DropHandler(container, this.dragState, this.dragPlaceholder, (element) =>
       this.keyboard.resetDragState(element),
     );
     this.keyboard = new KeyboardDrag(

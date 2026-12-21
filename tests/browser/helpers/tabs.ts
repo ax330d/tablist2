@@ -132,6 +132,49 @@ export async function recordCalls(page: Page, paths: string[]): Promise<() => Pr
   return () => page.evaluate(() => (window as unknown as { recordedCalls: RecordedCall[] }).recordedCalls);
 }
 
+/** The calls that change tabs or groups; a page that does nothing makes none of them. */
+export const CHROME_WRITES = ['tabs.move', 'tabs.group', 'tabs.ungroup', 'tabGroups.move', 'tabGroups.update'];
+
+/** The calls that only read the strip; "no Chrome call at all" (design §5) includes them. */
+export const CHROME_READS = [
+  'tabs.query',
+  'tabs.get',
+  'windows.getCurrent',
+  'windows.getAll',
+  'tabGroups.query',
+  'tabGroups.get',
+];
+
+/** The calls of `list` that change tabs or groups. */
+export const writesOf = (list: RecordedCall[]): RecordedCall[] => list.filter((c) => CHROME_WRITES.includes(c.path));
+
+/**
+ * Presses `Enter` in a keyboard drag that has no marker in the list and asserts the page made no Chrome call at all, reads
+ * included: the drag is live and the marker absent just before the key, the drag is over and the focus is on the source
+ * after it, and the calls recorded since the key are empty. That check comes before the canary, whose own close can make a
+ * read. Then the canary is closed (`barrierByClosing`) and the page must have removed its row, so the page has finished.
+ * `calls` is a recorder over `CHROME_READS` and `CHROME_WRITES`, started before the marker left.
+ */
+export async function enterWithNoMarker(
+  s: Session,
+  page: Page,
+  calls: () => Promise<RecordedCall[]>,
+  sourceId: number,
+  canaryId: number,
+): Promise<void> {
+  expect(await page.evaluate(() => !!document.querySelector('.dragging'))).toBe(true);
+  expect(await page.evaluate(() => !!document.querySelector('.drop-placeholder'))).toBe(false);
+  const mark = (await calls()).length;
+  await page.keyboard.press('Enter');
+  await waitUntil(page, () => !document.querySelector('.dragging'));
+  expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(
+    String(sourceId),
+  );
+  expect((await calls()).slice(mark)).toEqual([]);
+  await barrierByClosing(s, page, canaryId);
+  await waitUntil(page, (id) => !document.querySelector(`.data-container[data-tab-id="${id}"]`), canaryId);
+}
+
 /**
  * A "nothing happened" assertion needs proof that the page had time to act. The page runs a tab action as a chain of
  * Chrome calls issued in key order, so closing a canary tab with a later key, and seeing it gone, means every earlier

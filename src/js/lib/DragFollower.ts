@@ -32,7 +32,7 @@ export class DragFollower {
   /**
    * Starts following; a new drag calls it again with its own signal.
    * `MutationObserver`: https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver
-   * `transitionrun` bubbles: it marks the start of a CSS transition of any row or group, such as a fold's `max-height`
+   * `transitionrun` bubbles: it marks the start of a CSS transition of any row or group, such as a fold's `height`
    * (https://developer.mozilla.org/en-US/docs/Web/API/Element/transitionrun_event; the event bubbles, which MDN's page does
    * not say and the specification does: https://www.w3.org/TR/css-transitions-1/#transitionrun). CSS animations are not
    * listened to: the placeholder's own fade-in starts one on every move, and a row that closes is removed from the page,

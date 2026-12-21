@@ -101,7 +101,7 @@ export class NewTabPage {
     const groupStates = await this.readGroupStates();
     this.tabManager = new TabManager(this.container, this.options, this.requestRender);
     this.groupManager = new GroupManager(this.container, groupStates, this.options);
-    this.dragDropManager = new DragDropManager(this.container, this.groupManager);
+    this.dragDropManager = new DragDropManager(this.container);
     this.dialogManager = new DialogManager(this.container);
 
     new EventListenerManager(

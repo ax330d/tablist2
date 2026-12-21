@@ -26,7 +26,7 @@ export function buildPage(
   const debounceRender = jest.fn();
   const tabManager = new TabManager(container, options, debounceRender);
   const groupManager = new GroupManager(container, opts.groupStates ?? {}, options);
-  const dragDropManager = new DragDropManager(container, groupManager);
+  const dragDropManager = new DragDropManager(container);
   const feed = new StorageFeed(options);
   const uiManager = new UIManager(options, feed);
   new EventListenerManager(

@@ -122,7 +122,7 @@ export async function waitForFrames(page: Page, n: number, timeoutMs = TIMEOUT_M
 
 /**
  * Waits until no CSS transition runs among the rows: inside `#tabs-container`. A group that folds or unfolds moves every
- * row below it for 300 ms (its `max-height` transition), and a test that measures a row, or presses where it was
+ * row below it for 300 ms (its `height` transition), and a test that measures a row, or presses where it was
  * measured, must not do so meanwhile. A transition ends by itself; the wait asks the page's animation list and is
  * bounded by `waitUntil`.
  * The list is not the whole document's: the theme buttons fade in when the page loads, and when the tab in front is

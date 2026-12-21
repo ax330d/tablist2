@@ -144,9 +144,17 @@ describe('a row that leaves the list during a keyboard drag (release review of 2
     const page = await setup();
     press(page.line(1), 'd');
     document.createElement('div').appendChild(placeholder(page)!); // the group the placeholder was in is gone
+    jest.clearAllMocks(); // every call of the fake from here on is one the page made after Enter
     press(page.line(1), 'Enter');
     await flushPromises();
-    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(600);
+    // Design §5: no Chrome call at all, reads included (a query or a lookup is as unwanted as a move).
+    const called = [page.fake.tabs, page.fake.tabGroups, page.fake.windows].flatMap((api) =>
+      Object.entries(api)
+        .filter(([, fn]) => jest.isMockFunction(fn) && (fn as jest.Mock).mock.calls.length > 0)
+        .map(([name]) => name),
+    );
+    expect(called).toEqual([]);
     expect(dragging(page)).toHaveLength(0);
   });
 });

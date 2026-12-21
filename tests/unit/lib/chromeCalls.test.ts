@@ -6,7 +6,6 @@
  * https://developer.chrome.com/docs/extensions/reference/api/windows#method-create
  */
 import { DropHandler } from '../../../src/js/lib/DropHandler';
-import { GroupManager } from '../../../src/js/lib/GroupManager';
 import { UIManager } from '../../../src/js/lib/UIManager';
 import { DEFAULT_OPTIONS } from '../../../src/js/lib/constants';
 import { WindowMover } from '../../../src/js/lib/WindowMover';
@@ -149,13 +148,7 @@ describe('DropHandler: dropping a tab or group', () => {
       draggedElement: null,
       isGroupDrag: false,
     };
-    const handler = new DropHandler(
-      container,
-      new GroupManager(container, {}, DEFAULT_OPTIONS),
-      dragState,
-      { removePlaceholder: jest.fn() } as never,
-      jest.fn(),
-    );
+    const handler = new DropHandler(container, dragState, { removePlaceholder: jest.fn() } as never, jest.fn());
     const reconcile = jest.fn();
     handler.setReconcile(reconcile);
     const tabLine = (id: number) => container.querySelector(`[data-tab-id="${id}"]`) as HTMLElement;
@@ -423,13 +416,7 @@ describe('DropHandler: dropping a tab or group', () => {
           .join('') +
         '<div class="data-container" data-tab-id="4" data-pinned="false"></div>';
       const dragState = { draggedElement: null, isGroupDrag: false };
-      const handler = new DropHandler(
-        container,
-        new GroupManager(container, {}, DEFAULT_OPTIONS),
-        dragState,
-        { removePlaceholder: jest.fn() } as never,
-        jest.fn(),
-      );
+      const handler = new DropHandler(container, dragState, { removePlaceholder: jest.fn() } as never, jest.fn());
       handler.setReconcile(jest.fn());
       const order = () =>
         [...container.querySelectorAll('.data-container')].map((r) => Number((r as HTMLElement).dataset['tabId']));

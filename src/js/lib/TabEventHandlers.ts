@@ -61,7 +61,8 @@ export class TabEventHandlers {
   ) {}
 
   /**
-   * Handles updates to a tab’s properties (e.g., title, URL, favicon).
+   * Handles updates to a tab’s properties (e.g., title, URL, favicon). A keyboard drag whose line this update hid
+   * (Hide TabList) ends here.
    * @param {number} tabId - The ID of the updated tab.
    * @param {chrome.tabs.OnUpdatedInfo} changeInfo - Information about what changed.
    * @param {chrome.tabs.Tab} tab - The updated tab object.
@@ -88,6 +89,8 @@ export class TabEventHandlers {
     if (!tabLine) return;
 
     await this.tabManager.updateTabContent(tabLine, tab, changeInfo);
+    // The update may have hidden the line (Hide TabList): a keyboard drag of it ends.
+    this.dragDropManager.cancelIfOriginGone();
 
     if (typeof changeInfo.groupId !== 'number') return;
     // The line may have left the list while its content was updated.

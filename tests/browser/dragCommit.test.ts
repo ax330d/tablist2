@@ -23,7 +23,7 @@ import {
 } from './helpers/tabs';
 import { holdNextCall, releaseHold, waitHeld } from './helpers/hold';
 import { freezeEvents, unfreezeEvents, waitForFrozenEvent } from './helpers/events';
-import { placeNow } from './helpers/drag';
+import { placeNow, waitForGlides, waitForTransitions } from './helpers/drag';
 import { waitForValue, waitUntil } from './helpers/wait';
 
 let s: Session;
@@ -349,7 +349,23 @@ describe('the drop is made only if the strip is as the list shows it (round 6, R
         if (mode === 'frozen') {
           await page.keyboard.press('Enter');
           await waitForListRead(page);
-        } else await enterWithNoMarker(s, page, calls, e, canary);
+        } else {
+          // The source's group folds and the focus is moved on (Tab): the reset must bring it to the group's header, the
+          // row is inert there (round 11, finding 20). The folded group's content is inert, so Tab goes to the canary.
+          await waitForGlides(page); // a gliding header is not where the click lands
+          await page.click(`[data-group-id="${own}"] .tab-group-header`);
+          await waitUntil(
+            page,
+            (g) => !!document.querySelector(`[data-group-id="${g}"].collapsed .tab-group-content[inert]`),
+            own,
+          );
+          await waitForTransitions(page);
+          await page.keyboard.press('Tab');
+          expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(
+            String(canary),
+          );
+          await enterWithNoMarker(s, page, calls, e, canary, own);
+        }
         expect(writesOf(await calls())).toEqual([]);
         expect(await groupOf(e)).toBe(own);
         expect(await chromeOrder()).toEqual(mode === 'plain' ? before.filter((id) => id !== canary) : before);

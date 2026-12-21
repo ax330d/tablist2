@@ -6,11 +6,12 @@
  */
 import type { KeyInput, Page } from 'puppeteer';
 import { type Session, startSession } from './helpers/session';
-import { seedGroup, seedTabs } from './helpers/seed';
+import { pageUrl, seedGroup, seedTabs } from './helpers/seed';
 import {
   CHROME_READS,
   CHROME_STORAGE_WRITES,
   CHROME_WRITES,
+  barrierByClosing,
   enterWithNoMarker,
   recordCalls,
   rowIds,
@@ -218,8 +219,21 @@ describe("the dragged tab's own group folds (round 9, finding 8)", () => {
       () => rowIds(page),
       expected.map((x) => x.id),
     );
+    // Round 11, finding 21: the list must show Chrome's strip too, row by row: the id, the group the row is in (the
+    // nearest `.tab-group-container`, -1 for none) and the pin flag. A row in the wrong box, or marked pinned, is wrong.
+    await waitForValue(() => rowTriples(), expected);
     await waitUntil(page, () => !document.querySelector('.dragging'));
   }
+
+  /** The rows of the list in page order, as `{ id, groupId, pinned }` (the shape of `expected` in `expectMove`). */
+  const rowTriples = (): Promise<Pick<Tab, 'id' | 'groupId' | 'pinned'>[]> =>
+    page.$$eval('.data-container[data-tab-id]', (rows) =>
+      rows.map((r) => ({
+        id: Number((r as HTMLElement).dataset['tabId']),
+        groupId: Number(r.closest('.tab-group-container')?.getAttribute('data-group-id') ?? -1),
+        pinned: (r as HTMLElement).dataset['pinned'] === 'true',
+      })),
+    );
 
   // Finding 16 (M6 Drag review, round 10): after a keyboard drop, Escape or a refused Enter, the focus goes to the dragged
   // row, or to the header of the folded group the row is in (the row is inert there). The fold had given the focus to that
@@ -582,7 +596,7 @@ describe('the focus after a drop that empties the group (round 7, F1)', () => {
   // page's calls are recorded from before the removal: a call after Enter (a move, a group or an ungroup of the source) would
   // show in the list of calls, and the canary closed afterwards orders the check behind every call the page had started.
   test('Enter after the marker left with its group moves nothing and ends the drag', async () => {
-    const [a, b, c] = ids as [number, number, number, number, number];
+    const [a, b, c, d] = ids as [number, number, number, number, number];
     const own = await seedGroup(s, [a, b], 'Source');
     await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"] .data-container`), own);
     await startDrag(a);
@@ -594,9 +608,196 @@ describe('the focus after a drop that empties the group (round 7, F1)', () => {
     await s.run(async (id) => void (await chrome.tabs.remove(id)), c);
     await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"]`), group);
     await waitForGroupRemovalHandled(page);
+    // The focus is moved to another row: the reset must bring it back to the source (round 11, finding 20).
+    await page.focus(rowSelector(d));
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(String(d));
     await enterWithNoMarker(s, page, calls, a, more[1]!);
     expect(writesOf(await calls())).toEqual([]);
     expect(await s.run(async (id) => (await chrome.tabs.get(id)).groupId, a)).toBe(own);
     expect(await chromeOrder()).toEqual(before.filter((id) => id !== c && id !== more[1]));
+  });
+});
+
+// Finding 19 (M6 Drag review, round 11 check): a tab that goes to a TabList page is hidden by Hide TabList (`.hidden`, a
+// zero box) when the tab's address changes. A keyboard drag of that row ended only when the row left the page, so the drag
+// went on with a marker and a dimmed row nobody could see, and the next key moved or ended it. Now the drag ends with the
+// hiding: the marker goes, the row looks as before, nothing is sent to Chrome and the focus stays where the user put it.
+describe('a dragged row hidden by Hide TabList (round 11 check, finding 19)', () => {
+  type Slot = { id: number; groupId: number; pinned: boolean };
+  let canary: number;
+  const slots = (): Promise<Slot[]> =>
+    s.run(async () =>
+      (await chrome.tabs.query({ currentWindow: true })).map((x) => ({
+        id: x.id as number,
+        groupId: x.groupId,
+        pinned: x.pinned,
+      })),
+    );
+
+  async function openWith(hide: boolean): Promise<void> {
+    await s.run(
+      async (hide) => void (await chrome.storage.sync.set({ hide_tablist: hide, keep_one_tablist: false })),
+      hide,
+    );
+    [canary] = (await seedTabs(s, ['F'])) as [number];
+    await page.reload();
+    await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), canary);
+  }
+
+  /** `d` on `source`, arrows until the marker is right before `before`. */
+  async function dragUntil(source: number, before: number): Promise<void> {
+    await startDrag(source);
+    for (let i = 0; i < 12 && (await whereIs()) !== t(before); i++) await press('ArrowDown');
+    expect(await whereIs()).toBe(t(before));
+  }
+
+  /** The tab goes to the new tab page (the user types it in the tab's address bar). */
+  const goToTabList = (id: number): Promise<void> =>
+    s.run(async (id) => void (await chrome.tabs.update(id, { url: 'chrome://newtab/' })), id);
+
+  /** Marks the row so that the test can tell the same node from another; focuses it. */
+  async function focusRow(id: number): Promise<void> {
+    await page.focus(rowSelector(id));
+    await page.evaluate(() => ((document.activeElement as any).kept = 'focus'));
+  }
+
+  async function expectNoDragLook(): Promise<void> {
+    expect(await page.evaluate(() => !!document.querySelector('.drop-placeholder'))).toBe(false);
+    expect(await page.evaluate(() => !!document.querySelector('.dragging, .dragging-group'))).toBe(false);
+    expect(
+      await page.evaluate(
+        () =>
+          [...document.querySelectorAll<HTMLElement>('.data-container, .tab-group-container')].filter(
+            (r) => r.style.opacity !== '' && r.style.opacity !== '1',
+          ).length,
+      ),
+    ).toBe(0);
+  }
+
+  const keptHasFocus = (): Promise<boolean> => page.evaluate(() => (document.activeElement as any)?.kept === 'focus');
+
+  /** Esc, or Enter with the focus on the page body: nothing is sent, the strip is as it was, and `d` on `row` drags it. */
+  async function endWith(key: KeyInput, before: Slot[], row: number): Promise<void> {
+    const calls = await recordCalls(page, CHROME_WRITES);
+    if (key === 'Enter') {
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      const { w, h } = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      await page.mouse.click(w - 150, h - 120);
+      expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    }
+    await press(key);
+    if (key === 'Escape') expect(await keptHasFocus()).toBe(true);
+    await barrierByClosing(s, page, canary);
+    expect(await calls()).toEqual([]);
+    expect(await slots()).toEqual(before.filter((x) => x.id !== canary));
+    await expectNoDragLook();
+    await page.focus(rowSelector(row));
+    await press('d');
+    await waitUntil(page, (id) => document.querySelector('.dragging')?.getAttribute('data-tab-id') === String(id), row);
+    await press('Escape');
+  }
+
+  test.each(['Escape', 'Enter'] as const)(
+    '(a) a loose row hidden while dragged, then %s: nothing is sent',
+    async (key) => {
+      const [, b, , , e] = ids as [number, number, number, number, number];
+      await openWith(true);
+      const before = await slots();
+      await dragUntil(b, e);
+      await focusRow(e);
+      await goToTabList(b);
+      await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"].hidden`), b);
+      await expectNoDragLook();
+      expect(await keptHasFocus()).toBe(true);
+      await endWith(key, before, e);
+    },
+  );
+
+  test.each(['Escape', 'Enter'] as const)(
+    '(b) its group folded, the row hidden, the group opened again, then %s',
+    async (key) => {
+      const [, b, c, , e] = ids as [number, number, number, number, number];
+      const group = await seedGroup(s, [b, c], 'G');
+      await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"] .data-container`), group);
+      await openWith(true);
+      await waitForTransitions(page);
+      const before = await slots();
+      await startDrag(b);
+      await waitForGlides(page);
+      const header = `[data-group-id="${group}"] .tab-group-header`;
+      await page.click(header);
+      await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"].collapsed`), group);
+      await waitForTransitions(page);
+      await goToTabList(b);
+      await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"].hidden`), b);
+      await page.click(header);
+      await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"].collapsed`), group);
+      await waitForTransitions(page);
+      await focusRow(e);
+      await expectNoDragLook();
+      await endWith(key, before, e);
+    },
+  );
+
+  test('(c) control, Hide TabList off: the drag goes on after the same navigation, and Enter drops the row', async () => {
+    const [, b, , d, e] = ids as [number, number, number, number, number];
+    await openWith(false);
+    const before = await slots();
+    await dragUntil(b, e);
+    await goToTabList(b);
+    await waitForValue(
+      () => s.run(async (id) => ((await chrome.tabs.get(id)).url ?? '').startsWith('chrome://newtab'), b),
+      true,
+    );
+    // The page has handled the update that would hide the row with the setting on: its row shows the new address.
+    await waitUntil(
+      page,
+      (id) =>
+        !!document
+          .querySelector(`[data-tab-id="${id}"] .text-container-url`)
+          ?.textContent?.startsWith('chrome://newtab'),
+      b,
+    );
+    await press('ArrowUp');
+    await press('ArrowDown');
+    expect(await whereIs()).toBe(t(e));
+    expect(await page.evaluate((id) => !!document.querySelector(`[data-tab-id="${id}"].dragging`), b)).toBe(true);
+    await press('Enter');
+    const rest = before.filter((x) => x.id !== b);
+    rest.splice(
+      rest.findIndex((x) => x.id === d) + 1,
+      0,
+      before.find((x) => x.id === b)!,
+    );
+    await waitForValue(slots, rest);
+    await waitForValue(
+      () => rowIds(page),
+      rest.map((x) => x.id),
+    );
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(String(b));
+  });
+
+  test('(d) the tab opens an ordinary page again: its row is shown at full opacity and `d` on it drags it', async () => {
+    const [, b, , , e] = ids as [number, number, number, number, number];
+    await openWith(true);
+    await dragUntil(b, e);
+    await goToTabList(b);
+    await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"].hidden`), b);
+    const url = await pageUrl(s, 'B again');
+    await s.run(async (id, url) => void (await chrome.tabs.update(id, { url })), b, url);
+    await waitUntil(
+      page,
+      (id) => {
+        const row = document.querySelector<HTMLElement>(`[data-tab-id="${id}"]`);
+        return !!row && !row.classList.contains('hidden');
+      },
+      b,
+    );
+    await expectNoDragLook();
+    await page.focus(rowSelector(b));
+    await press('d');
+    await waitUntil(page, (id) => document.querySelector('.dragging')?.getAttribute('data-tab-id') === String(id), b);
+    await press('Escape');
   });
 });

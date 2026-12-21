@@ -315,3 +315,20 @@ describe('the read after a created line (finding 8)', () => {
     expect(line.closest('.tab-group-container')?.getAttribute('data-group-id')).toBe('7');
   });
 });
+
+describe('a keyboard drag whose line an update hid (round 11 check, finding 19)', () => {
+  it('onUpdated asks the drag manager to end it after the line is updated', async () => {
+    const page = buildPage({ tabs: [{ id: 1 }, { id: 2 }] });
+    await renderList(page);
+    const update = jest.spyOn(page.tabManager, 'updateTabContent');
+    const cancel = jest.spyOn(page.dragDropManager, 'cancelIfOriginGone');
+
+    await Promise.all(page.fake.emit.tabUpdated.emit(2, { title: 'New' }, page.fake.state.tabs.get(2)!));
+
+    await flushPromises();
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel.mock.invocationCallOrder[0]).toBeGreaterThan(update.mock.invocationCallOrder[0]!);
+  });
+});

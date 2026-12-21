@@ -7,7 +7,7 @@ Environment: one Mac (the project's path: `.klm/facts.md`, "Project folder, pack
 ## Where we are (2026-12-21)
 
 - Live on the Chrome Web Store: **2.0.3** (uploaded 2026-12-10, tag `v2.0.3`). `main` is at 2.0.4, unreleased: M5 Performance closed without a release; M6 Drag built in steps 1 to 6 and review rounds 1 to 11 (`docs/milestones/M6.md`).
-- The 2.0.4 release review (Astra, 2026-12-20) held the release; round 8 (M6 decision 20) and, after Astra's check of it, round 9 (M6 decision 21: an open group has no height limit) are committed (`e17ad76`, 2026-12-21) and CI is green. Astra's check of round 9 and folding found two problems that need no timing (a keyboard drag whose own group folds, the focus when a line joins a folded group); round 10 (M6 decision 22) fixed them; Astra's check of round 10 found one more (the focus after a keyboard drag is cancelled with its tab in a folded group), fixed in round 11 (M6 decision 23). Next Astra checks round 11 only; then M6 closes by the stopping rule of M6 decision 18.
+- The 2.0.4 release review (Astra, 2026-12-20) held the release; round 8 (M6 decision 20) and, after Astra's check of it, round 9 (M6 decision 21: an open group has no height limit) are committed (`e17ad76`, 2026-12-21) and CI is green. Astra's check of round 9 and folding found two problems that need no timing (a keyboard drag whose own group folds, the focus when a line joins a folded group); round 10 (M6 decision 22) fixed them; Astra's check of round 10 found one more (the focus after a keyboard drag is cancelled with its tab in a folded group), fixed in round 11 (M6 decision 23). Astra's check of round 11 found one more (a keyboard-dragged tab that Hide TabList hides goes on being dragged), fixed in round 12 (M6 decision 24). Next Astra checks round 12 only; then M6 closes by the stopping rule of M6 decision 18.
 
 ## Milestones
 
@@ -24,7 +24,7 @@ Environment: one Mac (the project's path: `.klm/facts.md`, "Project folder, pack
 
 ## Next, in order
 
-1. **Astra's check of M6 round 11**, after Arthur's commit and a green CI run: the prompt is in `notes/`; Arthur pastes it into a new Codex session.
+1. **Astra's check of M6 round 12**, after Arthur's commit and a green CI run: the prompt is in `notes/`; Arthur pastes it into a new Codex session.
 2. Fixes, if the check finds a problem on the blocking side of M6 decision 18's stopping rule; then M6 closes (report status, exit criteria, this plan).
 3. **Release 2.0.4**: release notes and Store description checked by the coordinator; Arthur builds, tries `dist/`, uploads and tags `v2.0.4`.
 4. **M7 Structure** (Arthur, 2026-12-21): one `build/` folder for everything generated, `src/js/lib/` in folders by domain with the unit tests mirroring them, a tidier root; nothing changes for users. Its milestone document and plan first, for Arthur's sign-off; one move-only commit; Astra reviews it.

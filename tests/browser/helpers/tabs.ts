@@ -149,7 +149,11 @@ export const CHROME_READS = [
   'storage.sync.get',
 ];
 
-/** The calls that change the stored settings or the fold map; "no Chrome call at all" (design §5) includes them too. */
+/**
+ * The calls that change the stored settings or the fold map; "no Chrome call at all" (design §5) includes them too.
+ * Only these methods are watched: `set`, `remove` and `clear` of the three storage areas (`storage.StorageArea`).
+ * https://developer.chrome.com/docs/extensions/reference/api/storage#type-StorageArea
+ */
 export const CHROME_STORAGE_WRITES = [
   'storage.session.set',
   'storage.session.remove',
@@ -157,6 +161,9 @@ export const CHROME_STORAGE_WRITES = [
   'storage.local.remove',
   'storage.sync.set',
   'storage.sync.remove',
+  'storage.session.clear',
+  'storage.local.clear',
+  'storage.sync.clear',
 ];
 
 /** The calls of `list` that change tabs or groups. */
@@ -165,7 +172,9 @@ export const writesOf = (list: RecordedCall[]): RecordedCall[] => list.filter((c
 /**
  * Presses `Enter` in a keyboard drag that has no marker in the list and asserts the page made no Chrome call at all, reads
  * and storage writes included: the drag is live and the marker absent just before the key, the drag is over and
- * the focus is on the source after it, and the calls recorded since the key are empty. The key comes only after the fold
+ * the focus is on the source's row (or, with `headerOfGroup`, on the header of the folded group the source is in) after
+ * it and is not there before it (the caller moved it away), the next `d` drags the source's row (or that group), and
+ * the calls recorded since the key are empty. The key comes only after the fold
  * map writes that the step before it set off (a group's removal) have finished, so none of them is counted as the key's.
  * That check comes before the canary, whose own close can make a read. Then the canary is closed (`barrierByClosing`)
  * and the page must have removed its row, so the page has finished.
@@ -177,17 +186,41 @@ export async function enterWithNoMarker(
   calls: () => Promise<RecordedCall[]>,
   sourceId: number,
   canaryId: number,
+  headerOfGroup?: number,
 ): Promise<void> {
+  // The element that must have the focus after the key: the source's row, or its folded group's header.
+  const focusIsTarget = (): Promise<boolean> =>
+    page.evaluate(
+      (id, group) =>
+        document.activeElement ===
+        (group === undefined
+          ? document.querySelector(`.data-container[data-tab-id="${id}"]`)
+          : document.querySelector(`[data-group-id="${group}"] .tab-group-header`)),
+      sourceId,
+      headerOfGroup,
+    );
   expect(await page.evaluate(() => !!document.querySelector('.dragging'))).toBe(true);
   expect(await page.evaluate(() => !!document.querySelector('.drop-placeholder'))).toBe(false);
+  expect(await focusIsTarget()).toBe(false);
   await waitForFoldWrites(page);
   const mark = (await calls()).length;
   await page.keyboard.press('Enter');
   await waitUntil(page, () => !document.querySelector('.dragging'));
-  expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset['tabId'])).toBe(
-    String(sourceId),
-  );
+  expect(await focusIsTarget()).toBe(true);
   expect((await calls()).slice(mark)).toEqual([]);
+  // The next `d` drags the source (or its group), not the row the focus was left on.
+  await page.keyboard.press('d');
+  await waitUntil(
+    page,
+    (id, group) =>
+      group === undefined
+        ? document.querySelector('.dragging')?.getAttribute('data-tab-id') === String(id)
+        : document.querySelector('.dragging-group')?.getAttribute('data-group-id') === String(group),
+    sourceId,
+    headerOfGroup,
+  );
+  await page.keyboard.press('Escape');
+  await waitUntil(page, () => !document.querySelector('.dragging, .dragging-group'));
   await barrierByClosing(s, page, canaryId);
   await waitUntil(page, (id) => !document.querySelector(`.data-container[data-tab-id="${id}"]`), canaryId);
 }

@@ -2,13 +2,14 @@
  * Keyboard drag of a tab or group: `d` starts, the arrow keys move the placeholder, Enter drops, Escape cancels.
  * The arrow keys step through the places DropPlaces lists for the page as it is at the key press; nothing but the
  * placeholder itself is kept between presses, so a tab that closes, a group that folds, a tab that is pinned or a row that
- * is hidden between two presses is seen by the next one.
+ * is hidden between two presses is seen by the next one. A drag ends when its own row leaves the list or is hidden by
+ * Hide TabList.
  * Shares the drag state, placeholder and drop handling with the mouse drag (see DragDropManager).
  * Does not handle mouse drags.
  */
 import { DEBUG, logInfo } from './logging';
 import { foldedGroupHeader } from './GroupManager';
-import { listPlaces, placeAfter, placeOf, samePlace } from './DropPlaces';
+import { isShown, listPlaces, placeAfter, placeOf, samePlace } from './DropPlaces';
 import { hasCommandModifier, isModalOpen, isTextFieldTarget, shortcutKey } from './shortcuts';
 import type { DragState } from './DragDropManager';
 import type { DragPlaceholder } from './DragPlaceholder';
@@ -51,6 +52,12 @@ export class KeyboardDrag {
    */
   public abandon(): boolean {
     if (!this.isKeyboardDragging) return false;
+    this.endWithoutDrop();
+    return true;
+  }
+
+  /** Ends the drag with nothing sent to Chrome and the focus untouched: the row looks as before, the state is cleared. */
+  private endWithoutDrop(): void {
     const source = this.dragState.draggedElement;
     if (source) {
       source.classList.remove('dragging', 'dragging-group');
@@ -58,7 +65,6 @@ export class KeyboardDrag {
     }
     this.dragState.draggedElement = null;
     this.clearState();
-    return true;
   }
 
   /** Forgets a keyboard drag (a mouse drag ended). */
@@ -89,15 +95,17 @@ export class KeyboardDrag {
   }
 
   /**
-   * Ends a keyboard drag whose row is no longer in the page (a render replaced it, or the tab was closed): the
-   * placeholder goes and the next drag can start.
+   * Ends a keyboard drag whose row is no longer in the page (a render replaced it, or the tab was closed) or that Hide
+   * TabList has hidden (the tab went to a TabList page): the placeholder goes, the row looks as before, the next drag can
+   * start, nothing is sent to Chrome and the focus is not touched.
    * @returns Whether a drag was cancelled.
    */
   public cancelIfOriginGone(): boolean {
-    if (!this.isKeyboardDragging || this.dragState.draggedElement?.isConnected) return false;
+    if (!this.isKeyboardDragging) return false;
+    const source = this.dragState.draggedElement;
+    if (source?.isConnected && isShown(source)) return false;
     this.dragPlaceholder.removePlaceholder();
-    this.dragState.draggedElement = null;
-    this.clearState();
+    this.endWithoutDrop();
     return true;
   }
 

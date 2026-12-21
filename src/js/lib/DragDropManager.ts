@@ -125,8 +125,8 @@ export class DragDropManager {
 
   /**
    * Ends a drag, mouse or keyboard, whose row has left the page (after a render, or when its tab left the window or
-   * closed): the placeholder goes and the state is cleared, so nothing that follows (a drop from somewhere else, a
-   * hover) is taken for the old drag. The mouse drag has no event to tell: the browser sends `dragend` to the source,
+   * closed), or a keyboard drag whose row Hide TabList has hidden: the placeholder goes and the state is cleared, so
+   * nothing that follows (a drop from somewhere else, a hover) is taken for the old drag. The mouse drag has no event to tell: the browser sends `dragend` to the source,
    * which is gone. See KeyboardDrag for the keyboard side.
    * @returns Whether a drag was cancelled.
    */

@@ -29,8 +29,11 @@ export interface PlaceContext {
   source: HTMLElement | null;
 }
 
-/** A row that takes no part: hidden by TabList (Hide TabList, `.hidden`). Its box is zero, so it must not be searched. */
-const isShown = (e: Element): boolean => !e.classList.contains('hidden');
+/**
+ * Whether a row takes part: it is not hidden by TabList (Hide TabList, `.hidden`). A hidden row has a zero box, so it
+ * must not be searched, and a keyboard drag of it ends (KeyboardDrag).
+ */
+export const isShown = (e: Element): boolean => !e.classList.contains('hidden');
 const isPinned = (e: Element | null | undefined): boolean =>
   (e as HTMLElement | null | undefined)?.dataset['pinned'] === 'true';
 const isOpenGroup = (e: Element): boolean =>

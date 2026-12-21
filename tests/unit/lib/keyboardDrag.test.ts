@@ -129,6 +129,37 @@ describe('an active drag is cancelled by Escape wherever the focus is', () => {
   });
 });
 
+describe('a dragged row hidden by Hide TabList (round 11 check, finding 19)', () => {
+  it('ends the drag: no marker, the row looks as before (the dimming timer included), the focus stays', async () => {
+    const page = await setup();
+    page.line(1).focus();
+    press(page.line(1), 'd');
+    page.line(3).focus();
+    page.line(1).classList.add('hidden'); // what TabManager.updateTabContent does for a tab on a TabList page
+
+    expect(page.dragDropManager.cancelIfOriginGone()).toBe(true);
+    await jest.advanceTimersByTimeAsync(600);
+
+    expect(placeholder(page)).toBeNull();
+    expect(dragging(page)).toHaveLength(0);
+    expect(page.line(1).style.opacity).toBe('1');
+    expect(document.activeElement).toBe(page.line(3));
+    expect(page.fake.tabs.move).not.toHaveBeenCalled();
+    page.line(1).classList.remove('hidden');
+    press(page.line(1), 'd'); // the next drag can start
+    expect(page.line(1).classList.contains('dragging')).toBe(true);
+  });
+
+  it('leaves a drag whose row is shown and in the list alone', async () => {
+    const page = await setup();
+    press(page.line(1), 'd');
+    const marker = placeholder(page);
+    expect(page.dragDropManager.cancelIfOriginGone()).toBe(false);
+    expect(placeholder(page)).toBe(marker);
+    expect(page.line(1).classList.contains('dragging')).toBe(true);
+  });
+});
+
 describe('a row that leaves the list during a keyboard drag (release review of 2.0.4)', () => {
   it('is stepped over by the arrow keys', async () => {
     const page = await setup();

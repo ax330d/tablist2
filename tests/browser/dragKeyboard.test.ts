@@ -16,7 +16,7 @@ import {
   rowSelector,
   writesOf,
 } from './helpers/tabs';
-import { glideCalls, holdGlides, placeNow, waitForGlides } from './helpers/drag';
+import { glideCalls, holdGlides, placeNow, waitForGlides, waitForTransitions } from './helpers/drag';
 import {
   startsWithin100ms,
   waitForGroupRemovalHandled,
@@ -115,6 +115,135 @@ test('a group that folds while the placeholder is in it: the placeholder leaves 
   expect(seen).not.toContain(t(c));
   expect(seen).not.toContain('end-of-group');
   await press('Escape');
+});
+
+// Finding 8 (M6 Drag review, round 9): the dragged tab's own group folds. The folded group stands in for the dragged row,
+// so the next arrow starts from the place right after that group and takes one step, as it does from after the source.
+describe("the dragged tab's own group folds (round 9, finding 8)", () => {
+  type Tab = { id: number; index: number; groupId: number; pinned: boolean };
+  const strip = (): Promise<Tab[]> =>
+    s.run(async () =>
+      (await chrome.tabs.query({ currentWindow: true })).map((x) => ({
+        id: x.id as number,
+        index: x.index,
+        groupId: x.groupId,
+        pinned: x.pinned,
+      })),
+    );
+
+  /** Seeds F and G and moves them right behind E: other tabs of the window (the page's own, the slow mode's cover tab) come after G. */
+  async function seedFG(after: number): Promise<[number, number]> {
+    const [f, g] = (await seedTabs(s, ['F', 'G'])) as [number, number];
+    await s.run(
+      async (tabs, last) => {
+        const index = (await chrome.tabs.get(last)).index;
+        await chrome.tabs.move(tabs, { index: index + 1 });
+      },
+      [f, g],
+      after,
+    );
+    await waitForValue(() => rowIds(page), await chromeOrder());
+    return [f, g];
+  }
+
+  /** A B [C D E] F G, D dragged, the group folded by a click on its header and settled; returns the ids and the group. */
+  async function foldedAfterStart(): Promise<Record<'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'group', number>> {
+    const [a, b, c, d, e] = ids as [number, number, number, number, number];
+    const [f, g] = await seedFG(e);
+    const group = await seedGroup(s, [c, d, e], 'G');
+    await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), g);
+    await waitUntil(
+      page,
+      (id, last) => !!document.querySelector(`[data-group-id="${id}"] [data-tab-id="${last}"]`),
+      group,
+      e,
+    );
+    await waitForTransitions(page);
+    await startDrag(d);
+    await waitForGlides(page); // a gliding header is not where the click would land
+    await page.click(`[data-group-id="${group}"] .tab-group-header`);
+    await waitUntil(
+      page,
+      (id) => !!document.querySelector(`[data-group-id="${id}"].collapsed .tab-group-content[inert]`),
+      group,
+    );
+    await waitForTransitions(page);
+    return { a, b, c, d, e, f, g, group };
+  }
+
+  /** Waits until the marker is placed after an arrow: in the list, outside every folded group, no glide running. */
+  async function waitForMarker(): Promise<void> {
+    await waitUntil(page, () => {
+      const m = document.querySelector('.drop-placeholder');
+      return !!m && !m.closest('.tab-group-content[inert]');
+    });
+    await waitForGlides(page);
+  }
+
+  /** The strip must be `expected` in order, with each tab's group (`inGroup` ids are in `group`, the rest loose, none pinned), and the list agrees. */
+  async function expectStrip(expected: number[], inGroup: number[], group: number): Promise<void> {
+    await waitForValue(async () => (await chromeOrder()).filter((id) => expected.includes(id)), expected);
+    const tabs = (await strip()).filter((x) => expected.includes(x.id));
+    expect(tabs.map((x) => x.groupId)).toEqual(expected.map((id) => (inGroup.includes(id) ? group : -1)));
+    expect(tabs.map((x) => x.pinned)).toEqual(expected.map(() => false));
+    expect(tabs.map((x) => x.index)).toEqual([...tabs.map((x) => x.index)].sort((x, y) => x - y));
+    await waitForValue(() => rowIds(page).then((rows) => rows.filter((id) => expected.includes(id))), expected);
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+  }
+
+  test('ArrowDown then Enter: the group stands in for D, so D goes after F (A B [C E] F D G)', async () => {
+    const { a, b, c, d, e, f, g, group } = await foldedAfterStart();
+    await press('ArrowDown');
+    await waitForMarker();
+    await press('Enter');
+    await expectStrip([a, b, c, e, f, d, g], [c, e], group);
+  });
+
+  test('ArrowUp then Enter: D leaves the group and goes before it (A B D [C E] F G)', async () => {
+    const { a, b, c, d, e, f, g, group } = await foldedAfterStart();
+    await press('ArrowUp');
+    await waitForMarker();
+    await press('Enter');
+    await expectStrip([a, b, d, c, e, f, g], [c, e], group);
+  });
+
+  test('guard: Enter straight after the fold cancels, no tab moves and the focus is not on the body', async () => {
+    await foldedAfterStart();
+    const before = await strip();
+    await press('Enter');
+    await waitUntil(page, () => !document.querySelector('.dragging'));
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+    await waitForTransitions(page);
+    expect(await strip()).toEqual(before);
+  });
+
+  test('guard: a marker moved to the gap between F and G survives the fold and Enter drops D there', async () => {
+    const [a, b, c, d, e] = ids as [number, number, number, number, number];
+    const [f, g] = await seedFG(e);
+    const group = await seedGroup(s, [c, d, e], 'G');
+    await waitUntil(
+      page,
+      (id, last) => !!document.querySelector(`[data-group-id="${id}"] [data-tab-id="${last}"]`),
+      group,
+      e,
+    );
+    await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"]`), g);
+    await waitForTransitions(page);
+    await startDrag(d);
+    for (let i = 0; i < 30 && (await whereIs()) !== t(g); i++) await press('ArrowDown');
+    expect(await whereIs()).toBe(t(g));
+    await waitForGlides(page);
+    await page.click(`[data-group-id="${group}"] .tab-group-header`);
+    await waitUntil(
+      page,
+      (id) => !!document.querySelector(`[data-group-id="${id}"].collapsed .tab-group-content[inert]`),
+      group,
+    );
+    await waitForTransitions(page);
+    expect(await whereIs()).toBe(t(g));
+    await press('Enter');
+    await expectStrip([a, b, c, e, f, d, g], [c, e], group);
+  });
 });
 
 test('a tab pinned between two presses moves the boundary: the wrap round the end skips the places before it', async () => {

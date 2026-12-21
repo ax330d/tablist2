@@ -166,7 +166,8 @@ export class KeyboardDrag {
   /**
    * Moves the placeholder up or down by one place, round the ends. The places are listed now and the placeholder's own place
    * is looked up in them: it is where the page has it, not where it was at the last key. When the placeholder is not in the
-   * list (the group it was in is gone), the step starts from the place after the dragged row.
+   * list (the group it was in is gone), the step starts from the place after the dragged row; when that row is inside a folded
+   * group, the group stands in for it and the step starts from the place after the group.
    * @param direction - Direction to move (-1 for up, 1 for down).
    */
   private moveKeyboardDrag(direction: number): void {
@@ -179,7 +180,8 @@ export class KeyboardDrag {
     const here = marker ? placeOf(marker) : placeAfter(source, null);
     let index = places.findIndex((place) => samePlace(place, here));
     if (index === -1) {
-      const start = placeAfter(source, marker); // once: it walks the hidden rows after the source
+      const folded = source.closest<HTMLElement>('.tab-group-container.collapsed');
+      const start = placeAfter(folded ?? source, marker); // once: it walks the hidden rows after the source
       index = places.findIndex((place) => samePlace(place, start));
     }
     const target =

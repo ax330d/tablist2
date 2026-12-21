@@ -1,7 +1,8 @@
 /**
- * M6 Drag round 8 (Astra's 2.0.4 release review, A and B). A: an open group's box has a fixed height limit and hides its
- * overflow, so rows that join it without a full redraw (the selection dialog moving the tabs of one group into the next,
- * tabs grouped by another extension or the browser) were cut off; every row must be wholly inside the box. B: a drag whose
+ * M6 Drag round 8 (Astra's 2.0.4 release review, A and B). A: an open group's box had a fixed height limit and hid its
+ * overflow, so rows that joined it without a full redraw (the selection dialog moving the tabs of one group into the next,
+ * tabs grouped by another extension or the browser) were cut off; since round 9 the box has no limit, and every row must
+ * be wholly inside it. B: a drag whose
  * own row sat in a group's box ends when that box goes (the group is ungrouped), and moves nothing.
  */
 import type { Page } from 'puppeteer';

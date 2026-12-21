@@ -19,7 +19,11 @@ afterAll(async () => {
 });
 beforeEach(() => s.reset());
 
-type Win = Window & { __heights?: { type: string; t: number }[]; __samples?: number[]; __stop?: boolean };
+type Win = Window & {
+  __heights?: { type: string; t: number; elapsed: number }[];
+  __samples?: number[];
+  __stop?: boolean;
+};
 
 /** Starts recording the `height` transitions of the group boxes from the first moment of the page. */
 const recordTransitions = async (page: Page): Promise<void> => {
@@ -32,7 +36,7 @@ const recordTransitions = async (page: Page): Promise<void> => {
         (e) => {
           const te = e as TransitionEvent;
           if (te.propertyName === 'height' && (te.target as Element).classList.contains('tab-group-content'))
-            w.__heights?.push({ type, t: performance.now() });
+            w.__heights?.push({ type, t: performance.now(), elapsed: te.elapsedTime });
         },
         true,
       );
@@ -42,6 +46,22 @@ const recordTransitions = async (page: Page): Promise<void> => {
 
 const heightEvents = (page: Page): Promise<string[]> =>
   page.evaluate(() => (window as unknown as Win).__heights?.map((e) => e.type) ?? []);
+
+/** Forgets the `height` transition events recorded so far, so the next read has only what follows. */
+const forgetHeightEvents = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    (window as unknown as Win).__heights = [];
+  });
+
+/**
+ * The `elapsedTime` of the `transitionend` events of the group boxes' `height`: the seconds the transition had run when it
+ * ended, which is its configured duration when nothing interrupted it (the delay is not counted).
+ * https://developer.mozilla.org/en-US/docs/Web/API/TransitionEvent/elapsedTime
+ */
+const heightEndTimes = (page: Page): Promise<number[]> =>
+  page.evaluate(
+    () => (window as unknown as Win).__heights?.filter((e) => e.type === 'transitionend').map((e) => e.elapsed) ?? [],
+  );
 
 /** Samples the box height of the first group on every frame until `stopSampling`. */
 const startSampling = (page: Page): Promise<void> =>
@@ -105,6 +125,25 @@ async function settledCutOff(page: Page, group: number): Promise<string[]> {
   await waitForFrames(page, 3);
   await waitForTransitions(page);
   return cutOff(page, group);
+}
+
+/**
+ * Waits until the page has folded the group (its box is in the folded class and `inert`) and then until the list's
+ * transitions ended. A group that starts folded is drawn open and folds when Chrome answers `tabGroups.get`: a wait for
+ * "no transition is running" alone can end before that, when nothing has started yet.
+ */
+async function waitForFolded(page: Page, group: number): Promise<void> {
+  await page.bringToFront();
+  await waitUntil(
+    page,
+    (group) => {
+      const box = document.querySelector(`[data-group-id="${group}"] .tab-group-content`);
+      return !!box?.closest('.collapsed') && box.hasAttribute('inert');
+    },
+    group,
+  );
+  await waitForFrames(page, 3); // the style change of the fold starts its transition at the next frame
+  await waitForTransitions(page);
 }
 
 const setOptions = (options: Record<string, unknown>): Promise<void> =>
@@ -192,9 +231,9 @@ test('finding 3: an unfold animates the height up to the content, on one chrome.
   const group = await seedGroup(s, [t!], 'G', 'blue', true);
   const { page } = await s.openPage('newtab.html', undefined, recordTransitions);
   await waitForElement(page, `[data-group-id="${group}"] .data-container`);
-  await page.bringToFront();
-  await waitForTransitions(page);
+  await waitForFolded(page, group);
   expect((await boxState(page, group)).height).toBe(0);
+  await forgetHeightEvents(page); // only the events of this test's own unfold
   await startSampling(page);
   const own = await page.evaluate(async () => (await chrome.tabs.getCurrent())!.id!);
   await s.run(async (own, group) => void (await chrome.tabs.group({ tabIds: [own], groupId: group })), own, group);
@@ -207,6 +246,33 @@ test('finding 3: an unfold animates the height up to the content, on one chrome.
   expect(end.height).toBeGreaterThan(0);
   expect(samples.filter((h) => h > 0 && h < end.height).length).toBeGreaterThan(2);
   expect((await heightEvents(page)).includes('transitionrun')).toBe(true);
+});
+
+test('the fold and the unfold each take 0.3 s: the height transition ends with elapsedTime 0.3 in both directions', async () => {
+  const ids = await seedTabs(s, ['A', 'B', 'C']);
+  const group = await seedGroup(s, ids, 'G');
+  const { page } = await s.openPage('newtab.html', undefined, recordTransitions);
+  await waitUntil(page, (n) => document.querySelectorAll('.tab-group-content .data-container').length === n, 3);
+  await page.bringToFront();
+  await waitForTransitions(page);
+  await forgetHeightEvents(page);
+  // One fold, left alone until its `transitionend`; then one unfold the same way. The configured duration is read from the
+  // event, not from the clock, so a slow machine or a slowed page does not change it.
+  await page.click(header(group));
+  await waitUntil(page, () => !!document.querySelector('.tab-group-container.collapsed'));
+  await waitUntil(page, () => (window as unknown as Win).__heights!.some((e) => e.type === 'transitionend'));
+  expect(await heightEvents(page)).toEqual(['transitionrun', 'transitionend']);
+  const fold = await heightEndTimes(page);
+  await forgetHeightEvents(page);
+  await page.click(header(group));
+  await waitUntil(page, () => !document.querySelector('.tab-group-container.collapsed'));
+  await waitUntil(page, () => (window as unknown as Win).__heights!.some((e) => e.type === 'transitionend'));
+  expect(await heightEvents(page)).toEqual(['transitionrun', 'transitionend']);
+  const unfold = await heightEndTimes(page);
+  expect(fold).toHaveLength(1);
+  expect(unfold).toHaveLength(1);
+  expect(fold[0]).toBeCloseTo(0.3, 5);
+  expect(unfold[0]).toBeCloseTo(0.3, 5);
 });
 
 test('the keyboard marker at the end of a group is whole (title and info 5 rem)', async () => {
@@ -349,8 +415,7 @@ describe('guards (green before the change too)', () => {
     const group = await seedGroup(s, ids, 'G', 'blue', true);
     const { page } = await s.openPage('newtab.html', undefined, recordTransitions);
     await waitUntil(page, (n) => document.querySelectorAll('.tab-group-content .data-container').length === n, 2);
-    await page.bringToFront();
-    await waitForTransitions(page);
+    await waitForFolded(page, group);
     // Only the end state: the box is drawn open and folds when Chrome's reply to `tabGroups.get` arrives, so the fold
     // animates once if a frame came first (6 of 20 runs, also on `771ea51` and in 2.0.3; docs/milestones/M6.md, open issues).
     expect(await boxState(page, group)).toMatchObject({ height: 0, inert: true, collapsed: true });

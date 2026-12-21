@@ -30,7 +30,8 @@ export class TabPlacement {
    * top-level lines and groups. Synchronous, so the position is worked out and used in the same task.
    * A line that is already in its right parent and slot is left alone: taking it out and putting it back would drop
    * the focus (a drop into or out of a group puts the row there before the event arrives).
-   * A line that has to move keeps the focus if it held it, without a scroll to it, and nothing else loses it.
+   * A line that has to move keeps the focus if it held it, without a scroll to it, and nothing else loses it. Into a folded
+   * group the line cannot hold the focus (its content is `inert`), so the group's header takes it.
    * @param tabLine - The line to place.
    * @param tab - The tab with its current group and index.
    * @param order - Strip index of every tab, when the other lines may be stale (a created tab); else the lines'
@@ -62,9 +63,22 @@ export class TabPlacement {
     if (tabLine.parentElement !== parent || tabLine.nextElementSibling !== before) {
       const focused = tabLine.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
       parent.insertBefore(tabLine, before);
-      if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
+      if (focused && document.activeElement !== focused) this.restoreFocus(focused, group);
     }
     updateDomIndices(this.tabContainer);
+  }
+
+  /**
+   * Gives the focus back after a move: to `focused`, or, when the line joined a folded group, to that group's header.
+   * A folded group's content is `inert` (set by GroupManager.collapseGroup), so nothing in it can be focused; without the
+   * header the focus would fall to the page body and the keyboard shortcuts would stop working.
+   * https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/inert
+   */
+  private restoreFocus(focused: HTMLElement, group: HTMLElement | null): void {
+    const target = group?.classList.contains('collapsed')
+      ? group.querySelector<HTMLElement>('.tab-group-header')
+      : null;
+    (target ?? focused).focus({ preventScroll: true });
   }
 
   /**

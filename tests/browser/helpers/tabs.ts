@@ -5,6 +5,7 @@
 import type { Page } from 'puppeteer';
 import type { Session } from './session';
 import { waitUntil } from './wait';
+import { waitForFoldWrites } from './events';
 
 /** CSS selector of the list line of a tab. */
 export const rowSelector = (tabId: number): string => `.data-container[data-tab-id="${tabId}"]`;
@@ -135,7 +136,7 @@ export async function recordCalls(page: Page, paths: string[]): Promise<() => Pr
 /** The calls that change tabs or groups; a page that does nothing makes none of them. */
 export const CHROME_WRITES = ['tabs.move', 'tabs.group', 'tabs.ungroup', 'tabGroups.move', 'tabGroups.update'];
 
-/** The calls that only read the strip; "no Chrome call at all" (design §5) includes them. */
+/** The calls that only read the strip or the stored settings; "no Chrome call at all" (design §5) includes them. */
 export const CHROME_READS = [
   'tabs.query',
   'tabs.get',
@@ -143,6 +144,9 @@ export const CHROME_READS = [
   'windows.getAll',
   'tabGroups.query',
   'tabGroups.get',
+  'storage.session.get',
+  'storage.local.get',
+  'storage.sync.get',
 ];
 
 /** The calls of `list` that change tabs or groups. */
@@ -150,9 +154,11 @@ export const writesOf = (list: RecordedCall[]): RecordedCall[] => list.filter((c
 
 /**
  * Presses `Enter` in a keyboard drag that has no marker in the list and asserts the page made no Chrome call at all, reads
- * included: the drag is live and the marker absent just before the key, the drag is over and the focus is on the source
- * after it, and the calls recorded since the key are empty. That check comes before the canary, whose own close can make a
- * read. Then the canary is closed (`barrierByClosing`) and the page must have removed its row, so the page has finished.
+ * included (the strip and the storage): the drag is live and the marker absent just before the key, the drag is over and
+ * the focus is on the source after it, and the calls recorded since the key are empty. The key comes only after the fold
+ * map writes that the step before it set off (a group's removal) have finished, so none of them is counted as the key's.
+ * That check comes before the canary, whose own close can make a read. Then the canary is closed (`barrierByClosing`)
+ * and the page must have removed its row, so the page has finished.
  * `calls` is a recorder over `CHROME_READS` and `CHROME_WRITES`, started before the marker left.
  */
 export async function enterWithNoMarker(
@@ -164,6 +170,7 @@ export async function enterWithNoMarker(
 ): Promise<void> {
   expect(await page.evaluate(() => !!document.querySelector('.dragging'))).toBe(true);
   expect(await page.evaluate(() => !!document.querySelector('.drop-placeholder'))).toBe(false);
+  await waitForFoldWrites(page);
   const mark = (await calls()).length;
   await page.keyboard.press('Enter');
   await waitUntil(page, () => !document.querySelector('.dragging'));

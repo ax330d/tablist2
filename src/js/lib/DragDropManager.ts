@@ -45,7 +45,7 @@ const hasNoPosition = (e: MouseEvent): boolean =>
 
 /**
  * Manages drag-and-drop operations for a tab list extension.
- * Handles dragging of tabs and groups via mouse and keyboard, including placeholder positioning and group height adjustments.
+ * Handles dragging of tabs and groups via mouse and keyboard, including placeholder positioning.
  */
 export class DragDropManager {
   // Drag operation state and configuration

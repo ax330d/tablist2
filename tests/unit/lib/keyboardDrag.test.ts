@@ -149,10 +149,19 @@ describe('a row that leaves the list during a keyboard drag (release review of 2
     await flushPromises();
     await jest.advanceTimersByTimeAsync(600);
     // Design §5: no Chrome call at all, reads included (a query or a lookup is as unwanted as a move).
-    const called = [page.fake.tabs, page.fake.tabGroups, page.fake.windows].flatMap((api) =>
+    // The storage areas count too: a read of the fold map is a Chrome call as much as a move.
+    const apis: Record<string, object> = {
+      tabs: page.fake.tabs,
+      tabGroups: page.fake.tabGroups,
+      windows: page.fake.windows,
+      'storage.session': chrome.storage.session,
+      'storage.local': chrome.storage.local,
+      'storage.sync': chrome.storage.sync,
+    };
+    const called = Object.entries(apis).flatMap(([area, api]) =>
       Object.entries(api)
         .filter(([, fn]) => jest.isMockFunction(fn) && (fn as jest.Mock).mock.calls.length > 0)
-        .map(([name]) => name),
+        .map(([name]) => `${area}.${name}`),
     );
     expect(called).toEqual([]);
     expect(dragging(page)).toHaveLength(0);
@@ -405,6 +414,35 @@ describe('the keyboard steps through the places of the page as it is at each key
     expect(seen).not.toContain('t4');
     expect(seen).not.toContain('t5');
     expect(seen).not.toContain('end-of-group');
+  });
+
+  it("the dragged row's own group folds: the group stands in for the row, the next arrow starts from the place after it", async () => {
+    const page = await setup();
+    press(page.line(4), 'd'); // before 5, inside the group
+    page.container.querySelector('.tab-group-container')!.classList.add('collapsed');
+    press(page.line(4), 'ArrowUp'); // the group is the last row: after it is the end, one step up is before the group
+    expect(placeholder(page)?.parentElement).toBe(page.container);
+    expect(whereIs(page)).toBe('g');
+  });
+
+  it("the dragged row's own group is open and the marker's group folds: the step starts right after the row, inside its group", async () => {
+    const page = buildPage({
+      tabs: [{ id: 1 }, { id: 2, groupId: 8 }, { id: 3, groupId: 8 }, { id: 4, groupId: 7 }, { id: 5, groupId: 7 }],
+    });
+    page.fake.addGroup({ id: 8, title: 'Work' });
+    page.fake.addGroup({ id: 7, title: 'Reading' });
+    await renderList(page);
+    await flushPromises();
+    await jest.advanceTimersByTimeAsync(600);
+    const line = (id: number) => page.container.querySelector<HTMLElement>(`.data-container[data-tab-id="${id}"]`)!;
+    press(line(2), 'd'); // before 3, inside group 8
+    for (let i = 0; i < 3; i++) press(line(2), 'ArrowDown'); // the end of group 8, before group 7, before 4 (inside group 7)
+    expect(whereIs(page)).toBe('t4');
+    page.container.querySelector('.tab-group-container[data-group-id="7"]')!.classList.add('collapsed');
+    press(line(2), 'ArrowDown');
+    // Only a folded group stands in for the dragged row: from before 3, one step down is the end of the open group 8.
+    expect(whereIs(page)).toBe('end-of-group');
+    expect(placeholder(page)?.closest('.tab-group-container')).toBe(line(2).closest('.tab-group-container'));
   });
 
   it('a row hidden between two presses is no place', async () => {

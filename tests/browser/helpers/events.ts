@@ -135,3 +135,17 @@ export function startsWithin100ms(page: Page): Promise<{ started: number; querie
     return { started: w.__events!.started - before.started, queries: w.__removal!.queries - before.queries };
   });
 }
+
+/**
+ * Resolves when no save of a fold state (`GroupManager.persistFold`) is held or waiting. The page makes each save, a read
+ * and then a write of `storage.session`, inside an exclusive Web Lock of that name, so when the lock is neither held nor
+ * requested every save that was started has finished. A save is started synchronously by the event handler, so call it
+ * after the handlers have finished (`waitForGroupRemovalHandled`) or after the row went from the list.
+ * https://developer.mozilla.org/en-US/docs/Web/API/LockManager/query
+ */
+export async function waitForFoldWrites(page: Page): Promise<void> {
+  await waitUntil(page, async () => {
+    const { held, pending } = await navigator.locks.query();
+    return ![...(held ?? []), ...(pending ?? [])].some((l) => l.name === 'tablist-group-states');
+  });
+}

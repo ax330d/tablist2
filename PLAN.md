@@ -4,10 +4,10 @@ Only what is current. What was done and why lives in the milestone reports (`doc
 
 Environment: one Mac (the project's path: `.klm/facts.md`, "Project folder, package name and remote"), shell zsh. No servers. Releases go to the Chrome Web Store, uploaded by Arthur. Times are UTC; local is UTC+2. When a step fails: stop, paste the output, don't improvise.
 
-## Where we are (2026-12-20)
+## Where we are (2026-12-21)
 
-- Live on the Chrome Web Store: **2.0.3** (uploaded 2026-12-10, tag `v2.0.3`). `main` is at 2.0.4, unreleased: M5 Performance closed without a release; M6 Drag built in steps 1 to 6 and review rounds 1 to 7 (`docs/milestones/M6.md`).
-- M6 round 7 (from Astra's check of round 6: the keyboard focus after a drop that empties its group, two test gaps, the marker's height in the spec) is committed (`50fc1cc`, 2026-12-20) and CI is green. Astra checks it in the 2.0.4 release review (M6 decision 19); then M6 closes by the stopping rule of M6 decision 18.
+- Live on the Chrome Web Store: **2.0.3** (uploaded 2026-12-10, tag `v2.0.3`). `main` is at 2.0.4, unreleased: M5 Performance closed without a release; M6 Drag built in steps 1 to 6 and review rounds 1 to 9 (`docs/milestones/M6.md`).
+- The 2.0.4 release review (Astra, 2026-12-20) held the release; round 8 (M6 decision 20) and, after Astra's check of it, round 9 (M6 decision 21: an open group has no height limit) are committed (`e17ad76`, 2026-12-21) and CI is green. Next Astra checks round 9 and group folding; then M6 closes by the stopping rule of M6 decision 18.
 
 ## Milestones
 
@@ -23,10 +23,10 @@ Environment: one Mac (the project's path: `.klm/facts.md`, "Project folder, pack
 
 ## Next, in order
 
-1. **Commit M6 round 7**: done 2026-12-20 (`50fc1cc`, pushed; CI green).
-2. **2.0.4 release review**: the coordinator writes the prompt in `notes/`; Arthur pastes it into a new Codex session (Astra). It covers what ships in 2.0.4 and checks M6 round 7.
-3. Fixes, if the review finds a problem on the blocking side of M6 decision 18's stopping rule; then M6 closes (report status, exit criteria, this plan).
-4. **Release 2.0.4**: release notes and Store description checked by the coordinator; Arthur builds, tries `dist/`, uploads and tags `v2.0.4`.
+1. **Astra's check of M6 round 9 and of group folding**: the prompt is in `notes/`; Arthur pastes it into a new Codex session.
+2. Fixes, if the check finds a problem on the blocking side of M6 decision 18's stopping rule; then M6 closes (report status, exit criteria, this plan).
+3. **Release 2.0.4**: release notes and Store description checked by the coordinator; Arthur builds, tries `dist/`, uploads and tags `v2.0.4`.
+4. **A later milestone:** draw each group with its fold state known, so a folded group never flickers open when the page opens (M6 open issues; Arthur, 2026-12-21).
 
 ## Waiting or running in the background
 

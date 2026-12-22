@@ -57,6 +57,27 @@ function press(target: Element, key: string, mods: Mods = {}): KeyboardEvent {
   target.dispatchEvent(event);
   return event;
 }
+/**
+ * Design §5: no Chrome call at all, reads included (a query or a lookup is as unwanted as a move). The storage areas
+ * count too: a read of the fold map is a Chrome call as much as a move. Every method of every fake area is checked, so a
+ * call nobody thought of (a mute, a clear) is seen. The caller clears the mocks right before the step under test.
+ */
+function expectNoChromeCall(page: Pick<Awaited<ReturnType<typeof setup>>, 'fake'>): void {
+  const apis: Record<string, object> = {
+    tabs: page.fake.tabs,
+    tabGroups: page.fake.tabGroups,
+    windows: page.fake.windows,
+    'storage.session': chrome.storage.session,
+    'storage.local': chrome.storage.local,
+    'storage.sync': chrome.storage.sync,
+  };
+  const called = Object.entries(apis).flatMap(([area, api]) =>
+    Object.entries(api)
+      .filter(([, fn]) => jest.isMockFunction(fn) && (fn as jest.Mock).mock.calls.length > 0)
+      .map(([name]) => `${area}.${name}`),
+  );
+  expect(called).toEqual([]);
+}
 const logErrors = (): number => (logError as jest.Mock).mock.calls.length;
 const dragging = (page: { container: HTMLElement }) => page.container.querySelectorAll('.dragging, .dragging-group');
 const placeholder = (page: { container: HTMLElement }) => page.container.querySelector('.drop-placeholder');
@@ -137,14 +158,15 @@ describe('a dragged row hidden by Hide TabList (round 11 check, finding 19)', ()
     page.line(3).focus();
     page.line(1).classList.add('hidden'); // what TabManager.updateTabContent does for a tab on a TabList page
 
+    jest.clearAllMocks(); // every call of the fake from here on is one the cancellation made
     expect(page.dragDropManager.cancelIfOriginGone()).toBe(true);
     await jest.advanceTimersByTimeAsync(600);
+    expectNoChromeCall(page);
 
     expect(placeholder(page)).toBeNull();
     expect(dragging(page)).toHaveLength(0);
     expect(page.line(1).style.opacity).toBe('1');
     expect(document.activeElement).toBe(page.line(3));
-    expect(page.fake.tabs.move).not.toHaveBeenCalled();
     page.line(1).classList.remove('hidden');
     press(page.line(1), 'd'); // the next drag can start
     expect(page.line(1).classList.contains('dragging')).toBe(true);
@@ -179,22 +201,7 @@ describe('a row that leaves the list during a keyboard drag (release review of 2
     press(page.line(1), 'Enter');
     await flushPromises();
     await jest.advanceTimersByTimeAsync(600);
-    // Design §5: no Chrome call at all, reads included (a query or a lookup is as unwanted as a move).
-    // The storage areas count too: a read of the fold map is a Chrome call as much as a move.
-    const apis: Record<string, object> = {
-      tabs: page.fake.tabs,
-      tabGroups: page.fake.tabGroups,
-      windows: page.fake.windows,
-      'storage.session': chrome.storage.session,
-      'storage.local': chrome.storage.local,
-      'storage.sync': chrome.storage.sync,
-    };
-    const called = Object.entries(apis).flatMap(([area, api]) =>
-      Object.entries(api)
-        .filter(([, fn]) => jest.isMockFunction(fn) && (fn as jest.Mock).mock.calls.length > 0)
-        .map(([name]) => `${area}.${name}`),
-    );
-    expect(called).toEqual([]);
+    expectNoChromeCall(page);
     expect(dragging(page)).toHaveLength(0);
   });
 });

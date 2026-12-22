@@ -11,8 +11,10 @@ import {
   CHROME_READS,
   CHROME_STORAGE_WRITES,
   CHROME_WRITES,
+  EVERY_CHROME_WRITE,
   barrierByClosing,
   enterWithNoMarker,
+  type RecordedCall,
   recordCalls,
   rowIds,
   rowSelector,
@@ -21,6 +23,7 @@ import {
 import { glideCalls, holdGlides, placeNow, waitForGlides, waitForTransitions } from './helpers/drag';
 import {
   startsWithin100ms,
+  waitForFoldWrites,
   waitForGroupRemovalHandled,
   waitForMembershipHandled,
   watchEventHandlers,
@@ -676,9 +679,36 @@ describe('a dragged row hidden by Hide TabList (round 11 check, finding 19)', ()
 
   const keptHasFocus = (): Promise<boolean> => page.evaluate(() => (document.activeElement as any)?.kept === 'focus');
 
-  /** Esc, or Enter with the focus on the page body: nothing is sent, the strip is as it was, and `d` on `row` drags it. */
-  async function endWith(key: KeyInput, before: Slot[], row: number): Promise<void> {
-    const calls = await recordCalls(page, CHROME_WRITES);
+  /**
+   * The recorder of every Chrome write, started after the drag's set-up and before the tab goes to TabList (round 12
+   * check, finding 23): the hiding and the end of the drag are inside its interval.
+   */
+  const recordEveryWrite = (): ReturnType<typeof recordCalls> => recordCalls(page, EVERY_CHROME_WRITE);
+
+  /**
+   * Waits until the row is hidden and the drag has ended, and checks that nothing was recorded yet: before any click,
+   * focus or key, the cancellation made no Chrome write (a mute, a stored value, a move).
+   */
+  async function expectCleanEnd(calls: () => Promise<RecordedCall[]>, id: number): Promise<void> {
+    await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"].hidden`), id);
+    await waitUntil(page, () => !document.querySelector('.dragging, .dragging-group, .drop-placeholder'));
+    expect(await calls()).toEqual([]);
+    await expectNoDragLook();
+  }
+
+  /**
+   * Esc, or Enter with the focus on the page body: nothing is sent, the strip is as it was, and `d` on `row` drags it.
+   * `calls` is the recorder of `recordEveryWrite`, `mark` the number of calls it held when the key's interval began
+   * (after any fold writes that the test's own clicks set off). The only call the interval may hold is the page's close
+   * of the canary, which is the barrier itself.
+   */
+  async function endWith(
+    key: KeyInput,
+    before: Slot[],
+    row: number,
+    calls: () => Promise<RecordedCall[]>,
+    mark: number,
+  ): Promise<void> {
     if (key === 'Enter') {
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       const { w, h } = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
@@ -688,7 +718,7 @@ describe('a dragged row hidden by Hide TabList (round 11 check, finding 19)', ()
     await press(key);
     if (key === 'Escape') expect(await keptHasFocus()).toBe(true);
     await barrierByClosing(s, page, canary);
-    expect(await calls()).toEqual([]);
+    expect((await calls()).slice(mark)).toEqual([{ path: 'tabs.remove', firstArg: canary }]);
     expect(await slots()).toEqual(before.filter((x) => x.id !== canary));
     await expectNoDragLook();
     await page.focus(rowSelector(row));
@@ -705,11 +735,11 @@ describe('a dragged row hidden by Hide TabList (round 11 check, finding 19)', ()
       const before = await slots();
       await dragUntil(b, e);
       await focusRow(e);
+      const calls = await recordEveryWrite();
       await goToTabList(b);
-      await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"].hidden`), b);
-      await expectNoDragLook();
+      await expectCleanEnd(calls, b);
       expect(await keptHasFocus()).toBe(true);
-      await endWith(key, before, e);
+      await endWith(key, before, e, calls, 0);
     },
   );
 
@@ -728,16 +758,57 @@ describe('a dragged row hidden by Hide TabList (round 11 check, finding 19)', ()
       await page.click(header);
       await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"].collapsed`), group);
       await waitForTransitions(page);
+      await waitForFoldWrites(page);
+      const calls = await recordEveryWrite();
       await goToTabList(b);
-      await waitUntil(page, (id) => !!document.querySelector(`[data-tab-id="${id}"].hidden`), b);
+      await expectCleanEnd(calls, b);
       await page.click(header);
       await waitUntil(page, (g) => !document.querySelector(`[data-group-id="${g}"].collapsed`), group);
       await waitForTransitions(page);
+      await waitForFoldWrites(page);
       await focusRow(e);
       await expectNoDragLook();
-      await endWith(key, before, e);
+      await endWith(key, before, e, calls, (await calls()).length);
     },
   );
+
+  // Finding 24 (round 12 check): the cancellation must not move the focus to the folded group's header. The focus is on
+  // D, a row outside the group, before the tab goes to TabList, and the next `d` must take D, with no click or focus call
+  // in between.
+  test('(e) its group folded and the focus on the row after it: the hiding leaves the focus on that same row', async () => {
+    const [, b, c, d] = ids as [number, number, number, number, number];
+    const group = await seedGroup(s, [b, c], 'G');
+    await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"] .data-container`), group);
+    await openWith(true);
+    await waitForTransitions(page);
+    const before = await slots();
+    await startDrag(b);
+    await waitForGlides(page);
+    await page.click(`[data-group-id="${group}"] .tab-group-header`);
+    await waitUntil(page, (g) => !!document.querySelector(`[data-group-id="${g}"].collapsed`), group);
+    await waitForTransitions(page);
+    await waitForFoldWrites(page);
+    await press('Tab');
+    const focusIsD = (): Promise<boolean> =>
+      page.evaluate((id) => {
+        const el = document.activeElement as (HTMLElement & { kept?: string }) | null;
+        return el === document.querySelector(`.data-container[data-tab-id="${id}"]`) && el?.kept === 'focus';
+      }, d);
+    expect(await page.evaluate((id) => document.activeElement?.getAttribute('data-tab-id') === String(id), d)).toBe(
+      true,
+    );
+    await page.evaluate(() => ((document.activeElement as any).kept = 'focus'));
+    const calls = await recordEveryWrite();
+    await goToTabList(b);
+    await expectCleanEnd(calls, b);
+    expect(await focusIsD()).toBe(true);
+    await press('d');
+    await waitUntil(page, (id) => document.querySelector('.dragging')?.getAttribute('data-tab-id') === String(id), d);
+    await press('Escape');
+    await barrierByClosing(s, page, canary);
+    expect(await calls()).toEqual([{ path: 'tabs.remove', firstArg: canary }]);
+    expect(await slots()).toEqual(before.filter((x) => x.id !== canary));
+  });
 
   test('(c) control, Hide TabList off: the drag goes on after the same navigation, and Enter drops the row', async () => {
     const [, b, , d, e] = ids as [number, number, number, number, number];

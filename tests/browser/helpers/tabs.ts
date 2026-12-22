@@ -166,6 +166,20 @@ export const CHROME_STORAGE_WRITES = [
   'storage.sync.clear',
 ];
 
+/**
+ * The other methods that the code under `src/js` calls and that change tabs or windows: the calls of `TabActions`,
+ * `KeepOneTabList`, `TabManager` and `WindowMover`.
+ */
+const CHROME_OTHER_WRITES = ['tabs.update', 'tabs.remove', 'tabs.reload', 'tabs.discard', 'windows.create'];
+
+/**
+ * Every Chrome write that the code under `src/js` calls: `CHROME_WRITES`, `CHROME_OTHER_WRITES` and
+ * `CHROME_STORAGE_WRITES`. Made on 2026-12-22 by listing every `chrome.<api>.<method>` in `src/js` (a call chain
+ * split over two lines included) and keeping those that write: no method is passed as a value and no storage area is
+ * picked by a variable. A method the code adds later is not in it until someone adds it here.
+ */
+export const EVERY_CHROME_WRITE = [...CHROME_WRITES, ...CHROME_OTHER_WRITES, ...CHROME_STORAGE_WRITES];
+
 /** The calls of `list` that change tabs or groups. */
 export const writesOf = (list: RecordedCall[]): RecordedCall[] => list.filter((c) => CHROME_WRITES.includes(c.path));
 

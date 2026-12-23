@@ -14,9 +14,10 @@ module.exports = {
   setupFilesAfterEnv: ['<rootDir>/tests/browser/helpers/afterEachTest.ts'],
   globalSetup: '<rootDir>/tests/browser/helpers/globalSetup.ts',
   globalTeardown: '<rootDir>/tests/browser/helpers/globalTeardown.ts',
-  // One browser at a time: the tests move focus and the active tab, which two browsers in parallel would not disturb,
-  // but one browser per file already costs seconds, and a failing run is easier to read in order.
-  maxWorkers: 1,
+  // Test files run in parallel: each has its own Chrome, profile and local servers, so focus and the active tab of one
+  // do not reach another. Four at once take about a quarter of the time of one (measured on an 18-core Mac); GitHub's
+  // runner has fewer cores, so two there. On a smaller machine: `npm run test:browser -- --maxWorkers=2`.
+  maxWorkers: process.env.CI ? 2 : 4,
   // A cold Chrome start plus a page render is well under this; a hang fails with a clear timeout instead of waiting.
   testTimeout: 60000,
 };

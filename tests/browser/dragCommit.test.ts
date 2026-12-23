@@ -656,6 +656,7 @@ describe('every place a tab or a group can be dropped at (regression matrix of t
         ? (['before-group', 'after-group'] as const)
         : (['before-group', 'group-first', 'group-middle', 'group-last', 'after-group'] as const);
     for (const slot of slots) {
+      s.assertPagesClean(); // the reset forgets the pages opened so far, and the check after the test sees only the last
       await s.reset();
       const ids = await seedTabs(s, ['A', 'B', 'C', 'D', 'E', 'F', 'G']);
       const [, b, c, d, , f] = ids as [number, number, number, number, number, number, number];

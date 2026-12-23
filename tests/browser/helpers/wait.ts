@@ -21,7 +21,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Page } from 'puppeteer';
 
 /** Pause between two questions. It paces the polling; it is not a wait for anything to happen. */
-export const POLLING_MS = 50;
+export const POLLING_MS = 15;
 /** A condition that has not come true after this long is a failure. */
 export const TIMEOUT_MS = 30_000;
 

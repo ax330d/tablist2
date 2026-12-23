@@ -317,7 +317,7 @@ async function makeSession(browser: Browser, extensionId: string, profile: strin
         // https://developer.chrome.com/docs/extensions/reference/api/windows#method-remove
         const driverWindow = (await chrome.windows.getCurrent()).id;
         const driverTab = await chrome.tabs.getCurrent();
-        const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+        const pause = () => new Promise((resolve) => setTimeout(resolve, 10));
         const deadline = Date.now() + 10_000;
         let lastError = '';
         for (;;) {

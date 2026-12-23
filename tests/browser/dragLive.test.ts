@@ -168,7 +168,8 @@ test.each([
   const [a, b, , d] = ids as [number, number, number, number];
   const { x } = await startMouseDrag(page, d);
   const box = await edge(page, rowSelector(b));
-  const mid = Math.round((box.top + box.bottom) / 2);
+  // Rounded up: a middle rounded down lies in the upper half, where the place from below is before B (seen on Chrome 132).
+  const mid = Math.ceil((box.top + box.bottom) / 2);
   await page.mouse.move(x, mid - dir * 12, { steps: 10 });
   await pointAt(page, x, mid - dir * 12);
   await pointAt(page, x, mid - dir);

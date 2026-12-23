@@ -99,7 +99,9 @@ describe('by button', () => {
   /** Hovers the line, then clicks one of its action buttons with the real mouse. */
   async function clickButton(tabId: number, name: 'pin' | 'mute' | 'discard' | 'close'): Promise<void> {
     // A tab update re-renders the list within 100 ms, which can replace the line between finding and clicking the
-    // button ("Node is detached", or not clickable while the new line is laid out); a real user would simply click again, so the test does too, on that error only.
+    // button ("Node is detached", or not clickable while the new line is laid out). The new line shows its buttons only
+    // once Chrome sees the pointer on it, and until then the click point is "covered by" the line itself. A real user
+    // would simply click again, so the test does too, on those errors only.
     for (let attempt = 0; ; attempt++) {
       try {
         await waitForRendered(page, rowSelector(tabId));
@@ -107,7 +109,7 @@ describe('by button', () => {
         await page.click(`${rowSelector(tabId)} .options-container-${name}`);
         return;
       } catch (err) {
-        if (attempt >= 5 || !/detached|not clickable/.test(String(err))) throw err;
+        if (attempt >= 5 || !/detached|not clickable|is covered by/.test(String(err))) throw err;
       }
     }
   }

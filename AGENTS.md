@@ -11,6 +11,7 @@ Only the owner changes this list, or any rule in this file. How an agent writes 
 - An untracked file that no agent created is the owner's: never edit, stage, move or delete it (the current ones are listed in `.klm/facts.md`, under "The owner's untracked files").
 - `gh` runs with the owner's account: use it only to read workflow runs and their logs, never to write (no rerun, comment, issue, pull request, release or push).
 - Drag and drop is fragile: a drag change gets the smallest diff, a browser test that fails without it first, and the full browser suite in normal and in slow mode (`TABLIST_SLOW=6 TABLIST_SHOW_DELAY=300`) before it is reported done.
+- A true review finding is not yet a reason for code (the klm kit's work loop, step 9). For each, ask whether it happens in ordinary use and what it costs the user then, and take the cheapest answer that is enough: a known issue, a line in the release notes or README, a simpler part, and only then new code. After two rounds of fixes on the same part, stop fixing it: propose a simpler design to the owner, with what it leaves out.
 
 ## Project knowledge
 
